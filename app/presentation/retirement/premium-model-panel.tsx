@@ -4,9 +4,9 @@ import { CUSTOMER_RETURN, parseCustomerTotalReturn, productStressDifference } fr
 import { resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
 import type { CustomerPlan } from "./customer-plan-adapter";
 import { euro } from "./direct-grant-adapter";
-import { buildPremiumDraft, matchingFunding, timedPaymentBasis, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
+import { buildPremiumDraft, matchingFunding, ownPaymentIssueText, timedPaymentBasis, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
 
-import type { BoundFundingEvidence } from "./premium-funding-evidence-panel";
+import type { BoundFundingEvidence } from "./premium-plan-adapter";
 
 import { PremiumDocumentControls } from "./premium-document-controls";
 import { analyses, PremiumAnalysis, priceValue, type Analysis } from "./premium-analysis";
@@ -36,7 +36,7 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
   const selected = active.effective && timing.mode !== "holdings_only" ? matchingFunding(active.effective, selection) : null;
   const { totalReturn, valueBasis, compareWithout } = terms;
   const screen = workspace?.rights.screen ?? PUBLIC_MODEL_RIGHTS.screen;
-  const key = JSON.stringify([caseRevision, terms, workspace?.rights, workspace?.scope, selection?.register.registerVersion, fundingEvidence?.data.register.registerVersion, fundingEvidence?.basis, timing, plan, product?.catalog.catalog.hash, product?.paths, product?.configurations]);
+  const key = JSON.stringify([caseRevision, terms, workspace?.rights, workspace?.scope, selection?.register.registerVersion, fundingEvidence?.data.register.registerVersion, fundingEvidence?.activation, fundingEvidence?.basis, timing, plan, product?.catalog.catalog.hash, product?.paths, product?.configurations]);
   // Do not display a previous result during the first render of a changed or
   // malformed input. Reserve the new revision before calculating it.
   const visible = screen.allowed && view?.revision === key ? view : null;
@@ -105,6 +105,7 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
       {invalidReturn && <p className="avd-open" role="status">Bitte einen Wert von −10 bis +15 mit höchstens zwei Nachkommastellen eingeben.</p>}
       {!invalidReturn && visible?.issue && <p className="avd-open" role="status">{visible.issue === "END_OVERRIDE_CONFLICT"
         ? "Aktuelle Vergleichszahl offen. Bitte den Endmonatkonflikt in A2 auflösen."
+        : visible.issue === "OWN_OPENING_OVERLAP_OPEN" || visible.issue === "OWN_PLAN_OVERLAP_OPEN" ? ownPaymentIssueText(visible.issue)
         : visible.issue === "INFLATION_OPEN" ? "Bitte eine Inflationsannahme über −100 % mit höchstens zwei Nachkommastellen eingeben."
           : "Aktuelle Vergleichszahl offen. Bitte Anfangskapital und Zahlungsplan prüfen."}</p>}
       <PremiumAnalysis analysis={analysis} snapshot={visible?.snapshot ?? null} curveIds={visible?.curveIds ?? []}
@@ -112,7 +113,7 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
     </div>
     {configure}
     <div className="avd-model-footer">
-    {fundingEvidence ? <p>Belegte Buchungen aus A2 sind automatisch berücksichtigt. Ein offener Förderteil bleibt getrennt.</p> : selected ? <p>Förderannahme aus A2 · Buchungsmonat {selected.bookingMonth} · erstes Beitragsjahr.</p>
+    {fundingEvidence ? <p>Belegte Buchungen stehen in A2. Nur eindeutig zugeordnete Zahlungen im Bewertungsfenster fließen in das Modell ein.</p> : selected ? <p>Förderannahme aus A2 · Buchungsmonat {selected.bookingMonth} · erstes Beitragsjahr.</p>
       : <p>{timing.mode === "holdings_only" ? "Keine reguläre Förderannahme im Bestandsmodell." : "Förderung offen. Die Vorschau verwendet den Eigenbeitrag."}</p>}
     <button type="button" className="secondary" onClick={editFunding}>Förderplan in A2 bearbeiten</button>
     {visible?.snapshot && <section aria-label="Aktuelle Modellvorschau" data-testid="premium-comparison">

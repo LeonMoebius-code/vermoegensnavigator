@@ -14,6 +14,9 @@ import { reference } from "../app/domain/retirement/identity-contract";
 import { parseStressLoss, productCurves, productPathKey, selectProductOption, tariffFeature } from "../app/presentation/retirement/premium-product-configuration";
 import { emptyProductAnswers, preferenceMatches, products } from "../app/presentation/retirement/product-finder-data";
 import { allowedChannels, confirmedTransfer, evidenceB as B, evidenceS as S, fundingFile, personYear, syntheticPremiumWorkspace } from "../tests/browser/avd-r88-fixtures";
+import { buildPremiumDraft, DEFAULT_PREMIUM_TERMS, effectiveOwnPayments, importBoundFunding, retainHypothesis } from "../app/presentation/retirement/premium-plan-adapter";
+import { editMonthlyContribution, emptyCustomerPlan } from "../app/presentation/retirement/customer-plan-adapter";
+import { DEFAULT_TIMELINE_DRAFT, resolvePremiumTimeline, type TimelineDraft } from "../app/presentation/retirement/premium-timeline";
 import { record, reseal } from "../tests/browser/avd-catalog-fixture";
 
 const window = { from: "2027-01", through: "2029-12", lastFundingYear: null };
@@ -456,4 +459,95 @@ test("D2-T58–T61, D3-T85 and FT-17–19: hard tariff evidence is time and scop
   assert.equal(assess(payout, { ...complete, facts: [fact(tariff, "life_annuity"), fact(guarantee80.path.product.tariff, "fund_plan")] }, guarantee.m).status, "O");
   assert.equal(preferenceMatches(products.find(p => p.id === "garantie")!, { ...emptyProductAnswers, protection: "none" }).protection, null);
   assert.equal(calculateCurve(initial.savings, scenario, null, null).status, "computed");
+});
+
+test("R90-N4: disjoint B/S own events, overlap gating, and immutable payment identities", () => {
+  const plan = emptyCustomerPlan();
+  const regular = DEFAULT_TIMELINE_DRAFT;
+  const holdings: TimelineDraft = { ...regular, mode: "holdings_only" };
+  const p = personYear({ children: [], contracts: [{ id: "V1", ownCents: 15000, eligibility: B }] });
+  const source = fundingFile([p]);
+  const recorded = { id: "posted-90", contractId: "V1", kind: "regular", month: "2027-08", cents: 9000, amountEvidence: B };
+  const scenario = { id: "planned-60", contractId: "V1", kind: "regular", month: "2027-10", cents: 6000, amountEvidence: S };
+  const data = readFundingEvidence({ ...source, ownPayments: [recorded, scenario] });
+  const basis = importBoundFunding(plan, regular, data, null);
+  const own = (changed = plan, timing = regular, bound = basis) =>
+    effectiveOwnPayments(changed, resolvePremiumTimeline(changed, timing, null), bound);
+  assert.deepEqual(own().events, [recorded, scenario]);
+  assert.deepEqual(own(plan, holdings).events, [recorded]);
+  const ws = syntheticPremiumWorkspace(), path = ws.paths[0];
+  const catalog = modelCatalog(ws.catalog, "internal");
+  const product = { paths: ws.paths, catalog, configurations: { [productPathKey(path)]: selectProductOption(path, 0) } };
+  const date = resolvePremiumTimeline(plan, holdings, null);
+  const draft = buildPremiumDraft(plan, "n4-m1-m2", "revision-1", DEFAULT_PREMIUM_TERMS, null, date, basis, product);
+  const result = publish(createPremiumSession({ catalog: ws.catalog, rights: ws.rights, scope: "internal" }), draft);
+  const models = result.subresults.flatMap(item => item.result.status === "computed" ? [item.result.value] : []);
+  for (const mode of ["NEUTRAL", "M1", "M2"]) {
+    const model = models.find(item => item.modelMode === mode);
+    assert.ok(model, mode);
+    assert.deepEqual(model.ownPaymentEvents, [recorded], mode);
+  }
+  const revised = editMonthlyContribution(plan, { ...plan.capital, monthly: "125" });
+  assert.equal(own(revised).issue, "OWN_PLAN_OVERLAP_OPEN");
+  assert.equal(own(revised).events, null);
+  assert.deepEqual(own(revised, holdings).events, [recorded]);
+
+  const conflictData = readFundingEvidence({ ...source, ownPayments: [recorded, { ...scenario, month: recorded.month }] });
+  assert.equal(own(plan, regular, importBoundFunding(plan, regular, conflictData, null)).issue, "OWN_PLAN_OVERLAP_OPEN");
+  const sameMonthDifferentContract = readFundingEvidence({ ...source, personYears: [{ ...p, contracts: [
+    { id: "V1", ownCents: 9000, eligibility: B }, { id: "V2", ownCents: 6000, eligibility: B },
+  ] }], ownPayments: [recorded, { ...scenario, contractId: "V2", month: recorded.month }] });
+  assert.equal(own(plan, regular, importBoundFunding(plan, regular, sameMonthDifferentContract, null)).events?.length, 2);
+
+  const laterDossier = readFundingEvidence({ ...source, personYears: [], ownPayments: null }, data);
+  assert.deepEqual(laterDossier.bookedOwnPayments, [recorded]);
+  assert.throws(() => readFundingEvidence({ ...source, ownPayments: [
+    { ...recorded, amountEvidence: S }, scenario,
+  ] }, data), /IDENTITY_COLLISION/);
+  const startBooked = { ...recorded, month: plan.capital.start };
+  const withOpening = readFundingEvidence({ ...source, ownPayments: [startBooked, scenario], opening: {
+    id: "included-opening", composition: "known", includedBookingIds: [], includedOwnPaymentIds: [startBooked.id],
+  } });
+  const withBalance = { ...plan, capital: { ...plan.capital, initial: "1000" } };
+  const opened = importBoundFunding(withBalance, regular, withOpening, null);
+  assert.deepEqual(own(withBalance, regular, opened).events, [scenario]);
+  assert.deepEqual(opened.data.bookedOwnPayments, [startBooked]);
+});
+
+test("R90-N4: a payment revision rejects the prior operation and leaves booked remainder open", async () => {
+  const plan = emptyCustomerPlan();
+  const timing = DEFAULT_TIMELINE_DRAFT;
+  const timeline = resolvePremiumTimeline(plan, timing, null);
+  const p = personYear({ children: [], contracts: [{ id: "V1", ownCents: 15000, eligibility: B }],
+    allocations: [allocation("base", "V1", 7500)] });
+  const booked = confirmedTransfer(p, 2500, "V1", "2027-07");
+  const source = fundingFile([p]);
+  const chosenSchedule = { version: "n4-schedule", firstYear: 2027, lastYear: 2027,
+    events: [{ personId: p.personId, year: p.year, component: "base", childId: null, contractId: "V1",
+      month: "2027-10", cents: 7500, confirmedBookingIds: [] }] };
+  const initial = readFundingEvidence({ ...source, chosenSchedule });
+  const bound = importBoundFunding(plan, timing, initial, null);
+  assert.ok(bound.activation);
+  const update = readFundingEvidence({ ...source, chosenSchedule, bookings: [booked] }, initial);
+  assert.equal(importBoundFunding(plan, timing, update, bound).activation, null);
+  const store = createPremiumSession({ rights: allowedChannels, scope: "internal" });
+  const make = (revision: string, draft = plan, evidence = bound) =>
+    buildPremiumDraft(draft, "n4", revision, DEFAULT_PREMIUM_TERMS, null, timeline, evidence);
+  assert.equal(store.edit("n4", "old", null, () => make("old")).issue, null);
+  const snapshot = store.commit(store.reserve()!)!;
+  assert.equal(snapshot.complete, true);
+  const fixed = store.commitOperation(store.reserveOperation("fix")!);
+  assert.ok(fixed);
+  const operation = store.reserveOperation("csv");
+  assert.ok(operation);
+  const revised = editMonthlyContribution(plan, { ...plan.capital, monthly: "125" });
+  assert.equal(retainHypothesis(revised, timing, bound)?.activation, null);
+  store.edit("n4", "changed", null, () => make("changed", revised));
+  assert.equal(await store.commitDocument(operation), null);
+  assert.equal(store.reserveOperation("csv"), null);
+  const pending = importBoundFunding(plan, timing, update, bound);
+  const model = make("pending", plan, pending);
+  const projection = deriveFunding(model.savings.funding!, { from: timeline.valuationStart, through: timeline.valuationEnd, lastFundingYear: null });
+  assert.deepEqual(projection.perspectives.BEDINGT_KOMBINIERT.payments.map(event => event.cents), [2500]);
+  assert.ok(projection.perspectives.BEDINGT_KOMBINIERT.issues.some(issue => issue.reason === "CLAIM_REMAINDER_OPEN"));
 });

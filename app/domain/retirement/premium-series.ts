@@ -57,7 +57,7 @@ function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspect
     requireAvd((event.kind === "regular" || event.kind === "special" || event.kind === "tax_reinvestment")
       && Boolean(event.id) && !ids.has(event.id) && period.has(event.month)
       && Number.isSafeInteger(event.cents) && event.cents >= 0 && event.amountEvidence.version, "OWN_PAYMENT_INVALID", event.id);
-    if (event.kind === "regular") requireAvd(contributions.kind === "regular" && event.month >= contributions.first
+    if (event.kind === "regular" && event.amountEvidence.class !== "B") requireAvd(contributions.kind === "regular" && event.month >= contributions.first
       && event.month <= contributions.last, "REGULAR_PAYMENT_OUTSIDE_PLAN", event.id);
     ids.add(event.id);
   }

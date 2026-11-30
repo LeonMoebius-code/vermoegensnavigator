@@ -98,9 +98,9 @@ function TextField({ id, label, value, change, invalid, error, month = false }: 
 }
 export type ChangeCapitalDraft = (edit: (draft: CapitalDraft) => CapitalDraft, field: CapitalField) => void;
 
-export function RetirementProjection({ draft, change, result, calculate, chart, annualPlan }: {
+export function RetirementProjection({ draft, change, result, calculate, chart, annualPlan, blocked = false }: {
   draft: CapitalDraft; change: ChangeCapitalDraft;
-  result: CapitalRun | null; calculate: () => CapitalRun; chart: ReactNode; annualPlan: boolean;
+  result: CapitalRun | null; calculate: () => CapitalRun; chart: ReactNode; annualPlan: boolean; blocked?: boolean;
 }) {
   const prefix = useId(), output = useRef<HTMLDivElement>(null), error = `${prefix}-error`;
   const id = (field: CapitalField) => `${prefix}-${field}`;
@@ -145,7 +145,7 @@ export function RetirementProjection({ draft, change, result, calculate, chart, 
         <RetirementProjectionResults result={result} />
       </details>
     </div>}
-    <form className="retirement-form" onSubmit={e => { e.preventDefault(); submit(); }} noValidate>
+    <form className="retirement-form" onSubmit={e => { e.preventDefault(); if (!blocked) submit(); }} noValidate>
       <div className="retirement-neutral-assumptions">
         <p><strong>{draft.equity} % Aktien</strong> · {draft.costMode === "gross_unknown" ? "Bruttomodell, reale Kosten offen" : "Hypothetisch gewählte Bestandsminderung"} · monatliche Zielquote</p>
         <ul>{scenarioNames.map((name, i) => <li key={name}>{name}: {draft.scenarios[i].equity} % Aktien, {draft.scenarios[i].bond} % Renten p. a.</li>)}</ul>
@@ -199,7 +199,7 @@ export function RetirementProjection({ draft, change, result, calculate, chart, 
       </select>
       </details>
       {checkbox("confirmed", "Die sichtbaren neutralen Modellannahmen für diesen aktuellen Snapshot bewusst bestätigt")}
-      <button className="primary" type="submit">Neutrale Kapitalentwicklung berechnen</button>
+      <button className="primary" type="submit" disabled={blocked}>Neutrale Kapitalentwicklung berechnen</button>
     </form>
     {result?.status !== "responses" && <div className="retirement-result" ref={output} tabIndex={-1} aria-live="polite">
       {result?.status === "invalid_input" ? <p id={error} role="alert">Eingabe korrigieren: {result.message}</p>

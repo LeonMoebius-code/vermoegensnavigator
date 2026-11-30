@@ -3,15 +3,12 @@ import { AvdError } from "../../domain/retirement/avd-data";
 import { readFundingEvidence, type FundingEvidence } from "../../domain/retirement/premium-funding-input";
 import { euro } from "./direct-grant-adapter";
 
-export interface BoundFundingEvidence {
-  readonly data: FundingEvidence;
-  readonly basis: string;
-  readonly holdingsBasis?: string;
-  readonly opening: string;
-}
+import type { BoundFundingEvidence } from "./premium-plan-adapter";
 
-export function FundingEvidencePanel({ value, isCurrent, bind }: { value: BoundFundingEvidence | null;
-  isCurrent: boolean; bind: (data: FundingEvidence | null, source?: BoundFundingEvidence | null) => void }) {
+export function FundingEvidencePanel({ value, isCurrent, hypothesisActive, canChoose, choose, bind }: {
+  value: BoundFundingEvidence | null; isCurrent: boolean; hypothesisActive: boolean; canChoose: boolean;
+  choose: () => void; bind: (data: FundingEvidence | null, source?: BoundFundingEvidence | null) => void;
+}) {
   const [feedback, setFeedback] = useState("");
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
@@ -41,6 +38,16 @@ export function FundingEvidencePanel({ value, isCurrent, bind }: { value: BoundF
     </label>
     {feedback && <p role="status">{feedback}</p>}
     {value && <>
+      {value.data.register.hypothesis && <>
+        <p role="status">{hypothesisActive ? "Förderhypothese der Akte aktiv." : "Förderhypothese der Akte offen."}</p>
+        {!hypothesisActive && <button type="button" className="secondary" disabled={!canChoose} onClick={choose}>
+          Förderhypothese der Akte erneut wählen
+        </button>}
+      </>}
+      {value.data.bookedOwnPayments.length > 0 && <table aria-label="Belegte Eigenzahlungen">
+        <thead><tr><th>Vertrag</th><th>Buchungsmonat</th><th>Belegbetrag</th></tr></thead>
+        <tbody>{value.data.bookedOwnPayments.map(row => <tr key={row.id}><td>{row.contractId}</td><td>{row.month}</td><td>{euro(row.cents)}</td></tr>)}</tbody>
+      </table>}
       {!isCurrent && <p>Förderprüfung veraltet. Belegte Buchungen bleiben erhalten. Für einen aktuellen Anspruch den fachlichen Stand erneut einlesen.</p>}
       {isCurrent && <table aria-label="Personenbezogene Förderansprüche">
         <thead><tr><th>Person</th><th>Förderjahr</th><th>Eigenbeiträge</th><th>Persönlicher Anspruch</th><th>Status der Aufteilung</th></tr></thead>

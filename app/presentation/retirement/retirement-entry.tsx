@@ -15,7 +15,7 @@ import { emptyRetirementAnswers, invalidateAnswer, RetirementInformation, Retire
 import type { CapitalRun } from "./projection-adapter";
 import { DEFAULT_TIMELINE_DRAFT, resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
 import { PremiumModelPanel, createModelController } from "./premium-model-panel";
-import { DEFAULT_PREMIUM_TERMS, currentBoundFunding, fundingBasis, matchingFunding, selectScenarioFunding, timedPaymentBasis, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
+import { DEFAULT_PREMIUM_TERMS, currentBoundFunding, effectiveOwnPayments, hypothesisBinding, importBoundFunding, matchingFunding, retainHypothesis, selectScenarioFunding, timedPaymentBasis, type BoundFundingEvidence, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
 
 import { jsonHash } from "../../domain/case/recovery-hash";
 import { modelCatalog } from "../../domain/retirement/model-catalog";
@@ -24,7 +24,7 @@ import { PUBLIC_MODEL_RIGHTS } from "../../domain/retirement/premium-session";
 import { PremiumTimelinePanel } from "./premium-timeline-panel";
 import { PremiumProductPanel } from "./premium-product-panel";
 import { type Configurations, type PremiumWorkspace, type ProductConfiguration } from "./premium-product-configuration";
-import { FundingEvidencePanel, type BoundFundingEvidence } from "./premium-funding-evidence-panel";
+import { FundingEvidencePanel } from "./premium-funding-evidence-panel";
 
 export interface RetirementNavigation { confirmDiscard: () => boolean }
 const discardMessage = "Ungespeicherten Altersvorsorgeentwurf verwerfen? Alle Vorsorgeeingaben gehen verloren. Allgemeine Vermögensfälle bleiben erhalten.";
@@ -59,10 +59,13 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const [premiumController, setPremiumController] = useState(() => createModelController(allowedWorkspace));
   const [configurations, setConfigurations] = useState<Configurations>({});
   const [premiumTiming, setPremiumTiming] = useState<TimelineDraft>(DEFAULT_TIMELINE_DRAFT);
+  const currentTiming = useRef(premiumTiming);
   const [premiumTerms, setPremiumTerms] = useState<PremiumTerms>(DEFAULT_PREMIUM_TERMS);
   const [premiumFunding, setPremiumFunding] = useState<SelectedFunding | null>(null);
   const [fundingEvidence, setFundingEvidence] = useState<BoundFundingEvidence | null>(null);
   const currentPlan = useRef(plan);
+  const paymentInputRevision = useRef(0);
+  const pendingDossier = useRef<{ plan: CustomerPlan; timing: TimelineDraft; revision: number } | null>(null);
   const [answers, setAnswers] = useState(() => ({ ...emptyRetirementAnswers(), year: paymentYear(plan.capital.start) }));
   const currentAnswers = useRef(answers);
   const [questionSection, setQuestionSection] = useState(0);
@@ -105,9 +108,14 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const storePlan = (next: CustomerPlan) => {
     premiumController.session.invalidate();
     currentPlan.current = next;
+    paymentInputRevision.current++;
     setPlan(next);
     setPremiumRevision(newPremiumIdentity());
-    setPremiumFunding(prior => matchingFunding(next, prior));
+    const timing = currentTiming.current;
+    const active = timedPaymentBasis(next, timing);
+    setPremiumFunding(prior => active.effective && active.payments.status === "valid" && timing.mode !== "holdings_only"
+      ? matchingFunding(active.effective, prior) : null);
+    setFundingEvidence(prior => retainHypothesis(next, timing, prior));
   };
   const storeAnswers = (next: RetirementAnswers) => {
     currentAnswers.current = next;
@@ -213,8 +221,13 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   };
   const changeTiming = (value: TimelineDraft) => {
     premiumController.session.invalidate();
+    currentTiming.current = value;
+    paymentInputRevision.current++;
     setPremiumTiming(value); setPremiumRevision(newPremiumIdentity()); setDirty(true);
-    if (value.mode === "holdings_only") setPremiumFunding(null);
+    const plan = currentPlan.current;
+    const active = timedPaymentBasis(plan, value);
+    setPremiumFunding(prior => active.effective && active.payments.status === "valid" && value.mode !== "holdings_only" ? matchingFunding(active.effective, prior) : null);
+    setFundingEvidence(prior => retainHypothesis(plan, value, prior));
     try {
       const t = resolvePremiumTimeline(currentPlan.current, value, null);
       if (t.contributions.kind === "regular" && value.mode === "end_age") {
@@ -242,6 +255,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const restart = () => {
     if (!confirmDiscard()) return;
     setDirty(false); setStep("choice"); setIntro(true); setAdvisor(false);
+    currentTiming.current = DEFAULT_TIMELINE_DRAFT;
     setPremiumId(newPremiumIdentity()); setPremiumController(createModelController(allowedWorkspace)); setConfigurations({}); setPremiumTerms(DEFAULT_PREMIUM_TERMS); setPremiumTiming(DEFAULT_TIMELINE_DRAFT); setPremiumFunding(null); setFundingEvidence(null);
     setBDraft(emptyOldDraft()); setBPreview(null); setBJourney(emptyRiesterJourney());
     storeProductFinder({ selected: [], answers: emptyProductAnswers }); setProductStep(0);
@@ -253,6 +267,11 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
 
   const guided = steps.find(s => s.id === step);
   const activePaymentBasis = timedPaymentBasis(plan, premiumTiming);
+  const ownBasis = activePaymentBasis.timeline && activePaymentBasis.payments.status === "valid"
+    ? effectiveOwnPayments(plan, activePaymentBasis.timeline, fundingEvidence) : null;
+  const previewBlocked = !ownBasis || Boolean(ownBasis.issue);
+  const dossierChoice = hypothesisBinding(plan, activePaymentBasis.timeline, fundingEvidence);
+  const dossierActive = Boolean(dossierChoice && dossierChoice === fundingEvidence?.activation);
   const payments = activePaymentBasis.payments;
   const activeSelection = activePaymentBasis.effective && premiumTiming.mode !== "holdings_only"
     ? matchingFunding(activePaymentBasis.effective, premiumFunding) : null;
@@ -320,12 +339,26 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         return true;
       }} /><FundingEvidencePanel value={fundingEvidence}
         isCurrent={currentBoundFunding(plan, activePaymentBasis.timeline, fundingEvidence)}
+        hypothesisActive={dossierActive} canChoose={Boolean(dossierChoice)}
+        choose={() => {
+          if (!dossierChoice || !fundingEvidence) return;
+          premiumController.session.invalidate();
+          setFundingEvidence({ ...fundingEvidence, activation: dossierChoice });
+          setPremiumRevision(newPremiumIdentity());
+          setDirty(true);
+        }}
         bind={(data, previous) => {
           premiumController.session.invalidate();
-          setFundingEvidence(data ? { data, basis: activePaymentBasis.effective && premiumTiming.mode !== "holdings_only" ? fundingBasis(activePaymentBasis.effective) : "",
-            holdingsBasis: activePaymentBasis.effective ? fundingBasis(plan) : undefined,
-            opening: plan.capital.initial }
-            : previous ? { ...previous, basis: "", holdingsBasis: undefined } : null);
+          if (data && pendingDossier.current) {
+            const request = pendingDossier.current;
+            pendingDossier.current = null;
+            const imported = importBoundFunding(request.plan, request.timing, data, previous ?? null);
+            setFundingEvidence(request.revision === paymentInputRevision.current
+              ? imported : { ...imported, activation: null });
+          } else {
+            pendingDossier.current = { plan: currentPlan.current, timing: currentTiming.current, revision: paymentInputRevision.current };
+            setFundingEvidence(previous ? { ...previous, basis: null, draftBasis: null, activation: null } : null);
+          }
           setPremiumFunding(null);
           setPremiumRevision(newPremiumIdentity());
           setDirty(true);
@@ -353,8 +386,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
                 aria-valuetext={payments.status === "valid" ? euro(payments.monthly) : "Offen"}
                 onChange={event => { const monthly = event.target.value; updatePlan(p => editMonthlyContribution(p, { ...p.capital, monthly })); }} />
               {monthError && <small id="avd-monthly-error" role="status">{monthError}</small>}
-              {currentBoundFunding(plan, activePaymentBasis.timeline, fundingEvidence) && fundingEvidence?.data.ownPayments
-                ? <small>Beitragsentwurf · aktuell gelten die datierten Vertragszahlungen.</small>
+              {ownBasis?.usesDossier || ownBasis?.issue
+                ? <small>{ownBasis?.issue ? "Beitragsentwurf · wirksame Eigenzahlungen offen." : "Beitragsentwurf · aktuell gelten die datierten Vertragszahlungen."}</small>
                 : payments.status === "valid" && <small>{euro(payments.monthly)} mtl. · {euro(payments.total)} im ersten Beitragsjahr</small>}
             </aside>}
             <PremiumTimelinePanel compact plan={plan} draft={premiumTiming} change={changeTiming}
@@ -363,8 +396,11 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
           change={terms => { premiumController.session.invalidate(); setPremiumTerms(terms); setDirty(true); }} />
         <div className="avd-legacy-model">
           <h2>Separate Modellvorschau mit Anlageklassen</h2>
-          {(premiumTiming.mode === "holdings_only" || !activePaymentBasis.effective) && <p className="avd-note">Diese getrennte Vorschau verwendet den regulären Beitragsentwurf, nicht die aktuelle Zahlungsgrundlage der Kapitalentwicklung.</p>}
-          <RetirementCapital plan={plan} change={updatePlan} result={result}
+          {(premiumTiming.mode === "holdings_only" || ownBasis?.usesDossier || ownBasis?.booked.length) && <p className="avd-note">
+            Diese getrennte Vorschau verwendet den regulären Beitragsentwurf. A2 und die Kapitalentwicklung darüber verwenden die wirksame Zahlungsgrundlage.
+          </p>}
+          {previewBlocked && <p className="avd-open" role="status">Die Anlageklassen-Vorschau ist gesperrt, bis die Zahlungsgrundlage geklärt ist.</p>}
+          <RetirementCapital plan={plan} change={updatePlan} result={previewBlocked ? null : result} blocked={previewBlocked}
             stale={refresh === "products" ? "Produktwahl oder Orientierung geändert. Die bisherige Vorschau ist veraltet. Bestätigen Sie Ihre Modellannahmen für eine neue Berechnung."
               : refresh === "inputs" ? "Die bisherige Vorschau ist veraltet. Berechnen Sie die Kapitalentwicklung mit den aktuellen Angaben erneut." : null}
             view={capitalView} setView={setCapitalView} selected={productFinder.selected}

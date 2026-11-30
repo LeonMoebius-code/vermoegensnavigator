@@ -7,9 +7,8 @@ import { DEFAULT_TIMELINE_DRAFT, type TimelineDraft } from "./premium-timeline";
 import { PremiumTimelinePanel } from "./premium-timeline-panel";
 import { ContributionOptimizer } from "./contribution-optimizer";
 import { deriveFunding, claimVersion } from "../../domain/retirement/premium-funding";
-import { fundingRegisterForCase } from "../../domain/retirement/premium-funding-input";
-import { currentBoundFunding, effectiveOwnPayments, timedPaymentBasis } from "./premium-plan-adapter";
-import type { BoundFundingEvidence } from "./premium-funding-evidence-panel";
+import { boundFundingRegister, currentBoundFunding, effectiveOwnPayments, ownPaymentIssueText, timedPaymentBasis } from "./premium-plan-adapter";
+import type { BoundFundingEvidence } from "./premium-plan-adapter";
 import type { CapitalDraft } from "./projection-adapter";
 
 export function RetirementCustomer({ plan, change, back, next, fundingSelection = null, chooseFunding, timing = DEFAULT_TIMELINE_DRAFT, changeTiming, advisor = false, onAdvisor, boundFunding }: {
@@ -87,8 +86,8 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
   const fiscalYear = /^\d{4}$/.test(year) && year >= "0100";
   const from = timeline && timeline.valuationStart > year + "-01" ? timeline.valuationStart : year + "-01";
   const through = timeline && timeline.valuationEnd < year + "-12" ? timeline.valuationEnd : year + "-12";
-  const funding = boundFunding && fiscalYear && from <= through && deriveFunding(
-    fundingRegisterForCase(boundFunding.data, importedCurrent, boundFunding.opening === plan.capital.initial),
+  const funding = boundFunding && timeline && fiscalYear && from <= through && deriveFunding(
+    boundFundingRegister(plan, timeline, boundFunding),
     { from, through, lastFundingYear: null },
   );
   const historical = funding ? funding.perspectives.NUR_BELEGTE_HISTORIE : null;
@@ -126,9 +125,10 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
 
   const projectedGrant = !boundFunding && grant.status === "calculated" ? grant.result.totalGrantCents : null;
   const own = timeline && payments.status === "valid" ? effectiveOwnPayments(plan, timeline, boundFunding ?? null) : null;
-  const ownTotal = own?.filter(event => event.month.slice(0, 4) === year).reduce((total, event) => total + BigInt(event.cents), 0n);
+  const inYear = (event: { month: string }) => event.month.slice(0, 4) === year;
+  const ownTotal = own?.events?.filter(inYear).reduce((total, event) => total + BigInt(event.cents), 0n);
   const annual = ownTotal !== undefined && Number.isSafeInteger(Number(ownTotal)) ? Number(ownTotal) : null;
-  const importedOwn = Boolean(boundFunding?.data.ownPayments && (importedCurrent || holdings && own?.some(event => event.amountEvidence.class === "B")));
+  const importedOwn = Boolean(own?.usesDossier || own?.booked.length || own?.issue);
   const contributionTotal = annual !== null && !boundFunding && holdings ? annual
     : projectedGrant !== null && annual !== null && Number.isSafeInteger(annual + projectedGrant) ? annual + projectedGrant : null;
   return <div className="retirement-customer" data-testid="customer-retirement">
@@ -167,12 +167,16 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
                 step={5} disabled={holdings} value={(parseEuroCents(plan.capital.monthly) ?? 0) / 100}
                 aria-valuetext={holdings ? "Gespeicherter Entwurf · nicht aktiv" : payments.status === "valid" ? euro(payments.monthly) : "Offen"}
                 onChange={e => update("monthly", e.target.value)} />
-              <p className="retirement-year-equivalent" data-testid="customer-annual">{holdings ? <>Bestandsprojektion · regulärer Beitragsentwurf ruht.{annual !== null && <> Wirksamer Eigenbeitrag {year}: <strong>{euro(annual)}</strong>.</>}</>
+              <p className="retirement-year-equivalent" data-testid="customer-annual">{own?.issue ? ownPaymentIssueText(own.issue) : holdings ? <>Bestandsprojektion · regulärer Beitragsentwurf ruht.{annual !== null && <> Wirksamer Eigenbeitrag {year}: <strong>{euro(annual)}</strong>.</>}</>
                 : importedOwn && annual !== null ? <><strong>{euro(annual)}</strong> Eigenbeitrag {year} · datierte Vertragszahlungen</>
                 : payments.status === "valid" && !endOpen
                   ? <><strong>{euro(payments.total)}</strong> Eigenbeitrag {year} · {payments.months} Monatsraten</>
                   : "Der Jahresbeitrag erscheint, sobald Betrag und Zeitraum vollständig sind."}</p>
             </div>
+            {own && importedOwn && <dl aria-label="Eigenzahlungen nach Herkunft">
+              <div><dt>Belegte Eigenzahlungen im Modellfenster {year}</dt><dd>{sum(own.booked.filter(inYear))}</dd></div>
+              <div><dt>Geplante Eigenzahlungen im Modellfenster {year}</dt><dd>{sum(own.planned.filter(inYear))}</dd></div>
+            </dl>}
             <ContributionOptimizer plan={plan} effective={effective} payments={payments} suspended={holdings} draftOnly={importedOwn} change={change} childGoalAvailable={availableChild} />
             <div className="retirement-action-row">
               <button className="secondary" type="button" onClick={back}>Zurück zu meinen Voraussetzungen</button>

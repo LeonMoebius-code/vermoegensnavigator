@@ -7,11 +7,18 @@ import { DEFAULT_INFLATION } from "../../domain/retirement/premium-price";
 import type { PremiumDraft } from "../../domain/retirement/premium-session";
 import { CUSTOMER_RETURN, parseCustomerTotalReturn, type CurveRequest } from "../../domain/retirement/premium-series";
 import { customerGrant, customerPayments, editCustomerCapital, type CustomerPlan } from "./customer-plan-adapter";
-import { fundingRegisterForCase } from "../../domain/retirement/premium-funding-input";
-import type { BoundFundingEvidence } from "./premium-funding-evidence-panel";
+import { fundingRegisterForCase, type FundingEvidence } from "../../domain/retirement/premium-funding-input";
 import { productCurves, type ProductDraft } from "./premium-product-configuration";
 import { parseEuroCents } from "./direct-grant-adapter";
 import { resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
+
+export interface BoundFundingEvidence {
+  readonly data: FundingEvidence;
+  readonly basis: string | null;
+  readonly draftBasis: string | null;
+  readonly opening: { readonly cents: number | null; readonly month: string };
+  readonly activation: string | null;
+}
 
 export type SelectedFunding = { readonly basis: string; readonly caseId: string; readonly bookingMonth: string;
   readonly register: FundingRegister };
@@ -88,9 +95,48 @@ export function timedPaymentBasis(plan: CustomerPlan, timing: TimelineDraft) {
 }
 
 export function currentBoundFunding(plan: CustomerPlan, timeline: Timeline | null, bound: BoundFundingEvidence | null) {
-  return Boolean(timeline && timeline.contributions.kind === "regular" && bound
-    && customerPayments(effectivePaymentPlan(plan, timeline)).status === "valid"
-    && bound.basis === fundingBasis(effectivePaymentPlan(plan, timeline)) && bound.opening === plan.capital.initial);
+  if (!timeline || timeline.contributions.kind !== "regular" || !bound) return false;
+  const effective = effectivePaymentPlan(plan, timeline);
+  return customerPayments(effective).status === "valid" && bound.basis === fundingBasis(effective);
+}
+
+function openingMatches(plan: CustomerPlan, timeline: Timeline, bound: BoundFundingEvidence) {
+  return bound.opening.cents === parseEuroCents(plan.capital.initial) && bound.opening.month === timeline.valuationStart;
+}
+
+export function importBoundFunding(plan: CustomerPlan, timing: TimelineDraft, data: FundingEvidence, previous: BoundFundingEvidence | null) {
+  const { timeline, effective, payments } = timedPaymentBasis(plan, timing);
+  const basis = effective && payments.status === "valid" && timing.mode !== "holdings_only" ? fundingBasis(effective) : null;
+  const newOpeningProof = data.ownOpening && data.ownOpening.id !== previous?.data.ownOpening?.id;
+  const opening = previous && !newOpeningProof ? previous.opening :
+    { cents: parseEuroCents(plan.capital.initial), month: plan.capital.start };
+  const next: BoundFundingEvidence = { data, basis,
+    draftBasis: effective && payments.status === "valid" ? fundingBasis(plan) : null, opening, activation: null };
+  // Uploading a prepared dossier with a chosen schedule is an explicit submission.
+  // Replays of that schedule after invalidation need a fresh choice.
+  const submitted = data.register.hypothesis;
+  const known = submitted && previous?.data.selectedSchedules.has(submitted.version);
+  const binding = hypothesisBinding(plan, timeline, next);
+  return { ...next, activation: !known || previous?.activation === binding ? binding : null };
+}
+
+export function hypothesisBinding(plan: CustomerPlan, timeline: Timeline | null, bound: BoundFundingEvidence | null) {
+  if (!timeline || !bound?.data.register.hypothesis || !currentBoundFunding(plan, timeline, bound)
+    || (bound.data.register.opening && !openingMatches(plan, timeline, bound))
+    || effectiveOwnPayments(plan, timeline, bound).issue) return null;
+  return jsonHash([bound.basis, bound.data.register.registerVersion, bound.data.register.hypothesis.scheduleRevision,
+    parseEuroCents(plan.capital.initial), timeline.valuationStart, timeline.valuationEnd]);
+}
+
+export function retainHypothesis(plan: CustomerPlan, timing: TimelineDraft, bound: BoundFundingEvidence | null) {
+  if (!bound?.activation || bound.activation === hypothesisBinding(plan, timedPaymentBasis(plan, timing).timeline, bound)) return bound;
+  return { ...bound, activation: null };
+}
+
+export function boundFundingRegister(plan: CustomerPlan, timeline: Timeline, bound: BoundFundingEvidence) {
+  const active = Boolean(bound.activation && bound.activation === hypothesisBinding(plan, timeline, bound));
+  const openingCurrent = !bound.data.register.opening || openingMatches(plan, timeline, bound);
+  return fundingRegisterForCase(bound.data, currentBoundFunding(plan, timeline, bound), openingCurrent, active);
 }
 
 export function effectiveOwnPayments(plan: CustomerPlan, timeline: Timeline, bound: BoundFundingEvidence | null) {
@@ -98,36 +144,56 @@ export function effectiveOwnPayments(plan: CustomerPlan, timeline: Timeline, bou
   const shared = customerPayments(effective);
   requireAvd(shared.status === "valid", "OWN_PAYMENT_INVALID", shared.status === "invalid_input" ? shared.field : "payments");
   const months = valuationMonths(timeline);
-  const paymentEvidence: Evidence = { class: "S", source: "A2-savings-plan", version: jsonHash([plan.capital.start, plan.capital.end, shared, plan.capital.oneOffMonth]) };
-  const own: Cashflow[] = [];
-  const append = (month: string, cents: number, kind: Cashflow["kind"], id: string) => {
-    own.push({ month, cents, kind, id, contractId: null, amountEvidence: paymentEvidence });
-  };
-  const horizon = timeline.contributions;
-  for (const month of months) if (horizon.kind === "regular" && month >= horizon.first && month <= horizon.last) {
-    append(month, shared.monthly, "regular", `regular:${month}`);
+  const period = new Set(months);
+  const domain = timeline.contributions;
+  const imported = bound?.data.ownPayments;
+  const usesDossier = imported != null && (domain.kind === "regular" ? currentBoundFunding(plan, timeline, bound)
+    : bound?.draftBasis === fundingBasis(plan));
+  const planned: Cashflow[] = [];
+  if (usesDossier) {
+    for (const event of imported) if (event.amountEvidence.class === "S" && period.has(event.month)
+      && (event.kind !== "regular" || domain.kind === "regular" && event.month >= domain.first && event.month <= domain.last)) {
+      planned.push(event);
+    }
+  } else {
+    const paymentEvidence: Evidence = { class: "S", source: "A2-savings-plan", version: fundingBasis(effective) };
+    const append = (month: string, cents: number, kind: Cashflow["kind"], id: string) => {
+      planned.push({ month, cents, kind, id, contractId: null, amountEvidence: paymentEvidence });
+    };
+    for (const month of months) if (domain.kind === "regular" && month >= domain.first && month <= domain.last) {
+      append(month, shared.monthly, "regular", `regular:${month}`);
+    }
+    if (domain.kind === "regular" && shared.remainder > 0) append(shared.remainderMonth, shared.remainder, "regular", "first-year-remainder");
+    if (plan.capital.oneOffEnabled) {
+      const cents = parseEuroCents(plan.capital.oneOff);
+      requireAvd(cents !== null, "OWN_PAYMENT_INVALID", "oneOff");
+      append(plan.capital.oneOffMonth, cents, "special", "one-off");
+    }
   }
-  if (horizon.kind === "regular" && shared.remainder > 0) append(shared.remainderMonth, shared.remainder, "regular", "first-year-remainder");
-  if (plan.capital.oneOffEnabled) {
-    const cents = parseEuroCents(plan.capital.oneOff);
-    requireAvd(cents !== null, "OWN_PAYMENT_INVALID", "oneOff");
-    append(plan.capital.oneOffMonth, cents, "special", "one-off");
+
+  const history = bound?.data.bookedOwnPayments ?? [];
+  const opening = bound && openingMatches(plan, timeline, bound);
+  const included = new Set(opening ? bound?.data.ownOpening?.includedOwnPaymentIds : undefined);
+  const booked = history.filter(event => period.has(event.month) && !(included.has(event.id) && event.month === timeline.valuationStart));
+  const initial = parseEuroCents(plan.capital.initial);
+  const openingOpen = (initial !== 0 && booked.some(event => event.cents > 0 &&
+    (!opening || event.month === timeline.valuationStart && !bound?.data.ownOpening)))
+    || booked.some(event => included.has(event.id));
+  const byMonth = new Map<string, Cashflow[]>();
+  for (const event of booked) if (event.cents > 0) {
+    const sameMonth = byMonth.get(event.month);
+    if (sameMonth) sameMonth.push(event);
+    else byMonth.set(event.month, [event]);
   }
-  if (bound?.data.ownPayments && currentBoundFunding(plan, timeline, bound)) {
-    const period = new Set(months);
-    return bound.data.ownPayments.filter(payment => period.has(payment.month));
-  }
-  // A dossier bound to the same draft remains the own-payment source in
-  // holdings mode, but only dated special payments are active.
-  if (horizon.kind === "holdings_only" && bound?.data.ownPayments
-    && (bound.basis === fundingBasis(plan) || bound.holdingsBasis === fundingBasis(plan))
-    && bound.opening === plan.capital.initial) {
-    const period = new Set(months);
-    return bound.data.ownPayments.filter(payment => period.has(payment.month)
-      && payment.kind === "special");
-  }
-  return own;
+  const overlap = planned.some(event => event.cents > 0 && byMonth.get(event.month)?.some(actual =>
+    actual.contractId === null || event.contractId === null || event.contractId === actual.contractId));
+  const issue = openingOpen ? "OWN_OPENING_OVERLAP_OPEN" : overlap ? "OWN_PLAN_OVERLAP_OPEN" : null;
+  return { booked, planned, issue, events: issue ? null : [...booked, ...planned], usesDossier };
 }
+
+export const ownPaymentIssueText = (issue: string) => issue === "OWN_OPENING_OVERLAP_OPEN"
+  ? "Eigenzahlungen offen. Bitte belegen, welche Zahlungen im Anfangsbestand enthalten sind."
+  : "Eigenzahlungen offen. Bitte die Überschneidung zwischen belegten Zahlungen und Beitragsentwurf klären.";
 
 export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevision: string, terms: PremiumTerms,
   selection: SelectedFunding | null, dates?: Timeline, bound: BoundFundingEvidence | null = null, product: ProductDraft | null = null): PremiumDraft {
@@ -136,11 +202,11 @@ export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevisi
     contributions: { kind: "regular", first: start, last: end }, finalFundingYear: null, payoutStart: null };
   const effective = effectivePaymentPlan(plan, preliminary);
   const selected = preliminary.contributions.kind === "regular" ? matchingFunding(effective, selection) : null;
-  const evidenceCurrent = currentBoundFunding(plan, preliminary, bound);
-  const activeFunding = bound ? fundingRegisterForCase(bound.data, evidenceCurrent, bound.opening === plan.capital.initial)
+  const activeFunding = bound ? boundFundingRegister(plan, preliminary, bound)
     : selected?.caseId === caseId ? selected.register : null;
   const timeline = { ...preliminary, finalFundingYear: dates ? preliminary.finalFundingYear : activeFunding?.hypothesis?.lastYear ?? null };
-  const own = effectiveOwnPayments(plan, timeline, bound);
+  const { events: own, issue: ownIssue } = effectiveOwnPayments(plan, timeline, bound);
+  requireAvd(own, ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments");
   const initial = parseEuroCents(plan.capital.initial);
   requireAvd(initial !== null, "OPENING_INVALID", "initial");
   const rate = parseCustomerTotalReturn(terms.totalReturn);

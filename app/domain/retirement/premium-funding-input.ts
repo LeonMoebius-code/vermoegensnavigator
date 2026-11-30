@@ -36,9 +36,14 @@ const scheduleEvent = (input: unknown, at: string) => input && typeof input === 
   ? partScheduleEvent(input, at) : wholeScheduleEvent(input, at);
 const schedule = nullable(shape({ version: id, firstYear: year, lastYear: year, events: list(scheduleEvent, 1000) }));
 const payment = shape({ id, contractId: id, month, cents, kind: oneOf("regular", "special"), amountEvidence: grantEvidence });
+const openingFields = { id, includedBookingIds: list(id, 500), composition: oneOf("known", "open") };
+const openingWithOwn = shape({ ...openingFields, includedOwnPaymentIds: list(id, 3500) });
+const openingWithoutOwn = shape(openingFields);
+const opening = nullable((input: unknown, at: string) => input && typeof input === "object" && Object.hasOwn(input, "includedOwnPaymentIds")
+  ? openingWithOwn(input, at) : openingWithoutOwn(input, at));
 const dossierFields = { format: oneOf("avd.funding-evidence.v1"), personYears: personYearList,
   historicClaims: list(claim, 500), bookings: list(booking, 2000), chosenSchedule: schedule,
-  opening: nullable(shape({ id, includedBookingIds: list(id, 500), composition: oneOf("known", "open") })),
+  opening,
   settlements: list(shape({oldBookingId: id, childYearKey: id, evidence: bookedEvidence, month}), 500),
   ownPayments: nullable(list(payment, 3500)) };
 const bookingAssignments = list(shape({ bookingId: id, bookingVersion: id, sourceClaimVersion: id,
@@ -50,6 +55,8 @@ export interface FundingEvidence {
   readonly people: ReturnType<typeof calculatePersonalFunding>;
   readonly register: FundingRegister;
   readonly ownPayments: readonly Cashflow[] | null;
+  readonly bookedOwnPayments: readonly Cashflow[];
+  readonly ownOpening: { readonly id: string; readonly includedOwnPaymentIds: readonly string[] } | null;
   readonly selectedSchedules: ReadonlyMap<string, NonNullable<FundingRegister["hypothesis"]>>;
 }
 
@@ -104,8 +111,26 @@ export function readFundingEvidence(input: unknown, previous: FundingEvidence | 
       requireAvd(sum === BigInt(contract.ownCents), "CONTRACT_PAYMENTS_DIFFER", contract.id);
     }
   }
+  const bookedOwnPayments = distinctRegister([...(previous?.bookedOwnPayments ?? []),
+    ...(ownPayments ?? []).filter(event => event.amountEvidence.class === "B")], event => event.id, "bookedOwnPayments");
+  distinctRegister([...bookedOwnPayments, ...(ownPayments ?? [])], event => event.id, "ownPayment provenance");
+  const openingRecord = data.opening;
+  let ownOpening = previous?.ownOpening ?? null;
+  if (openingRecord) {
+    ownOpening = null;
+    if ("includedOwnPaymentIds" in openingRecord && openingRecord.composition === "known") {
+      const includedOwnPaymentIds = openingRecord.includedOwnPaymentIds as readonly string[];
+      const known = new Set(bookedOwnPayments.map(event => event.id));
+      requireAvd(new Set(includedOwnPaymentIds).size === includedOwnPaymentIds.length
+        && includedOwnPaymentIds.every(value => known.has(value)), "OWN_OPENING_REFERENCE_OPEN", "opening.includedOwnPaymentIds");
+      ownOpening = { id: openingRecord.id, includedOwnPaymentIds };
+      requireAvd(previous?.ownOpening?.id !== ownOpening.id || jsonHash(previous.ownOpening) === jsonHash(ownOpening),
+        "OWN_OPENING_VERSION_REUSED", "opening.id");
+    }
+  }
   const register: FundingRegister = { registerVersion: jsonHash([data, booked, settlements, assignments, ...(reversals.length ? [reversals] : [])]), claims,
-    activeClaimVersions: active.map(claimVersion), booked, hypothesis, opening: data.opening ?? previous?.register.opening ?? null,
+    activeClaimVersions: active.map(claimVersion), booked, hypothesis, opening: openingRecord ? { id: openingRecord.id, composition: openingRecord.composition,
+      includedBookingIds: openingRecord.includedBookingIds } : previous?.register.opening ?? null,
     disjointSettlements: settlements, bookingAssignments: assignments, ...(reversals.length ? { reversalAssignments: reversals } : {}), claimIssues: [
       ...people.flatMap(p => p.issues),
       ...(ownPayments === null && data.personYears.some(p => p.contracts.length > 1) ? [open("OWN_CONTRACT_PLAN_OPEN", "ownPayments")] : []),
@@ -113,12 +138,16 @@ export function readFundingEvidence(input: unknown, previous: FundingEvidence | 
   const window = { from: "0100-01", through: "9999-12", lastFundingYear: null };
   deriveFunding(register, window); // Reject malformed historical identities before adopting any part.
   if (ownPayments) for (const event of ownPayments) monthIndex(event.month);
-  return { people, register, ownPayments: ownPayments as readonly Cashflow[] | null, selectedSchedules };
+  return { people, register, ownPayments: ownPayments as readonly Cashflow[] | null, bookedOwnPayments, ownOpening, selectedSchedules };
 }
 
 /** Posted evidence survives changes of assumptions, contribution inputs and legal context. */
-export function fundingRegisterForCase(data: FundingEvidence, isCurrent: boolean, openingUnchanged: boolean): FundingRegister {
-  if (isCurrent && openingUnchanged) return data.register;
+export function fundingRegisterForCase(data: FundingEvidence, isCurrent: boolean, openingUnchanged: boolean,
+  activeHypothesis = true): FundingRegister {
+  if (isCurrent && openingUnchanged) {
+    if (activeHypothesis || !data.register.hypothesis) return data.register;
+    return { ...data.register, registerVersion: jsonHash([data.register.registerVersion, "hypothesis-deselected"]), hypothesis: null };
+  }
   return { ...data.register, registerVersion: jsonHash([data.register.registerVersion, "history-only"]),
     activeClaimVersions: [], claimIssues: [], hypothesis: null, openingContextOpen: !openingUnchanged && Boolean(data.register.opening) };
 }

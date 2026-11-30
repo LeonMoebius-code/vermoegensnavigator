@@ -3,7 +3,7 @@ import { build } from "esbuild";
 import { PDFDocument } from "pdf-lib";
 import { expect, test, type Page } from "@playwright/test";
 import { enterStep, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
-import { childReversalDossiers, confirmedTransfer, evidenceB, fundingFile, personYear } from "./avd-r88-fixtures";
+import { childReversalDossiers, confirmedTransfer, evidenceB, evidenceS, fundingFile, personYear } from "./avd-r88-fixtures";
 
 async function enter(page: Page) {
   await page.goto("./");
@@ -37,7 +37,10 @@ test("R88-F01/F02 X01-X02: person total stays separate and A4 automatically incl
     { component: "base", childId: null, contractId: "V1", cents: 27000, evidence: evidenceB },
     { component: "base", childId: null, contractId: "V2", cents: 27000, evidence: evidenceB },
   ] });
-  const file = fundingFile([person], [confirmedTransfer(person, 27000)]);
+  const dossier = fundingFile([person], [confirmedTransfer(person, 27000)]);
+  // This case concerns a posted grant and an editable contribution scenario.
+  // Posted own payments are exercised separately by the R90-N4 regressions.
+  const file = { ...dossier, ownPayments: dossier.ownPayments.map(event => ({ ...event, amountEvidence: evidenceS })) };
   await page.getByLabel("Förderakte auswählen").setInputFiles({
     name: "synthetic-funding.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)),
   });
@@ -249,4 +252,149 @@ test("AVD A4: Crashmarker setzt den gemeinsamen Ereignismonat und hält Nullstre
   await expect(page.getByRole("figure", { name: "Kostenwirkung im Zeitverlauf" })).toBeVisible();
   await retirementButton(page, "M2 · Anlage und Risiko").click();
   await expect(page.getByRole("figure", { name: "Kapitalverläufe der Anlageprofile" })).toContainText("mit Crash");
+});
+
+const n4Person = () => personYear({ children: [],
+  contracts: [{ id: "V1", ownCents: 15000, eligibility: evidenceB }],
+  allocations: [{ component: "base", childId: null, contractId: "V1", cents: 7500, evidence: evidenceB }],
+});
+
+async function importN4Dossier(page: Page, data: object) {
+  const input = page.getByLabel("Förderakte auswählen");
+  if (!await input.isVisible()) await page.getByText("Förderbelege und mehrere Verträge", { exact: true }).click();
+  await input.setInputFiles({ name: "synthetic-r90-n4.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)) });
+  await expect(page.getByText("Förderakte übernommen.", { exact: true })).toBeVisible();
+}
+
+async function selectN4PaymentMode(page: Page, mode: "dated" | "holdings_only") {
+  const field = retirementInput(page, "Art des Zahlungsplans");
+  if (!await field.isVisible()) await page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true }).click();
+  await field.selectOption(mode);
+}
+
+test("R90-N4: posted own payment keeps its date and identity, ambiguous opening and draft block the comparison", async ({ page }) => {
+  await enterProtectedWorkspace(page);
+  await enterStep(page, "A4");
+  await openNeutralSettings(page);
+  await retirementInput(page, "Anfangskapital in Euro").fill("1000");
+  await enterStep(page, "A2");
+  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-12");
+  await selectN4PaymentMode(page, "holdings_only");
+  const valuation = retirementInput(page, "Kapital bewerten bis Monat");
+  const p = n4Person();
+  const dossier = fundingFile([p], [confirmedTransfer(p, 7500, "V1", "2027-07")]);
+  const posted = { ...dossier.ownPayments[0], kind: "regular", month: "2027-08" };
+  await importN4Dossier(page, { ...dossier, ownPayments: [posted] });
+  const own = page.getByTestId("customer-annual");
+  const grants = page.locator(".retirement-funding-totals > div").filter({ hasText: "Belegte Buchungen im Kalenderjahr" });
+  const capital = (label: string) => page.locator(".avd-capital-build > dl > div")
+    .filter({ has: page.getByText(label, { exact: true }) }).locator("dd");
+  for (const [month, payment, grant] of [
+    ["2027-12", "150,00 €", "75,00 €"], ["2028-12", "150,00 €", "75,00 €"],
+    ["2027-06", "0,00 €", "0,00 €"], ["2027-07", "0,00 €", "75,00 €"], ["2027-08", "150,00 €", "75,00 €"],
+  ]) {
+    if (!await valuation.isVisible()) await page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true }).click();
+    await valuation.fill(month);
+    await expect(own).toContainText(payment);
+    await expect(grants).toContainText(grant === "0,00 €" ? "Keine Buchungen im Zeitraum" : grant);
+    await enterStep(page, "A4");
+    await expect(capital("Eigenbeiträge")).toHaveText(payment);
+    await expect(capital("Zulagen im Modell")).toHaveText(grant);
+    await enterStep(page, "A2");
+  }
+
+  await selectN4PaymentMode(page, "dated");
+  await retirementInput(page, "Kapital bewerten bis Monat").fill("2027-12");
+  await expect(own).toContainText("Überschneidung");
+  const paymentDraft = retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?");
+  await paymentDraft.fill("125");
+  await expect(own).toContainText("Überschneidung");
+  await selectN4PaymentMode(page, "holdings_only");
+  await expect(own).toContainText("150,00 €");
+  await enterStep(page, "A4");
+  await openNeutralSettings(page);
+  await retirementInput(page, "Anfangskapital in Euro").fill("1100");
+  const output = retirementButton(page, "Fixierten Vergleich als PDF ausgeben");
+  await expect(page.getByText(/Eigenzahlungen offen.*Anfangsbestand/)).toBeVisible();
+  await expect(page.getByText(/Anlageklassen-Vorschau ist gesperrt/)).toBeVisible();
+  await expect(output).toBeDisabled();
+  await enterStep(page, "A2");
+  await expect(own).toContainText("Anfangsbestand");
+  await page.getByText("Förderbelege und mehrere Verträge", { exact: true }).click();
+  await expect(page.getByRole("table", { name: "Belegte Eigenzahlungen" })).toContainText("2027-08");
+  await expect(page.getByRole("table", { name: "Belegte Eigenzahlungen" })).toContainText("150,00 €");
+
+  // A new proof specifies the composition. Replaying the old dossier cannot do so.
+  await importN4Dossier(page, { ...dossier, ownPayments: [posted] });
+  await expect(own).toContainText("Anfangsbestand");
+  await importN4Dossier(page, { ...dossier, ownPayments: [posted], opening: {
+    id: "new-opening-proof", composition: "known", includedBookingIds: [], includedOwnPaymentIds: [],
+  } });
+  await expect(own).toContainText("150,00 €");
+  await enterStep(page, "A4");
+  await expect(capital("Eigenbeiträge")).toHaveText("150,00 €");
+  await expect(capital("Zulagen im Modell")).toHaveText("75,00 €");
+});
+
+test("R90-N4: dossier hypothesis needs an explicit fresh choice and prior PDF and CSV remain byte-identical", async ({ page }) => {
+  await enterProtectedWorkspace(page);
+  await enterStep(page, "A2");
+  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-12");
+  const p = n4Person();
+  const source = fundingFile([p]);
+  const dossier = { ...source, ownPayments: [{ ...source.ownPayments[0], month: "2027-08" }], chosenSchedule: {
+    version: "n4-explicit", firstYear: 2027, lastYear: 2027,
+    events: [{ personId: p.personId, year: 2027, component: "base", childId: null,
+      contractId: "V1", month: "2027-10", cents: 7500, confirmedBookingIds: [] }],
+  } };
+  const active = page.getByText("Förderhypothese der Akte aktiv.", { exact: true });
+  const choose = retirementButton(page, "Förderhypothese der Akte erneut wählen");
+  await importN4Dossier(page, dossier);
+  await expect(active).toBeVisible();
+  await enterStep(page, "A4");
+  await expect(page.getByText(/Diese getrennte Vorschau verwendet den regulären Beitragsentwurf/)).toBeVisible();
+  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  const combined = page.getByTestId("premium-comparison").getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ });
+  const fix = retirementButton(page, "Modellvergleich fixieren");
+  const pdf = retirementButton(page, "Fixierten Vergleich als PDF ausgeben");
+  const csv = retirementButton(page, "Fixierten Vergleich als CSV ausgeben");
+  const download = async (button: typeof pdf) => {
+    const event = page.waitForEvent("download");
+    await button.click();
+    return readFile((await (await event).path())!);
+  };
+  await expect(combined).toContainText("225,00 €");
+  await fix.click();
+  const oldPdf = await download(pdf), oldCsv = await download(csv);
+  const oldRevision = (await PDFDocument.load(oldPdf)).getSubject()!;
+  expect(oldCsv.toString()).toContain(oldRevision);
+
+  await enterStep(page, "A2");
+  await selectN4PaymentMode(page, "holdings_only");
+  await selectN4PaymentMode(page, "dated");
+  await importN4Dossier(page, dossier);
+  await expect(choose).toBeEnabled();
+  await enterStep(page, "A4");
+  await expect(combined).toContainText("Offen");
+  await expect(pdf).toBeDisabled();
+  await expect(csv).toBeDisabled();
+  await page.getByText("Historische Ausgaben dieser Sitzung", { exact: true }).click();
+  expect(await download(page.getByRole("button", { name: /^PDF · Historischer Bericht/ }))).toEqual(oldPdf);
+  expect(await download(page.getByRole("button", { name: /^CSV · Historischer Bericht/ }))).toEqual(oldCsv);
+
+  await enterStep(page, "A2");
+  const rate = retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?");
+  await rate.fill("125");
+  await rate.fill("100");
+  const evidence = page.getByText("Förderbelege und mehrere Verträge", { exact: true });
+  await evidence.click();
+  await expect(choose).toBeEnabled();
+  await choose.click();
+  await expect(active).toBeVisible();
+  await enterStep(page, "A4");
+  await expect(combined).toContainText("225,00 €");
+  await fix.click();
+  const nextPdf = await PDFDocument.load(await download(pdf));
+  expect(nextPdf.getSubject()).not.toBe(oldRevision);
+  expect((await download(csv)).toString()).toContain(nextPdf.getSubject());
 });

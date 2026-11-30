@@ -97,9 +97,9 @@ function SyntheticModel({ mode }: { mode: ProductModel }) {
   </section>;
 }
 
-export function RetirementCapital({ plan, change, result, calculate, stale, view, setView, selected }: {
+export function RetirementCapital({ plan, change, result, calculate, stale, view, setView, selected, blocked }: {
   plan: CustomerPlan; change: ChangeCustomerPlan; result: CapitalRun | null;
-  calculate: () => CapitalRun; stale: string | null; view: CapitalView; setView: (view: CapitalView) => void; selected: readonly ProductId[];
+  calculate: () => CapitalRun; blocked: boolean; stale: string | null; view: CapitalView; setView: (view: CapitalView) => void; selected: readonly ProductId[];
 }) {
   const [demo, setDemo] = useState(false);
   const update: ChangeCapitalDraft = (edit, field) => change(current => {
@@ -119,7 +119,7 @@ export function RetirementCapital({ plan, change, result, calculate, stale, view
     {stale && view === "neutral" && <p className="retirement-notice" role="status">{stale}</p>}
     {view === "neutral" ? <section className="panel retirement-neutral">
       <RetirementProjection draft={plan.capital} change={update} result={result} annualPlan={Boolean(plan.contribution)}
-        calculate={calculate}
+        calculate={calculate} blocked={blocked}
         chart={result?.status === "responses" && <NeutralCharts result={result} />} />
     </section> : <>
       <section className="panel retirement-model-blocked" aria-label="Herstellerrechnung">
