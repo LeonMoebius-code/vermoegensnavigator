@@ -1,7 +1,7 @@
 import { jsonHash } from "../../domain/case/recovery-hash";
 import { AvdError, requireAvd } from "../../domain/retirement/avd-data";
 import { monthIndex, valuationMonths, type Timeline } from "../../domain/retirement/premium-calendar";
-import { newPremiumIdentity, type Cashflow, type Evidence, type FundingPerspective } from "../../domain/retirement/premium-contract";
+import { newPremiumIdentity, open, type Cashflow, type Evidence, type FundingPerspective } from "../../domain/retirement/premium-contract";
 import { claimId, claimVersion, type Claim, type FundingRegister, type Hypothesis } from "../../domain/retirement/premium-funding";
 import { DEFAULT_INFLATION } from "../../domain/retirement/premium-price";
 import type { PremiumDraft } from "../../domain/retirement/premium-session";
@@ -16,21 +16,26 @@ export interface BoundFundingEvidence {
   readonly data: FundingEvidence;
   readonly basis: string | null;
   readonly draftBasis: string | null;
-  readonly opening: { readonly cents: number | null; readonly month: string };
+  readonly opening: OpeningContext;
+  readonly openingContexts: ReadonlyMap<string, OpeningContext>;
   readonly activation: string | null;
 }
 
-export type SelectedFunding = { readonly basis: string; readonly caseId: string; readonly bookingMonth: string;
+type OpeningContext = { readonly cents: number | null; readonly month: string };
+export type SelectedFunding = { readonly basis: string; readonly caseId: string; readonly bookingMonth: string; readonly timing: string | null;
   readonly register: FundingRegister };
 
 export function fundingBasis(plan: CustomerPlan) {
   return jsonHash({ start: plan.capital.start, end: plan.capital.end, evidence: plan.evidence, birthYear: plan.birthYear,
     funding: plan.funding, children: plan.children, cashflows: customerPayments(plan) });
 }
-export const matchingFunding = (plan: CustomerPlan, selected: SelectedFunding | null) =>
-  selected && selected.basis === fundingBasis(plan) ? selected : null;
+const timingBasis = (timeline: Timeline) => jsonHash([timeline.paymentMode ?? (timeline.contributions.kind === "regular" ? "dated" : "holdings_only"),
+  timeline.valuationStart, timeline.valuationEnd]);
+export const matchingFunding = (plan: CustomerPlan, selected: SelectedFunding | null, timeline?: Timeline | null) =>
+  selected && selected.basis === fundingBasis(plan) && (selected.timing === null || timeline && selected.timing === timingBasis(timeline))
+    ? selected : null;
 
-export function selectScenarioFunding(plan: CustomerPlan, caseId: string, bookingMonth: string): SelectedFunding | null {
+export function selectScenarioFunding(plan: CustomerPlan, caseId: string, bookingMonth: string, timeline?: Timeline): SelectedFunding | null {
   const trial = customerGrant(plan);
   if (trial.status !== "calculated") return null;
   const { result, input } = trial;
@@ -55,7 +60,7 @@ export function selectScenarioFunding(plan: CustomerPlan, caseId: string, bookin
   };
   add("base", null, result.baseGrantCents);
   for (const child of result.childGrants) add("child", child.childId, child.grantCents);
-  return { basis: fundingBasis(plan), caseId, bookingMonth, register: {
+  return { basis: fundingBasis(plan), caseId, bookingMonth, timing: timeline ? timingBasis(timeline) : null, register: {
     registerVersion: version, claims, activeClaimVersions: claims.map(claimVersion), booked: [], opening: null, disjointSettlements: [],
     hypothesis: { version, scheduleRevision: version, firstYear: input.contributionYear, lastYear: input.contributionYear, events },
   } };
@@ -107,17 +112,22 @@ function openingMatches(plan: CustomerPlan, timeline: Timeline, bound: BoundFund
 export function importBoundFunding(plan: CustomerPlan, timing: TimelineDraft, data: FundingEvidence, previous: BoundFundingEvidence | null) {
   const { timeline, effective, payments } = timedPaymentBasis(plan, timing);
   const basis = effective && payments.status === "valid" && timing.mode !== "holdings_only" ? fundingBasis(effective) : null;
-  const newOpeningProof = data.ownOpening && data.ownOpening.id !== previous?.data.ownOpening?.id;
-  const opening = previous && !newOpeningProof ? previous.opening :
-    { cents: parseEuroCents(plan.capital.initial), month: plan.capital.start };
+  const currentOpening = { cents: parseEuroCents(plan.capital.initial), month: plan.capital.start };
+  const openingContexts = new Map(previous?.openingContexts);
+  const proof = data.ownOpening;
+  if (proof && !openingContexts.has(proof.id)) openingContexts.set(proof.id, currentOpening);
+  const opening = (proof && openingContexts.get(proof.id)) || previous?.opening || currentOpening;
   const next: BoundFundingEvidence = { data, basis,
-    draftBasis: effective && payments.status === "valid" ? fundingBasis(plan) : null, opening, activation: null };
+    draftBasis: effective && payments.status === "valid" ? fundingBasis(plan) : null, opening, openingContexts, activation: null };
   // Uploading a prepared dossier with a chosen schedule is an explicit submission.
   // Replays of that schedule after invalidation need a fresh choice.
   const submitted = data.register.hypothesis;
   const known = submitted && previous?.data.selectedSchedules.has(submitted.version);
   const binding = hypothesisBinding(plan, timeline, next);
-  return { ...next, activation: !known || previous?.activation === binding ? binding : null };
+  const activation = !known || previous?.activation === binding ? binding : null;
+  if (previous && previous.data.register.registerVersion === data.register.registerVersion && previous.basis === basis
+    && previous.draftBasis === next.draftBasis && previous.opening === opening && previous.activation === activation) return previous;
+  return { ...next, activation };
 }
 
 export function hypothesisBinding(plan: CustomerPlan, timeline: Timeline | null, bound: BoundFundingEvidence | null) {
@@ -125,7 +135,7 @@ export function hypothesisBinding(plan: CustomerPlan, timeline: Timeline | null,
     || (bound.data.register.opening && !openingMatches(plan, timeline, bound))
     || effectiveOwnPayments(plan, timeline, bound).issue) return null;
   return jsonHash([bound.basis, bound.data.register.registerVersion, bound.data.register.hypothesis.scheduleRevision,
-    parseEuroCents(plan.capital.initial), timeline.valuationStart, timeline.valuationEnd]);
+    parseEuroCents(plan.capital.initial), timingBasis(timeline)]);
 }
 
 export function retainHypothesis(plan: CustomerPlan, timing: TimelineDraft, bound: BoundFundingEvidence | null) {
@@ -133,10 +143,12 @@ export function retainHypothesis(plan: CustomerPlan, timing: TimelineDraft, boun
   return { ...bound, activation: null };
 }
 
-export function boundFundingRegister(plan: CustomerPlan, timeline: Timeline, bound: BoundFundingEvidence) {
-  const active = Boolean(bound.activation && bound.activation === hypothesisBinding(plan, timeline, bound));
+export function boundFundingRegister(plan: CustomerPlan, timeline: Timeline, bound: BoundFundingEvidence,
+  ownIssue = effectiveOwnPayments(plan, timeline, bound).issue) {
+  const active = Boolean(!ownIssue && bound.activation && bound.activation === hypothesisBinding(plan, timeline, bound));
   const openingCurrent = !bound.data.register.opening || openingMatches(plan, timeline, bound);
-  return fundingRegisterForCase(bound.data, currentBoundFunding(plan, timeline, bound), openingCurrent, active);
+  const register = fundingRegisterForCase(bound.data, currentBoundFunding(plan, timeline, bound), openingCurrent, active);
+  return ownIssue ? { ...register, claimIssues: [...(register.claimIssues ?? []), open(ownIssue, "ownPayments")] } : register;
 }
 
 export function effectiveOwnPayments(plan: CustomerPlan, timeline: Timeline, bound: BoundFundingEvidence | null) {
@@ -173,27 +185,63 @@ export function effectiveOwnPayments(plan: CustomerPlan, timeline: Timeline, bou
 
   const history = bound?.data.bookedOwnPayments ?? [];
   const opening = bound && openingMatches(plan, timeline, bound);
-  const included = new Set(opening ? bound?.data.ownOpening?.includedOwnPaymentIds : undefined);
-  const booked = history.filter(event => period.has(event.month) && !(included.has(event.id) && event.month === timeline.valuationStart));
   const initial = parseEuroCents(plan.capital.initial);
-  const openingOpen = (initial !== 0 && booked.some(event => event.cents > 0 &&
-    (!opening || event.month === timeline.valuationStart && !bound?.data.ownOpening)))
-    || booked.some(event => included.has(event.id));
+  const belongsToCase = (event: Cashflow) => bound?.data.bookedOwnOwners.has(event.id);
+  const byId = new Map(history.map(event => [event.id, event]));
+  const included = new Set<string>();
+  let openingOpen = false;
+  for (const id of bound?.data.ownOpening?.includedOwnPaymentIds ?? []) {
+    const event = byId.get(id);
+    // No supplied evidence can reconcile a positive included payment to a
+    // zero opening balance. A future event cannot be part of that balance.
+    if (!event || !belongsToCase(event) || bound?.data.unresolvedOwnIds.has(id)
+      || !opening || event.month > timeline.valuationStart || (initial === 0 && event.cents > 0)) {
+      openingOpen = true;
+    } else {
+      included.add(id);
+    }
+  }
+  const booked = history.filter(event => belongsToCase(event) && period.has(event.month) && !included.has(event.id));
+  openingOpen ||= initial !== 0 && booked.some(event => event.cents > 0 &&
+    (!opening || event.month === timeline.valuationStart && !bound?.data.ownOpening));
   const byMonth = new Map<string, Cashflow[]>();
-  for (const event of booked) if (event.cents > 0) {
+  for (const event of usesDossier ? history : booked) if (event.cents > 0) {
     const sameMonth = byMonth.get(event.month);
     if (sameMonth) sameMonth.push(event);
     else byMonth.set(event.month, [event]);
   }
-  const overlap = planned.some(event => event.cents > 0 && byMonth.get(event.month)?.some(actual =>
+  const candidates = usesDossier ? imported.filter(event => event.amountEvidence.class === "S") : planned;
+  const overlap = candidates.some(event => event.cents > 0 && byMonth.get(event.month)?.some(actual =>
     actual.contractId === null || event.contractId === null || event.contractId === actual.contractId));
-  const issue = openingOpen ? "OWN_OPENING_OVERLAP_OPEN" : overlap ? "OWN_PLAN_OVERLAP_OPEN" : null;
+  const plannedOutOfTerm = usesDossier && domain.kind === "regular" && candidates.some(event =>
+    event.cents > 0 && event.kind === "regular" && period.has(event.month) && (event.month < domain.first || event.month > domain.last));
+  const bookedYears = new Set(history.filter(event => belongsToCase(event) && event.cents > 0).map(event => event.month.slice(0, 4)));
+  const unallocatedDraft = !usesDossier && planned.some(event => event.cents > 0 && bookedYears.has(event.month.slice(0, 4)));
+  let legacyDraftOpen = false;
+  if (bound && imported === null && domain.kind === "regular" && currentBoundFunding(plan, timeline, bound)) {
+    const startYear = Number(domain.first.slice(0, 4)), endYear = Number(domain.last.slice(0, 4));
+    const totals = new Map<number, bigint>();
+    for (const event of [...history.filter(belongsToCase), ...planned]) {
+      const year = Number(event.month.slice(0, 4));
+      totals.set(year, (totals.get(year) ?? 0n) + BigInt(event.cents));
+    }
+    for (const [year, expected] of bound.data.annualOwnCents) {
+      if (year >= startYear && year <= endYear || totals.has(year)) {
+        if (expected.length !== 1 || (totals.get(year) ?? 0n) !== BigInt(expected[0])) legacyDraftOpen = true;
+      }
+    }
+  }
+  const annualOpen = bound?.data.ownYearOpen || plannedOutOfTerm || unallocatedDraft || legacyDraftOpen;
+  const issue = openingOpen ? "OWN_OPENING_OVERLAP_OPEN" : overlap ? "OWN_PLAN_OVERLAP_OPEN"
+    : annualOpen ? "OWN_CONTRACT_YEAR_OPEN" : null;
   return { booked, planned, issue, events: issue ? null : [...booked, ...planned], usesDossier };
 }
 
-export const ownPaymentIssueText = (issue: string) => issue === "OWN_OPENING_OVERLAP_OPEN"
-  ? "Eigenzahlungen offen. Bitte belegen, welche Zahlungen im Anfangsbestand enthalten sind."
-  : "Eigenzahlungen offen. Bitte die Überschneidung zwischen belegten Zahlungen und Beitragsentwurf klären.";
+export const ownPaymentIssueText = (issue: string) => {
+  if (issue === "OWN_OPENING_OVERLAP_OPEN") return "Eigenzahlungen offen. Bitte belegen, welche Zahlungen im Anfangsbestand enthalten sind.";
+  if (issue === "OWN_CONTRACT_YEAR_OPEN") return "Eigenzahlungen offen. Bitte die Zahlungen je Vertrag und Förderjahr mit der Akte abgleichen.";
+  return "Eigenzahlungen offen. Bitte die Überschneidung zwischen belegten Zahlungen und Beitragsentwurf klären.";
+};
 
 export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevision: string, terms: PremiumTerms,
   selection: SelectedFunding | null, dates?: Timeline, bound: BoundFundingEvidence | null = null, product: ProductDraft | null = null): PremiumDraft {
@@ -201,12 +249,14 @@ export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevisi
   const preliminary: Timeline = dates ?? { valuationStart: start, valuationEnd: end,
     contributions: { kind: "regular", first: start, last: end }, finalFundingYear: null, payoutStart: null };
   const effective = effectivePaymentPlan(plan, preliminary);
-  const selected = preliminary.contributions.kind === "regular" ? matchingFunding(effective, selection) : null;
-  const activeFunding = bound ? boundFundingRegister(plan, preliminary, bound)
+  const selected = preliminary.contributions.kind === "regular" ? matchingFunding(effective, selection, preliminary) : null;
+  const { events, booked, issue: ownIssue } = effectiveOwnPayments(plan, preliminary, bound);
+  const historicalOnly = ownIssue === "OWN_CONTRACT_YEAR_OPEN" || ownIssue === "OWN_PLAN_OVERLAP_OPEN";
+  const own = events ?? (historicalOnly ? booked : null);
+  requireAvd(own, ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments");
+  const activeFunding = bound ? boundFundingRegister(plan, preliminary, bound, ownIssue)
     : selected?.caseId === caseId ? selected.register : null;
   const timeline = { ...preliminary, finalFundingYear: dates ? preliminary.finalFundingYear : activeFunding?.hypothesis?.lastYear ?? null };
-  const { events: own, issue: ownIssue } = effectiveOwnPayments(plan, timeline, bound);
-  requireAvd(own, ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments");
   const initial = parseEuroCents(plan.capital.initial);
   requireAvd(initial !== null, "OPENING_INVALID", "initial");
   const rate = parseCustomerTotalReturn(terms.totalReturn);
@@ -219,7 +269,7 @@ export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevisi
   };
   for (const offset of CUSTOMER_RETURN.offsetsBps) {
     add("NEUTRAL", activeFunding ? "BEDINGT_KOMBINIERT" : "OHNE_ZULAGEN", offset);
-    if (activeFunding?.booked.length) add("NEUTRAL", "NUR_BELEGTE_HISTORIE", offset);
+    if (activeFunding?.booked.length || historicalOnly && booked.length) add("NEUTRAL", "NUR_BELEGTE_HISTORIE", offset);
     if (activeFunding && (terms.compareWithout || !activeFunding.hypothesis)) add("NEUTRAL", "OHNE_ZULAGEN", offset);
     if (plan.capital.referenceEnabled) add("ETF_BRUTTO", "OHNE_ZULAGEN", offset);
   }
@@ -239,5 +289,7 @@ export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevisi
     mode: "manual" as const, month: terms.priceMonth, evidence: { class: "S" as const, source: "Gewählter Preisbezugsmonat", version: jsonHash(terms.priceMonth) },
   } : { mode: "automatic" as const };
   return { caseRevision, savings: { caseId, timeline, openingCents: initial, openingVersion: jsonHash(initial), own,
-    funding: activeFunding, profiles: configured?.profiles ?? [] }, curves, price, inflation };
+    funding: activeFunding, profiles: configured?.profiles ?? [] },
+    curves: historicalOnly ? curves.map(curve => curve.perspective === "NUR_BELEGTE_HISTORIE" ? curve
+      : { ...curve, blocked: open(ownIssue, "ownPayments") }) : curves, price, inflation };
 }

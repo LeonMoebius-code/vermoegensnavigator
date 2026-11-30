@@ -4,7 +4,7 @@ import { CUSTOMER_RETURN, parseCustomerTotalReturn, productStressDifference } fr
 import { resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
 import type { CustomerPlan } from "./customer-plan-adapter";
 import { euro } from "./direct-grant-adapter";
-import { buildPremiumDraft, matchingFunding, ownPaymentIssueText, timedPaymentBasis, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
+import { buildPremiumDraft, effectiveOwnPayments, matchingFunding, ownPaymentIssueText, timedPaymentBasis, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
 
 import type { BoundFundingEvidence } from "./premium-plan-adapter";
 
@@ -33,7 +33,8 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
   const [view, setView] = useState(controller.view);
   const publish = (next: ModelView) => { controller.view = next; setView(next); };
   const active = timedPaymentBasis(plan, timing);
-  const selected = active.effective && timing.mode !== "holdings_only" ? matchingFunding(active.effective, selection) : null;
+  const selected = active.effective && timing.mode !== "holdings_only" ? matchingFunding(active.effective, selection, active.timeline) : null;
+  const ownIssue = active.timeline && active.payments.status === "valid" ? effectiveOwnPayments(plan, active.timeline, fundingEvidence).issue : null;
   const { totalReturn, valueBasis, compareWithout } = terms;
   const screen = workspace?.rights.screen ?? PUBLIC_MODEL_RIGHTS.screen;
   const key = JSON.stringify([caseRevision, terms, workspace?.rights, workspace?.scope, selection?.register.registerVersion, fundingEvidence?.data.register.registerVersion, fundingEvidence?.activation, fundingEvidence?.basis, timing, plan, product?.catalog.catalog.hash, product?.paths, product?.configurations]);
@@ -103,9 +104,9 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
         {!terms.priceMonth && <small>Automatischer Preisbezug auf den Monat der Berechnung.</small>}
       </div>}
       {invalidReturn && <p className="avd-open" role="status">Bitte einen Wert von −10 bis +15 mit höchstens zwei Nachkommastellen eingeben.</p>}
-      {!invalidReturn && visible?.issue && <p className="avd-open" role="status">{visible.issue === "END_OVERRIDE_CONFLICT"
+      {!invalidReturn && ownIssue && <p className="avd-open" role="status">{ownPaymentIssueText(ownIssue)}</p>}
+      {!invalidReturn && !ownIssue && visible?.issue && <p className="avd-open" role="status">{visible.issue === "END_OVERRIDE_CONFLICT"
         ? "Aktuelle Vergleichszahl offen. Bitte den Endmonatkonflikt in A2 auflösen."
-        : visible.issue === "OWN_OPENING_OVERLAP_OPEN" || visible.issue === "OWN_PLAN_OVERLAP_OPEN" ? ownPaymentIssueText(visible.issue)
         : visible.issue === "INFLATION_OPEN" ? "Bitte eine Inflationsannahme über −100 % mit höchstens zwei Nachkommastellen eingeben."
           : "Aktuelle Vergleichszahl offen. Bitte Anfangskapital und Zahlungsplan prüfen."}</p>}
       <PremiumAnalysis analysis={analysis} snapshot={visible?.snapshot ?? null} curveIds={visible?.curveIds ?? []}
@@ -127,7 +128,8 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
           const marketOffset = Number(curve.curveId.split(":").at(-1));
           const rate = curve.modelMode === "M1" ? Number(curve.marketBasis) / 100 : (slider + marketOffset) / 100;
           const label = curve.label ?? (curve.modelMode === "ETF_BRUTTO" ? "ETF-Bruttoreferenz" : curve.fundingPerspective === "BEDINGT_KOMBINIERT"
-            ? "Mit gewählter Förderannahme" : curve.fundingPerspective === "NUR_BELEGTE_HISTORIE" ? "Nur belegte Förderbuchungen" : "Ohne Zulagen");
+            ? "Mit gewählter Förderannahme" : curve.fundingPerspective === "NUR_BELEGTE_HISTORIE"
+              ? ownIssue ? "Nur belegte Zahlungen · Teilansicht" : "Nur belegte Förderbuchungen" : "Ohne Zulagen");
           const last = curve.rows.at(-1);
           const stressRow = curve.rows.find(row => "portfolio" in row && row.portfolio?.stress);
           const stress = stressRow?.portfolio?.stress;

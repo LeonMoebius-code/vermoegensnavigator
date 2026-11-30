@@ -14,7 +14,8 @@ import { reference } from "../app/domain/retirement/identity-contract";
 import { parseStressLoss, productCurves, productPathKey, selectProductOption, tariffFeature } from "../app/presentation/retirement/premium-product-configuration";
 import { emptyProductAnswers, preferenceMatches, products } from "../app/presentation/retirement/product-finder-data";
 import { allowedChannels, confirmedTransfer, evidenceB as B, evidenceS as S, fundingFile, personYear, syntheticPremiumWorkspace } from "../tests/browser/avd-r88-fixtures";
-import { buildPremiumDraft, DEFAULT_PREMIUM_TERMS, effectiveOwnPayments, importBoundFunding, retainHypothesis } from "../app/presentation/retirement/premium-plan-adapter";
+import { buildPremiumDraft, DEFAULT_PREMIUM_TERMS, effectiveOwnPayments, hypothesisBinding, importBoundFunding, matchingFunding,
+  retainHypothesis, selectScenarioFunding, timedPaymentBasis, type BoundFundingEvidence } from "../app/presentation/retirement/premium-plan-adapter";
 import { editMonthlyContribution, emptyCustomerPlan } from "../app/presentation/retirement/customer-plan-adapter";
 import { DEFAULT_TIMELINE_DRAFT, resolvePremiumTimeline, type TimelineDraft } from "../app/presentation/retirement/premium-timeline";
 import { record, reseal } from "../tests/browser/avd-catalog-fixture";
@@ -550,4 +551,191 @@ test("R90-N4: a payment revision rejects the prior operation and leaves booked r
   const projection = deriveFunding(model.savings.funding!, { from: timeline.valuationStart, through: timeline.valuationEnd, lastFundingYear: null });
   assert.deepEqual(projection.perspectives.BEDINGT_KOMBINIERT.payments.map(event => event.cents), [2500]);
   assert.ok(projection.perspectives.BEDINGT_KOMBINIERT.issues.some(issue => issue.reason === "CLAIM_REMAINDER_OPEN"));
+});
+
+const n5Dated = DEFAULT_TIMELINE_DRAFT;
+const n5Age: TimelineDraft = { ...n5Dated, mode: "end_age", endAge: "48", birthMonth: "1" };
+const n5Holdings: TimelineDraft = { ...n5Dated, mode: "holdings_only" };
+const n5Default = emptyCustomerPlan();
+const n5Plan = { ...n5Default, birthYear: "1980", capital: { ...n5Default.capital, initial: "1000", end: "2027-12" } };
+const n5Person = personYear({ children: [], contracts: [{ id: "V1", ownCents: 15000, eligibility: B }],
+  allocations: [allocation("base", "V1", 7500)] });
+const n5Booked = { ...fundingFile([n5Person]).ownPayments[0], month: "2027-08", kind: "regular" };
+const n5Schedule = { version: "funding-v1", firstYear: 2027, lastYear: 2027, events: [{
+  personId: "P", year: 2027, component: "base", childId: null, contractId: "V1", month: "2027-10", cents: 7500, confirmedBookingIds: [],
+}] };
+const n5File = { ...fundingFile([n5Person]), ownPayments: [n5Booked], chosenSchedule: n5Schedule };
+const n5Dates = (timing = n5Dated, plan = n5Plan) => resolvePremiumTimeline(plan, timing, null);
+const n5Own = (bound: BoundFundingEvidence, timing = n5Dated, plan = n5Plan) => effectiveOwnPayments(plan, n5Dates(timing, plan), bound);
+const n5Import = (input: unknown, previous: BoundFundingEvidence | null = null, timing = n5Dated, plan = n5Plan) =>
+  importBoundFunding(plan, timing, readFundingEvidence(input, previous?.data), previous);
+const n5Choose = (bound: BoundFundingEvidence, timing = n5Dated) =>
+  ({ ...bound, activation: hypothesisBinding(n5Plan, n5Dates(timing), bound) });
+const n5Draft = (revision: string, evidence: BoundFundingEvidence, timing = n5Dated) =>
+  buildPremiumDraft(n5Plan, "n5", revision, { ...DEFAULT_PREMIUM_TERMS, totalReturn: "0" }, null, n5Dates(timing), evidence);
+const n5Neutral = (snapshot: ReturnType<typeof publish>, side: "BEDINGT_KOMBINIERT" | "NUR_BELEGTE_HISTORIE") =>
+  snapshot.subresults.flatMap(({result}) => result.status === "computed" ? [result.value] : [])
+    .find(curve => curve.curveId === "NEUTRAL:" + side + ":0");
+
+test("R90-N5 A/D: reconcile the merged annual ledger, preserve the booked partial and recover only on a sound basis", async () => {
+  const store = createPremiumSession({ rights: allowedChannels, scope: "internal" });
+  const initial = n5Import(n5File);
+  const prior = publish(store, n5Draft("initial", initial));
+  const complete = n5Neutral(prior, "BEDINGT_KOMBINIERT")!;
+  assert.deepEqual(complete.end, { status: "computed", cents: 122500 });
+  assert.deepEqual(complete.ownPaymentEvents, [n5Booked]);
+  assert.deepEqual(complete.grantEvents.map(e => [e.contractId, e.month, e.cents]), [["V1", "2027-10", 7500]]);
+  assert.ok(store.commitOperation(store.reserveOperation("fix")!));
+  const document = await store.commitDocument(store.reserveOperation("pdf")!);
+  assert.ok(document);
+  const bytes = store.readDocument(document.id, "n5")!.bytes;
+  const stale = store.reserveOperation("csv");
+  assert.ok(stale);
+
+  const conflicting = { ...n5File, ownPayments: [{ ...n5Booked, id: "new-plan", month: "2027-10", amountEvidence: S }] };
+  let bound = n5Import(conflicting, initial);
+  for (const timing of [n5Dated, n5Age, { ...n5Holdings, valuationEnd: "2027-06" }, n5Dated]) {
+    const retained = retainHypothesis(n5Plan, timing, bound)!;
+    bound = n5Import(conflicting, retained, timing);
+    assert.deepEqual(bound.data.bookedOwnPayments, [n5Booked]);
+    assert.equal(n5Own(bound, timing).issue, "OWN_CONTRACT_YEAR_OPEN");
+    assert.equal(n5Choose(bound, timing).activation, null);
+    const open = publish(store, n5Draft("open-" + timing.mode, bound, timing));
+    assert.equal(open.complete, false);
+    assert.equal(store.reserveOperation("fix"), null);
+    assert.equal(store.reserveOperation("pdf"), null);
+    const history = n5Neutral(open, "NUR_BELEGTE_HISTORIE");
+    if (timing.mode === "holdings_only") assert.equal(history, undefined);
+    else {
+      assert.deepEqual(history?.ownPaymentEvents, [n5Booked]);
+      assert.deepEqual(history?.end, { status: "computed", cents: 115000 });
+    }
+  }
+  assert.equal(await store.commitDocument(stale), null);
+  assert.deepEqual(store.readDocument(document.id, "n5")!.bytes, bytes);
+  const workspace = syntheticPremiumWorkspace(), path = workspace.paths[0];
+  const product = { paths: workspace.paths, catalog: modelCatalog(workspace.catalog, "internal"),
+    configurations: { [productPathKey(path)]: selectProductOption(path, 0) } };
+  const affected = buildPremiumDraft(n5Plan, "n5", "open-product", DEFAULT_PREMIUM_TERMS, null, n5Dates(), bound, product);
+  for (const mode of ["M1", "M2"]) {
+    const curve = affected.curves.find(curve => curve.model.mode === mode);
+    assert.equal(curve?.blocked?.reason, "OWN_CONTRACT_YEAR_OPEN");
+  }
+
+  const corrected = n5Import({ ...n5File, ownPayments: [] }, bound);
+  assert.deepEqual(n5Own(corrected).events, [n5Booked]);
+  assert.equal(corrected.activation, null);
+  const reopened = publish(store, n5Draft("proof", n5Choose(corrected)));
+  assert.ok(reopened.complete);
+  assert.notEqual(reopened.comparisonRevision, prior.comparisonRevision);
+  assert.deepEqual(n5Neutral(reopened, "BEDINGT_KOMBINIERT")?.end, { status: "computed", cents: 122500 });
+});
+
+test("R90-N5 A: identity, contract, person and year are distinct from modeled months", () => {
+  const implicit = n5Import({ ...n5File, ownPayments: null });
+  assert.equal(n5Own(implicit).issue, "OWN_CONTRACT_YEAR_OPEN"); // The draft's 1,200 EUR cannot support a 150 EUR dossier basis.
+  assert.equal(implicit.activation, null);
+  const matching = personYear({ children: [], contracts: [{ id: "V1", ownCents: 120000, eligibility: B }] });
+  const legacy = n5Import({ ...fundingFile([matching]), ownPayments: null });
+  assert.equal(n5Own(legacy).events?.reduce((sum, event) => sum + event.cents, 0), 120000);
+
+  const first = { ...n5Booked, cents: 9000 };
+  const plan = { ...n5Booked, id: "disjoint-60", month: "2027-10", cents: 6000, amountEvidence: S };
+  const person90 = { ...n5Person, contracts: [{ id: "V1", ownCents: 9000, eligibility: B }],
+    allocations: [allocation("base", "V1", 4500)] };
+  const previous = n5Import({ ...fundingFile([person90]), ownPayments: [first] });
+  const compatible = n5Import({ ...n5File, ownPayments: [plan] }, previous);
+  assert.deepEqual(n5Own(compatible).events, [first, plan]);
+  const equivalent = { ...n5File, ownPayments: [plan, first] };
+  const canonical = n5Import(equivalent, compatible);
+  assert.equal(n5Import({ ...equivalent, ownPayments: [first, plan, first] }, canonical), canonical);
+  assert.equal(n5Own(n5Import({ ...equivalent, ownPayments: [first, { ...plan, month: first.month }] }, canonical)).issue,
+    "OWN_PLAN_OVERLAP_OPEN");
+  assert.throws(() => n5Import({ ...equivalent, ownPayments: [{ ...first, cents: 9001 }, plan] }, canonical), /IDENTITY_COLLISION/);
+  const shorter = { ...n5Plan, capital: { ...n5Plan.capital, end: "2027-09" } };
+  const extended = { ...n5Dated, valuationEnd: "2027-12" };
+  assert.equal(n5Own(n5Import(equivalent, null, extended, shorter), extended, shorter).issue, "OWN_CONTRACT_YEAR_OPEN");
+  const owner = { ...n5Person, personId: "other" };
+  assert.equal(n5Own(n5Import({ ...fundingFile([owner]), ownPayments: [n5Booked] }, n5Import(n5File))).issue, "OWN_CONTRACT_YEAR_OPEN");
+
+  const other = personYear({ year: 2028, ruleVersion: "estg-2028-v1", children: [], contracts: [{ id: "V2", ownCents: 6000, eligibility: B }] });
+  const grant = confirmedTransfer(n5Person, 7500, "V1", "2028-08");
+  const laterOwn = { ...plan, contractId: "V2", month: "2028-10", kind: "special" };
+  const separate = { ...fundingFile([person90, other]), ownPayments: [laterOwn] };
+  const earlier = n5Import({ ...n5File, bookings: [grant] });
+  const shifted = n5Import(separate, n5Import({ ...fundingFile([person90]), ownPayments: [first] }));
+  assert.deepEqual(n5Own(shifted).events, [first]); // October 2028 is outside the modeled window.
+  assert.deepEqual(n5Own(shifted, { ...n5Dated, valuationEnd: "2028-12" }).events, [first, laterOwn]);
+  const historical = deriveFunding(earlier.data.register, { from: "2028-01", through: "2028-12", lastFundingYear: null });
+  assert.deepEqual(historical.perspectives.NUR_BELEGTE_HISTORIE.payments.map(e => [e.contractId, e.month, e.cents]),
+    [["V1", "2028-08", 7500]]);
+  const sameContractNextYear = { ...other, contracts: [{ id: "V1", ownCents: 6000, eligibility: B }] };
+  assert.equal(n5Own(n5Import({ ...fundingFile([person90, sameContractNextYear]),
+    ownPayments: [{ ...laterOwn, contractId: "V1" }] }, previous)).issue, null);
+});
+
+test("R90-N5 B/D: opening evidence stays bound independently of valuation and reimports", () => {
+  const january = { ...n5Booked, month: "2027-01" };
+  const proof = (id: string, ...includedOwnPaymentIds: string[]) =>
+    ({ id, composition: "known", includedBookingIds: [], includedOwnPaymentIds });
+  const invalid = { ...n5File, opening: proof("future", n5Booked.id) };
+  let bound = n5Import(invalid, null, n5Holdings);
+  for (const end of ["2027-12", "2027-06", "2027-12"]) {
+    const timing = { ...n5Holdings, valuationEnd: end };
+    bound = n5Import(invalid, bound, timing);
+    assert.equal(n5Own(bound, timing).issue, "OWN_OPENING_OVERLAP_OPEN");
+    assert.throws(() => n5Draft("invalid-" + end, bound, timing), /OWN_OPENING_OVERLAP_OPEN/);
+  }
+  const documented = n5Import({ ...n5File, opening: proof("excluded") }, bound, n5Holdings);
+  assert.deepEqual(n5Own(documented, { ...n5Holdings, valuationEnd: "2027-06" }).events, []);
+  assert.deepEqual(n5Own(documented, n5Holdings).events, [n5Booked]);
+
+  const jan = { ...n5File, ownPayments: [january], opening: proof("start", january.id) };
+  const start = n5Import(jan);
+  assert.deepEqual(n5Own(start).events, []);
+  assert.deepEqual(start.data.bookedOwnPayments, [january]);
+  const startsLater = { ...n5Plan, capital: { ...n5Plan.capital, start: "2027-02" } };
+  const laterProof = n5Import({ ...jan, opening: proof("preceding", january.id) }, start, n5Dated, startsLater);
+  assert.deepEqual(n5Own(laterProof, n5Dated, startsLater).events, []);
+  assert.deepEqual(laterProof.data.bookedOwnPayments, [january]);
+  const zero = { ...n5Plan, capital: { ...n5Plan.capital, initial: "0" } };
+  assert.equal(n5Own(n5Import(jan, null, n5Dated, zero), n5Dated, zero).issue, "OWN_OPENING_OVERLAP_OPEN");
+  const edited = { ...n5Plan, capital: { ...n5Plan.capital, initial: "1100" } };
+  assert.equal(n5Own(n5Import(jan, start, n5Dated, edited), n5Dated, edited).issue, "OWN_OPENING_OVERLAP_OPEN");
+  const replaced = n5Import({ ...jan, opening: proof("new-start", january.id) }, start, n5Dated, edited);
+  assert.deepEqual(n5Own(replaced, n5Dated, edited).events, []);
+  const replay = n5Import(jan, replaced, n5Dated, edited);
+  assert.equal(n5Own(replay, n5Dated, edited).issue, "OWN_OPENING_OVERLAP_OPEN");
+  assert.throws(() => n5Import({ ...jan, opening: proof("start") }, replaced), /OWN_OPENING_VERSION_REUSED/);
+
+  const wrong = { ...january, id: "foreign", contractId: "NOT-IN-DOSSIER", cents: 9000 };
+  const foreign = n5Import({ ...jan, ownPayments: [january, wrong], opening: proof("foreign", wrong.id) });
+  assert.equal(n5Own(foreign).issue, "OWN_OPENING_OVERLAP_OPEN");
+  assert.equal(foreign.data.bookedOwnPayments.find(e => e.id === wrong.id)?.contractId, "NOT-IN-DOSSIER");
+  for (const refs of [["unknown"], [january.id, january.id]]) {
+    assert.throws(() => n5Import({ ...jan, opening: proof("bad-reference", ...refs) }), /OWN_OPENING_REFERENCE_OPEN/);
+  }
+});
+
+test("R90-N5 C: identical dates do not retain either hypothesis after a change of plan type", () => {
+  assert.deepEqual(n5Dates().contributions, n5Dates(n5Age).contributions);
+  const original = n5Import(n5File);
+  assert.ok(original.activation);
+  assert.equal(retainHypothesis(n5Plan, { ...n5Dated }, original), original);
+  assert.equal(n5Import(n5File, original), original);
+  const off = retainHypothesis(n5Plan, n5Age, original)!;
+  assert.equal(off.activation, null);
+  assert.equal(n5Import(n5File, off, n5Age).activation, null);
+  assert.equal(retainHypothesis(n5Plan, n5Dated, off)?.activation, null);
+  const fresh = n5Choose(off, n5Age);
+  assert.ok(fresh.activation);
+  for (const timing of [n5Dated, n5Holdings]) assert.equal(retainHypothesis(n5Plan, timing, fresh)?.activation, null);
+  const confirmed = { ...n5Plan, funding: "checked" as const, children: "no" as const, evidence: { ...n5Plan.evidence,
+    year: 2027, entitlement: "direct_confirmed" as const, regime: "new_confirmed" as const, contract: "single_eligible_confirmed" as const,
+    childrenStatus: "none_confirmed" as const, contributionConfirmed: true } };
+  const active = timedPaymentBasis(confirmed, n5Dated);
+  const manual = selectScenarioFunding(active.effective!, "n5-manual", "2027-10", active.timeline!);
+  assert.ok(manual);
+  assert.equal(matchingFunding(active.effective!, manual, active.timeline), manual);
+  assert.equal(matchingFunding(active.effective!, manual, n5Dates(n5Age, confirmed)), null);
 });

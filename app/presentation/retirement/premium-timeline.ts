@@ -32,7 +32,7 @@ export function resolvePremiumTimeline(plan: CustomerPlan, draft: TimelineDraft,
   monthIndex(start);
   monthIndex(valuationEnd);
   if (draft.payoutMonth) monthIndex(draft.payoutMonth);
-  return { valuationStart: start, valuationEnd,
+  return { valuationStart: start, valuationEnd, paymentMode: draft.mode,
     contributions: draft.mode === "holdings_only" ? { kind: "holdings_only" } : { kind: "regular", first: start, last },
     finalFundingYear, payoutStart: draft.payoutMonth ? { month: draft.payoutMonth, evidence: "S", version: jsonHash(draft.payoutMonth) } : null };
 }

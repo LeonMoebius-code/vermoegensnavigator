@@ -82,12 +82,13 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
   const grant = !effective || holdings ? endIssue : customerGrant(effective);
   const possible = !effective || holdings ? endIssue : conditionalBaseGrant(effective);
   const year = plan.capital.start.slice(0, 4);
-  const importedCurrent = currentBoundFunding(plan, timeline, boundFunding ?? null);
+  const own = timeline && payments.status === "valid" ? effectiveOwnPayments(plan, timeline, boundFunding ?? null) : null;
+  const importedCurrent = !own?.issue && currentBoundFunding(plan, timeline, boundFunding ?? null);
   const fiscalYear = /^\d{4}$/.test(year) && year >= "0100";
   const from = timeline && timeline.valuationStart > year + "-01" ? timeline.valuationStart : year + "-01";
   const through = timeline && timeline.valuationEnd < year + "-12" ? timeline.valuationEnd : year + "-12";
   const funding = boundFunding && timeline && fiscalYear && from <= through && deriveFunding(
-    boundFundingRegister(plan, timeline, boundFunding),
+    boundFundingRegister(plan, timeline, boundFunding, own?.issue ?? null),
     { from, through, lastFundingYear: null },
   );
   const historical = funding ? funding.perspectives.NUR_BELEGTE_HISTORIE : null;
@@ -124,7 +125,6 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
   </div>;
 
   const projectedGrant = !boundFunding && grant.status === "calculated" ? grant.result.totalGrantCents : null;
-  const own = timeline && payments.status === "valid" ? effectiveOwnPayments(plan, timeline, boundFunding ?? null) : null;
   const inYear = (event: { month: string }) => event.month.slice(0, 4) === year;
   const ownTotal = own?.events?.filter(inYear).reduce((total, event) => total + BigInt(event.cents), 0n);
   const annual = ownTotal !== undefined && Number.isSafeInteger(Number(ownTotal)) ? Number(ownTotal) : null;
@@ -189,7 +189,7 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
       <section aria-label="Ihre Förderung im Überblick" aria-live="polite">
         <h3>Was in den Vertrag fließt</h3>
         {boundFunding && <>
-          {!importedCurrent && <p className="avd-open" role="status">Die Förderprüfung ist veraltet. Belegte Buchungen bleiben erhalten.</p>}
+          {!importedCurrent && <p className="avd-open" role="status">{own?.issue ? "Die Fördergrundlage ist offen." : "Die Förderprüfung ist veraltet."} Belegte Buchungen bleiben erhalten.</p>}
           {historical && <dl className="retirement-funding-totals">
             <div><dt>Belegte Buchungen im Kalenderjahr</dt><dd>{historical.issues.length ? "Offen" : historical.payments.length ? sum(historical.payments) : "Keine Buchungen im Zeitraum"}</dd></div>
             <div><dt>Vertragszulagen einschließlich gewählter Annahmen</dt><dd>{combined && combined.issues.length === 0 ? sum(combined.payments) + " · modelliert" : "Offen"}</dd></div>
