@@ -3,6 +3,7 @@ import { claimId, claimVersion, reversalAssignmentReference, type Booking, type 
 import { reference } from "../../app/domain/retirement/identity-contract";
 import type { PremiumProductPath, PremiumWorkspace } from "../../app/presentation/retirement/premium-product-configuration";
 import type { ChannelRights } from "../../app/domain/retirement/premium-session";
+import type { OldRiesterGrantInput } from "../../app/domain/retirement/old-riester-grant-contract";
 import { record, syntheticCatalog } from "./avd-catalog-fixture";
 
 export const evidenceB = { class: "B", source: "Synthetischer Prüfbeleg", version: "evidence-v1" } as const;
@@ -28,6 +29,32 @@ export function fundingFile(personYears: readonly PersonYearInput[], bookings: r
       id: person.personId + "-" + contract.id + "-" + person.year, contractId: contract.id,
       month: person.year + "-12", cents: contract.ownCents, kind: "special", amountEvidence: evidenceB,
     }))) };
+}
+
+export function oldRiesterFundingFile() {
+  const ruleVersion = "alt-bestand-2027-checked-20261028";
+  const oldRiester: OldRiesterGrantInput = {
+    contributionYear: 2027, ruleContext: ruleVersion, entitlement: "direct_old_confirmed", regime: "old_protected_confirmed",
+    contract: "single_private_eligible_confirmed", incomeBasis: "simple_domestic_prior_rv_confirmed", priorYearIncomeCents: 2500000,
+    incomeYear: 2026, partner: "none_relevant_confirmed", bonus: "age_excluded_confirmed", childrenStatus: "complete_confirmed",
+    children: [{ id: "K1", birthYear: 2007 }, { id: "K2", birthYear: 2015 }].map(child => ({ ...child,
+      contributionYear: 2027, ruleContext: ruleVersion, assignment: "eligible_assigned_confirmed" })),
+    eligibleOwnContributionCents: 50000, contributionQuality: "actual_confirmed", evidenceQuality: "confirmed",
+    pendingEvidence: [], correction: "none_confirmed",
+  };
+  const allocation = (component: "base" | "child", childId: string | null, cents: number) =>
+    ({ component, childId, cents, contractId: "Alt", evidence: evidenceB });
+  const allocations = [allocation("base", null, 17500), allocation("child", "K1", 18500), allocation("child", "K2", 30000)];
+  const person = { ...personYear({ personId: "Alt-P", ruleVersion, situation: { value: "direct_old", evidence: evidenceB },
+    contracts: [{ id: "Alt", ownCents: 50000, eligibility: evidenceB }], allocations,
+    children: oldRiester.children.map(child => ({ id: child.id, benefit: { value: "yes", evidence: evidenceB },
+      assignedPerson: { value: "Alt-P", evidence: evidenceB }, supersedesPerson: null })) }), oldRiester };
+  const file = { ...fundingFile([person]), personYears: [person],
+    ownPayments: [{ ...fundingFile([person]).ownPayments[0], month: "2027-08", kind: "regular" }],
+    chosenSchedule: { version: "alt-riester-schedule", firstYear: 2027, lastYear: 2027,
+      events: allocations.map(({ evidence, ...part }) => ({ ...part, personId: person.personId, year: 2027,
+        month: "2027-10", confirmedBookingIds: [] as string[] })) } };
+  return file;
 }
 
 export function childReversalDossiers() {

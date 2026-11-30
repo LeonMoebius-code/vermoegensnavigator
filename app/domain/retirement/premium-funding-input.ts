@@ -95,11 +95,17 @@ export function readFundingEvidence(input: unknown, previous: FundingEvidence | 
     // v1 dossiers may refer to identities calculated before normalization.
     // Preserve original booking and proof references in the deposited history.
     const canonicalByClaim = new Map(active.map(claim => [claimId(claim.key), claimVersion(claim)]));
-    const legacy = calculatePersonalFunding(data.personYears, true).flatMap(person => person.claims);
-    for (const claim of legacy) {
-      const from = claimVersion(claim), to = canonicalByClaim.get(claimId(claim.key));
-      if (referencedClaims.has(from) && !knownClaims.has(from)) claims.push(normalizedClaim(claim));
-      if (to && from !== to && assignmentTargets.has(from)) claimAliases.set(from, to);
+    for (const era of [true, "n6"] as const) {
+      for (const { claims: originals } of calculatePersonalFunding(data.personYears, era)) {
+        for (const claim of originals) {
+          const from = claimVersion(claim), to = canonicalByClaim.get(claimId(claim.key));
+          if (referencedClaims.has(from) && !knownClaims.has(from)) {
+            claims.push(normalizedClaim(claim));
+            knownClaims.add(from);
+          }
+          if (to && from !== to && assignmentTargets.has(from)) claimAliases.set(from, to);
+        }
+      }
     }
   }
   const s = data.chosenSchedule && { ...data.chosenSchedule, events: unorderedFundingFacts(data.chosenSchedule.events

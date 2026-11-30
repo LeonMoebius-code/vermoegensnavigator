@@ -3,7 +3,7 @@ import { build } from "esbuild";
 import { PDFDocument } from "pdf-lib";
 import { expect, test, type Page } from "@playwright/test";
 import { enterStep, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
-import { childReversalDossiers, confirmedTransfer, evidenceB, evidenceS, fundingFile, personYear } from "./avd-r88-fixtures";
+import { childReversalDossiers, confirmedTransfer, evidenceB, evidenceS, fundingFile, oldRiesterFundingFile, personYear } from "./avd-r88-fixtures";
 
 async function enter(page: Page) {
   await page.goto("./");
@@ -718,4 +718,155 @@ test("R90-N6: reordered and abbreviated evidence preserves a fixed comparison an
     expect(await download(page.getByRole("button", { name: /^PDF · Historischer Bericht/ }).first())).toEqual(originalPDF);
     expect(await download(page.getByRole("button", { name: /^CSV · Historischer Bericht/ }).first())).toEqual(originalCSV);
   }
+});
+
+async function enterN7Comparison(page: Page) {
+  await enterProtectedWorkspace(page);
+  await setN5EquivalentTiming(page);
+  await enterStep(page, "A4");
+  await openNeutralSettings(page);
+  await retirementInput(page, "Anfangskapital in Euro").fill("1000");
+  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await enterStep(page, "A2");
+  const comparison = page.getByTestId("premium-comparison");
+  const fix = retirementButton(page, "Modellvergleich fixieren");
+  const pdf = retirementButton(page, "Fixierten Vergleich als PDF ausgeben");
+  const csv = retirementButton(page, "Fixierten Vergleich als CSV ausgeben");
+  const combined = comparison.getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ });
+  const download = async (button: typeof pdf) => {
+    const pending = page.waitForEvent("download");
+    await button.click();
+    return readFile((await (await pending).path())!);
+  };
+  const documents = async () => {
+    const pdfBytes = await download(pdf), csvBytes = await download(csv);
+    const revision = (await PDFDocument.load(pdfBytes)).getSubject();
+    expect(revision).toBeTruthy();
+    expect(csvBytes.toString()).toContain(revision!);
+    return { pdfBytes, csvBytes, revision };
+  };
+  const blocked = async () => {
+    await expect(fix).toHaveCount(0);
+    await expect(pdf).toBeDisabled();
+    await expect(csv).toBeDisabled();
+  };
+  return { comparison, fix, combined, documents, blocked, download };
+}
+
+test("R90-N7: omitting an out-of-term contract keeps A2 and A4 open until dated proof", async ({ page }) => {
+  const view = await enterN7Comparison(page);
+  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-06");
+  await selectN4PaymentMode(page, "dated");
+  await retirementInput(page, "Kapital bewerten bis Monat").fill("2027-12");
+  const original = n5Dossier();
+  const actual = { ...original.ownPayments[0], id: "n7-actual", month: "2027-04", cents: 9000 };
+  const late = { ...actual, id: "n7-planned", month: "2027-07", cents: 6000, amountEvidence: evidenceS };
+  await importN4Dossier(page, { ...original, ownPayments: [actual, late] });
+  const annual = page.getByTestId("customer-annual");
+  await expect(annual).toContainText("je Vertrag und Förderjahr");
+  await enterStep(page, "A4");
+  const history = view.comparison.getByRole("row", { name: /Nur belegte Zahlungen.*0 %/ });
+  await expect(history).toContainText("1.090,00 €");
+  await view.blocked();
+
+  await enterStep(page, "A2");
+  const replacement = personYear({ ...original.personYears[0], personId: "Q",
+    contracts: [{ ...original.personYears[0].contracts[0], id: "V2" }],
+    allocations: [{ ...original.personYears[0].allocations[0], contractId: "V2" }] });
+  await importN4Dossier(page, { ...fundingFile([replacement]),
+    ownPayments: [{ ...late, id: "n7-other", contractId: "V2", month: "2027-05", cents: 15000 }],
+    chosenSchedule: { ...original.chosenSchedule, version: "n7-replacement", events: original.chosenSchedule.events
+      .map(event => ({ ...event, personId: "Q", contractId: "V2" })) } });
+  await expect(annual).toContainText("je Vertrag und Förderjahr");
+  await expect(retirementButton(page, "Förderhypothese der Akte erneut wählen")).toBeDisabled();
+  await enterStep(page, "A4");
+  await expect(history).toContainText("1.090,00 €");
+  await view.blocked();
+
+  await enterStep(page, "A2");
+  await importN4Dossier(page, { ...original, ownPayments: [{ ...late, month: "2027-05" }],
+    chosenSchedule: { ...original.chosenSchedule, version: "n7-dated-correction" } });
+  await enterStep(page, "A4");
+  await expect(view.combined).toContainText("1.225,00 €");
+  await view.fix.click();
+  await view.documents();
+});
+
+test("R90-N7: a partial upload omitting a previously coherent B/S year blocks both reports", async ({ page }) => {
+  const view = await enterN7Comparison(page);
+  const base = n5Dossier();
+  const actual = { ...base.ownPayments[0], id: "n7-mixed-actual", month: "2027-03", cents: 9000 };
+  const planned = { ...actual, id: "n7-mixed-planned", month: "2027-10", cents: 6000, amountEvidence: evidenceS };
+  await importN4Dossier(page, { ...base, ownPayments: [actual, planned] });
+  await enterStep(page, "A4");
+  await expect(view.combined).toContainText("1.225,00 €");
+  await view.fix.click();
+  const original = await view.documents();
+
+  await enterStep(page, "A2");
+  await selectN4PaymentMode(page, "end_age");
+  const other = personYear({ ...base.personYears[0], personId: "Q",
+    contracts: [{ id: "V2", ownCents: 20000, eligibility: evidenceB }],
+    allocations: [{ ...base.personYears[0].allocations[0], contractId: "V2", cents: 10000 }] });
+  const alternate = { ...fundingFile([other]),
+    ownPayments: [{ ...actual, id: "n7-other-actual", contractId: "V2", month: "2027-05", cents: 20000 }],
+    chosenSchedule: { ...base.chosenSchedule, version: "n7-alternate", events: base.chosenSchedule.events
+      .map(event => ({ ...event, personId: "Q", contractId: "V2", cents: 10000 })) } };
+  await importN4Dossier(page, alternate);
+  await selectN4PaymentMode(page, "holdings_only");
+  await retirementInput(page, "Kapital bewerten bis Monat").fill("2027-06");
+  await importN4Dossier(page, { ...alternate, ownPayments: null });
+  await selectN4PaymentMode(page, "dated");
+  await retirementInput(page, "Kapital bewerten bis Monat").fill("2027-12");
+  await importN4Dossier(page, { ...alternate, ownPayments: [],
+    chosenSchedule: { ...alternate.chosenSchedule, version: "n7-alternate-fresh" } });
+  await expect(page.getByTestId("customer-annual")).toContainText("je Vertrag und Förderjahr");
+  await enterStep(page, "A4");
+  await expect(view.comparison.getByRole("row", { name: /Nur belegte Zahlungen.*0 %/ })).toContainText("1.290,00 €");
+  await view.blocked();
+  await page.getByText("Historische Ausgaben dieser Sitzung", { exact: true }).click();
+  expect(await view.download(page.getByRole("button", { name: /^PDF · Historischer Bericht/ }))).toEqual(original.pdfBytes);
+  expect(await view.download(page.getByRole("button", { name: /^CSV · Historischer Bericht/ }))).toEqual(original.csvBytes);
+
+  await enterStep(page, "A2");
+  await importN4Dossier(page, { ...base, personYears: [...base.personYears, other], ownPayments: [planned],
+    bookings: [confirmedTransfer(other, 10000, "V2", "2027-09")],
+    chosenSchedule: { ...base.chosenSchedule, version: "n7-mixed-correction" } });
+  await enterStep(page, "A4");
+  await expect(view.combined).toContainText("1.525,00 €");
+  await view.fix.click();
+  expect((await view.documents()).revision).not.toBe(original.revision);
+});
+
+test("R90-N7: nested Alt-Riester child order preserves the fixed report revision", async ({ page }) => {
+  const view = await enterN7Comparison(page);
+  const file = oldRiesterFundingFile(), [person] = file.personYears;
+  const active = page.getByText("Förderhypothese der Akte aktiv.", { exact: true });
+  await importN4Dossier(page, file);
+  await expect(active).toBeVisible();
+  await enterStep(page, "A4");
+  await expect(view.combined).toContainText("2.160,00 €");
+  await view.fix.click();
+  const original = await view.documents();
+
+  await enterStep(page, "A2");
+  await importN4Dossier(page, { ...file, personYears: [{ ...person, oldRiester: { ...person.oldRiester,
+    children: [...person.oldRiester.children].reverse() } }] });
+  await expect(active).toBeVisible();
+  await enterStep(page, "A4");
+  await expect(view.comparison).toContainText("Fixierter bedingter Modellvergleich");
+  await expect(view.combined).toContainText("2.160,00 €");
+  await expect(view.fix).toHaveCount(0);
+  expect((await view.documents()).revision).toBe(original.revision);
+  await page.getByText("Historische Ausgaben dieser Sitzung", { exact: true }).click();
+  expect(await view.download(page.getByRole("button", { name: /^PDF · Historischer Bericht/ }).first())).toEqual(original.pdfBytes);
+  expect(await view.download(page.getByRole("button", { name: /^CSV · Historischer Bericht/ }).first())).toEqual(original.csvBytes);
+
+  await enterStep(page, "A2");
+  await importN4Dossier(page, { ...file, personYears: [{ ...person, oldRiester: { ...person.oldRiester,
+    children: person.oldRiester.children.map(child => child.id === "K1" ? { ...child, birthYear: 2006 } : child) } }] });
+  await expect(active).toHaveCount(0);
+  await enterStep(page, "A4");
+  await expect(view.comparison.getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("1.500,00 €");
+  await view.blocked();
 });

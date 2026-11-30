@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { PDFDocument } from "pdf-lib";
 import { calculatePersonalFunding, type PersonYearInput } from "../app/domain/retirement/premium-entitlement";
 import { fundingRegisterForCase, readFundingEvidence } from "../app/domain/retirement/premium-funding-input";
-import { claimId, claimVersion, childYearKey, deriveFunding, settlementReference, type Booking } from "../app/domain/retirement/premium-funding";
+import { bookingAssignmentReference, claimId, claimVersion, childYearKey, deriveFunding, settlementReference, type Booking } from "../app/domain/retirement/premium-funding";
 import { historicalReport, renderPremiumDocument } from "../app/domain/retirement/premium-document";
 import { createPremiumSession, PUBLIC_MODEL_RIGHTS, type PremiumDraft } from "../app/domain/retirement/premium-session";
 import { modelCatalog } from "../app/domain/retirement/model-catalog";
@@ -13,7 +13,7 @@ import { DEFAULT_INFLATION } from "../app/domain/retirement/premium-price";
 import { reference } from "../app/domain/retirement/identity-contract";
 import { parseStressLoss, productCurves, productPathKey, selectProductOption, tariffFeature } from "../app/presentation/retirement/premium-product-configuration";
 import { emptyProductAnswers, preferenceMatches, products } from "../app/presentation/retirement/product-finder-data";
-import { allowedChannels, childReversalDossiers, confirmedTransfer, evidenceB as B, evidenceS as S, fundingFile, personYear, syntheticPremiumWorkspace } from "../tests/browser/avd-r88-fixtures";
+import { allowedChannels, childReversalDossiers, confirmedTransfer, evidenceB as B, evidenceS as S, fundingFile, oldRiesterFundingFile, personYear, syntheticPremiumWorkspace } from "../tests/browser/avd-r88-fixtures";
 import { buildPremiumDraft, DEFAULT_PREMIUM_TERMS, effectiveOwnPayments, hypothesisBinding, importBoundFunding, matchingFunding,
   retainHypothesis, selectScenarioFunding, timedPaymentBasis, type BoundFundingEvidence } from "../app/presentation/retirement/premium-plan-adapter";
 import { editMonthlyContribution, emptyCustomerPlan } from "../app/presentation/retirement/customer-plan-adapter";
@@ -905,4 +905,205 @@ test("R90-N6 K01/K04: a missing plan cannot settle an overlapping draft; a one-o
   const edited = { ...withSpecial, capital: { ...withSpecial.capital, oneOffMonth: "2027-05" } };
   assert.ok(before.activation);
   assert.equal(retainHypothesis(edited, n5Dated, before)?.activation, null);
+});
+
+test("R90-N7 K01/K03/K05/K07: omitted, empty, shortened and corrected annual evidence", () => {
+  const actual = { ...n5Booked, cents: 9000, month: "2027-03" };
+  const planned = { ...actual, id: "planned-60", cents: 6000, month: "2027-10", amountEvidence: S };
+  const mixed = { ...n5File, ownPayments: [actual, planned] };
+  const initial = n5Import(mixed);
+  const key = JSON.stringify(["V1", 2027]);
+  const store = createPremiumSession({ rights: allowedChannels, scope: "internal" });
+  assert.deepEqual(n5Neutral(publish(store, n5Draft("initial-mixed", initial)), "BEDINGT_KOMBINIERT")?.end,
+    { status: "computed", cents: 122500 });
+  assert.equal(n5Import({ ...mixed, ownPayments: [planned] }, initial), initial);
+  const { ownPayments: _omitted, ...withoutCalendar } = mixed;
+  assert.throws(() => n5Import(withoutCalendar, initial), /unknown_or_missing_field/);
+  const variantInputs = [
+    { ...mixed, ownPayments: null }, { ...mixed, ownPayments: [] }, { ...mixed, ownPayments: [actual] },
+    { ...mixed, personYears: [], ownPayments: [], chosenSchedule: null },
+    { ...mixed, personYears: [], ownPayments: null, chosenSchedule: null },
+    { ...mixed, ownPayments: [{ ...planned, cents: 5000 }] },
+  ];
+  for (const [index, input] of variantInputs.entries()) {
+    let bound = n5Import(input, initial);
+    assert.equal(bound.data.openOwnYears.get(key)?.personId, "P");
+    for (const [step, timing] of [n5Dated, n5Age, { ...n5Holdings, valuationEnd: "2027-02" }, n5Dated].entries()) {
+      bound = n5Import(input, retainHypothesis(n5Plan, timing, bound), timing);
+      assert.equal(n5Own(bound, timing).issue, "OWN_CONTRACT_YEAR_OPEN");
+      assert.deepEqual(bound.data.bookedOwnPayments, [actual]);
+      assert.equal(n5Choose(bound, timing).activation, null);
+      const state = publish(store, n5Draft(`incomplete-${index}-${step}`, bound, timing));
+      assert.equal(state.complete, false);
+      assert.deepEqual(n5Neutral(state, "NUR_BELEGTE_HISTORIE")?.end,
+        step === 2 ? undefined : { status: "computed", cents: 109000 });
+      for (const operation of ["fix", "csv", "pdf"] as const) assert.equal(store.reserveOperation(operation), null);
+    }
+
+    const nextActual = { ...planned, id: "posted-60", amountEvidence: B };
+    bound = n5Import({ ...mixed, ownPayments: [nextActual], personYears: [], chosenSchedule: null }, bound);
+    assert.equal(n5Own(bound).issue, "OWN_CONTRACT_YEAR_OPEN");
+    bound = n5Import({ ...mixed, ownPayments: null }, bound);
+    assert.equal(n5Own(bound).issue, "OWN_CONTRACT_YEAR_OPEN");
+    bound = n5Import({ ...mixed, ownPayments: [], personYears: [{ ...n5Person, contractScope: S }] }, bound);
+    assert.equal(n5Own(bound).issue, "OWN_CONTRACT_YEAR_OPEN");
+    const explicit = { ...mixed, ownPayments: [], chosenSchedule: { ...n5Schedule, version: "annual-confirmed" } };
+    bound = n5Import(explicit, bound);
+    assert.equal(n5Own(bound).issue, null);
+    assert.deepEqual(bound.data.bookedOwnPayments.map(e => e.id).sort(), [actual.id, nextActual.id].sort());
+    assert.ok(bound.activation);
+    const corrected = publish(store, n5Draft("corrected-" + index, bound));
+    assert.deepEqual(n5Neutral(corrected, "BEDINGT_KOMBINIERT")?.end, { status: "computed", cents: 122500 });
+    assert.ok(store.reserveOperation("fix"));
+  }
+
+  const completeHistory = n5Import(n5File);
+  const omittedBookedOnly = n5Import({ ...n5File, personYears: [], chosenSchedule: null, ownPayments: [] }, completeHistory);
+  assert.equal(n5Own(omittedBookedOnly).issue, null);
+  assert.deepEqual(n5Own(omittedBookedOnly).booked, [n5Booked]);
+
+  const plannedOnly = n5Import({ ...mixed, ownPayments: [{ ...planned, cents: 15000 }] });
+  assert.ok(plannedOnly.activation);
+  assert.equal(n5Own(n5Import({ ...mixed, ownPayments: [] }, plannedOnly)).issue, "OWN_CONTRACT_YEAR_OPEN");
+  const omittedPlanOnly = n5Import({ ...mixed, personYears: [], ownPayments: [], chosenSchedule: null }, plannedOnly);
+  assert.equal(n5Own(omittedPlanOnly).issue, null);
+  assert.equal(omittedPlanOnly.activation, null);
+});
+
+test("R90-N7 K01/K04/K05/K07: contractual dates stay open independently of calendar arithmetic", () => {
+  const plan = { ...n5Plan, capital: { ...n5Plan.capital, end: "2027-06" } };
+  const timing = { ...n5Dated, valuationEnd: "2027-12" };
+  const actual = { ...n5Booked, id: "term-booked", cents: 9000, month: "2027-04" };
+  const late = { ...actual, id: "term-planned", cents: 6000, month: "2027-07", amountEvidence: S };
+  const source = { ...n5File, ownPayments: [actual, late] };
+  const initial = n5Import(source, null, timing, plan);
+  const key = JSON.stringify(["V1", 2027]);
+  assert.equal(initial.data.openOwnYears.has(key), false);
+  assert.deepEqual(initial.boundOwnYearConflicts.get(key), { personId: "P", requiresCalendar: true });
+  assert.equal(n5Own(initial, timing, plan).issue, "OWN_CONTRACT_YEAR_OPEN");
+  const stores = [null, [], [late]];
+  for (const ownPayments of stores) {
+    let bound = n5Import({ ...source, personYears: [], ownPayments, chosenSchedule: null }, initial, n5Holdings, plan);
+    assert.equal(n5Own(bound, n5Holdings, plan).issue, "OWN_CONTRACT_YEAR_OPEN");
+    assert.deepEqual(bound.boundOwnYearConflicts.get(key), { personId: "P", requiresCalendar: true });
+    const moved = { ...late, month: "2027-05" };
+    bound = n5Import({ ...source, personYears: [{ ...n5Person, contractScope: S }], ownPayments: [moved] }, bound, timing, plan);
+    assert.equal(n5Own(bound, timing, plan).issue, "OWN_CONTRACT_YEAR_OPEN");
+    bound = n5Import({ ...source, ownPayments: [moved] }, bound, n5Holdings, plan);
+    assert.equal(n5Own(bound, n5Holdings, plan).issue, "OWN_CONTRACT_YEAR_OPEN");
+    const corrected = n5Import({ ...source, ownPayments: [moved],
+      chosenSchedule: { ...n5Schedule, version: "term-corrected" } }, bound, timing, plan);
+    assert.equal(corrected.boundOwnYearConflicts.size, 0);
+    assert.deepEqual(n5Own(corrected, timing, plan).events, [actual, moved]);
+    const snapshot = publish(createPremiumSession({ rights: allowedChannels, scope: "internal" }),
+      buildPremiumDraft(plan, "term", "corrected", { ...DEFAULT_PREMIUM_TERMS, totalReturn: "0" }, null, n5Dates(timing, plan), corrected));
+    assert.deepEqual(n5Neutral(snapshot, "BEDINGT_KOMBINIERT")?.end, { status: "computed", cents: 122500 });
+  }
+  const changedTerm = retainHypothesis(n5Plan, n5Dated, initial)!;
+  assert.equal(n5Own(changedTerm).issue, "OWN_CONTRACT_YEAR_OPEN");
+  const renewed = n5Import(source, changedTerm);
+  assert.equal(n5Own(renewed).issue, null);
+  assert.equal(renewed.activation, null);
+  assert.ok(n5Choose(renewed).activation);
+});
+
+test("R90-N7 K02/K03/K04/K06: nested Alt-Riester facts and schedule permutations keep fixed documents", async () => {
+  const file = oldRiesterFundingFile(), [person] = file.personYears;
+  const initial = n5Import(file);
+  const store = createPremiumSession({ rights: allowedChannels, scope: "internal" });
+  const draft = n5Draft("unchanged-old-riester", initial);
+  const snapshot = publish(store, draft);
+  assert.deepEqual(initial.data.people[0].claims.map(c => c.amount?.cents), [17500, 18500, 30000, 0]);
+  assert.deepEqual(n5Neutral(snapshot, "BEDINGT_KOMBINIERT")?.end, { status: "computed", cents: 216000 });
+  const fixed = store.commitOperation(store.reserveOperation("fix")!);
+  assert.ok(fixed);
+  const historic = await Promise.all((["pdf", "csv"] as const).map(operation => store.commitDocument(store.reserveOperation(operation)!)));
+  assert.ok(historic.every(Boolean));
+  const variants = [
+    { ...person, oldRiester: { ...person.oldRiester, children: [...person.oldRiester.children].reverse() } },
+    { ...person, children: [...person.children].reverse() },
+    { ...person, allocations: [...person.allocations].reverse() },
+  ];
+  for (const [index, equivalent] of variants.entries()) {
+    const upload = { ...file, personYears: [equivalent], ownPayments: index % 2 ? file.ownPayments : [],
+      chosenSchedule: { ...file.chosenSchedule, events: [...file.chosenSchedule.events].reverse() } };
+    assert.equal(n5Import(upload, initial), initial);
+    assert.equal(n5Import({ ...upload, ownPayments: file.ownPayments }).data.register.registerVersion, initial.data.register.registerVersion);
+  }
+  assert.ok(store.reserveOperation("pdf"));
+  assert.ok(store.reserveOperation("csv"));
+  const stale = store.reserveOperation("csv")!;
+  const altered = { ...person, oldRiester: { ...person.oldRiester, children: person.oldRiester.children.map((child, index) =>
+    index === 0 ? { ...child, birthYear: 2006 } : child) } }; // A changed fact with the same statutory amount.
+  const changed = n5Import({ ...file, personYears: [altered] }, initial);
+  assert.notEqual(changed.data.register.registerVersion, initial.data.register.registerVersion);
+  assert.equal(changed.activation, null);
+  assert.equal(publish(store, n5Draft("changed-old-riester", changed)).complete, false);
+  assert.equal(await store.commitDocument(stale), null);
+  assert.equal(store.reserveOperation("pdf"), null);
+  for (const file of historic) assert.ok(store.readDocument(file!.id, "n5"));
+
+  const unresolved = { ...person, oldRiester: { ...person.oldRiester, pendingEvidence: ["income", "children"] } };
+  const pending = n5Import({ ...file, chosenSchedule: null, personYears: [unresolved] });
+  const retry = n5Import({ ...file, chosenSchedule: null, personYears: [{ ...unresolved, oldRiester: {
+    ...unresolved.oldRiester, pendingEvidence: ["children", "income"],
+  } }] }, pending);
+  assert.equal(retry, pending);
+  assert.equal(retry.data.people[0].totalCents, null);
+});
+
+test("R90-N7 K02/K03: legacy references and position weights retain their own semantics", () => {
+  const file = oldRiesterFundingFile(), [original] = file.personYears;
+  const child = original.allocations.find(part => part.childId === "K1")!;
+  const person = { ...original, allocations: [...original.allocations.filter(part => part !== child),
+    { ...child, cents: 10000, part: "actual" }, { ...child, cents: 8500, part: "rest" }] };
+  const unordered = { ...person, children: [...person.children].reverse(),
+    oldRiester: { ...person.oldRiester, children: [...person.oldRiester.children].reverse() } };
+  for (const era of [true, "n6"] as const) {
+    const legacy = calculatePersonalFunding([unordered], era)[0].claims.find(claim => claim.key.childId === "K1")!;
+    const part = legacy.parts.find(part => part.cents === 10000)!;
+    const selected = { ...confirmedTransfer(person, 10000, "Alt", "2027-09"), claim: claimId(legacy.key), claimVersion: claimVersion(legacy),
+      partId: part.id, allocationId: part.allocationId,
+      allocation: { kind: "weights" as const, weightsBps: [8000, 2000], evidence: B } };
+    const assignment = { bookingId: selected.id, bookingVersion: selected.bookingVersion, sourceClaimVersion: selected.claimVersion,
+      claimVersion: claimVersion(legacy), partId: part.id, allocationId: part.allocationId, allocationVersion: part.allocationVersion,
+      effectiveMonth: "2027-09", evidence: B };
+    const refs = [selected.id, bookingAssignmentReference(assignment)];
+    const schedule = { ...file.chosenSchedule, events: file.chosenSchedule.events.map(event => event.childId === "K1"
+      ? { ...event, part: "rest", cents: 8500, confirmedBookingIds: refs } : event) };
+    const raw = { ...file, personYears: [unordered], bookings: [selected], bookingAssignments: [assignment], chosenSchedule: schedule };
+    const initial = n5Import(raw);
+    assert.ok(initial.activation);
+    assert.deepEqual(initial.data.register.booked, [selected]);
+    assert.ok(initial.data.register.claims.some(c => claimVersion(c) === selected.claimVersion));
+    assert.ok(initial.data.register.claimAliases?.some(([from, to]) => from === selected.claimVersion && to !== from));
+    const replay = { ...raw, personYears: [person], bookings: [], bookingAssignments: [], chosenSchedule: { ...schedule,
+      events: schedule.events.map(event => ({ ...event, confirmedBookingIds: [...event.confirmedBookingIds].reverse() })).reverse() } };
+    assert.equal(n5Import(replay, initial), initial);
+    const weightsChanged = { ...raw, bookings: [{ ...selected, allocation: { ...selected.allocation, weightsBps: [2000, 8000] } }] };
+    assert.notEqual(n5Import(weightsChanged).data.register.registerVersion, initial.data.register.registerVersion);
+    assert.throws(() => n5Import(weightsChanged, initial), /IDENTITY_COLLISION/);
+  }
+});
+
+test("R90-N7 K01/K07: a legacy draft gap survives a shorter import and needs its own verified basis", () => {
+  const legacy = { ...n5File, ownPayments: null };
+  const wrong = { ...n5Plan, capital: { ...n5Plan.capital, monthly: "10" } };
+  const correct = { ...n5Plan, capital: { ...n5Plan.capital, monthly: "12,50" } };
+  const initial = n5Import(legacy, null, n5Dated, wrong);
+  assert.deepEqual(initial.boundOwnYearConflicts.get(JSON.stringify(["V1", 2027])),
+    { personId: "P", requiresCalendar: false });
+  const partial = n5Import({ ...legacy, personYears: [], chosenSchedule: null }, initial, n5Holdings, wrong);
+  assert.equal(n5Own(partial, n5Holdings, wrong).issue, "OWN_CONTRACT_YEAR_OPEN");
+  const unverified = { ...legacy, personYears: [{ ...n5Person, contractScope: S }] };
+  const pending = n5Import(unverified, partial, n5Dated, correct);
+  assert.equal(n5Own(pending, n5Dated, correct).issue, "OWN_CONTRACT_YEAR_OPEN");
+  const fresh = { ...legacy, chosenSchedule: { ...n5Schedule, version: "legacy-verified" } };
+  const resolved = n5Import(fresh, pending, n5Dated, correct);
+  assert.equal(n5Own(resolved, n5Dated, correct).issue, null);
+  assert.ok(resolved.activation);
+  const draft = buildPremiumDraft(correct, "legacy", "verified", { ...DEFAULT_PREMIUM_TERMS, totalReturn: "0" },
+    null, n5Dates(n5Dated, correct), resolved);
+  assert.deepEqual(n5Neutral(publish(createPremiumSession({ rights: allowedChannels, scope: "internal" }), draft), "BEDINGT_KOMBINIERT")?.end,
+    { status: "computed", cents: 122500 });
 });

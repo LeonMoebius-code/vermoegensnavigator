@@ -43,12 +43,21 @@ function combine(rules: string, values: readonly GrantFact[]): GrantFact {
   return { class: values.some(item => item.class === "S") ? "S" : "B", source: rules, version: jsonHash(values) };
 }
 
-function personYearBasis(person: PersonYearInput) {
-  return { ...person, contracts: unorderedFundingFacts(person.contracts, contract => contract.id),
+function oldRiesterBasis(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const record = input as Record<string, unknown>;
+  return { ...record,
+    ...(Array.isArray(record.children) ? { children: unorderedFundingFacts(record.children) } : {}),
+    ...(Array.isArray(record.pendingEvidence) ? { pendingEvidence: unorderedFundingFacts(record.pendingEvidence) } : {}) };
+}
+
+function personYearBasis(person: PersonYearInput, normalizeOldRiester: boolean) {
+  return { ...person, oldRiester: normalizeOldRiester ? oldRiesterBasis(person.oldRiester) : person.oldRiester,
+    contracts: unorderedFundingFacts(person.contracts, contract => contract.id),
     children: unorderedFundingFacts(person.children, child => child.id), allocations: unorderedFundingFacts(person.allocations) };
 }
 
-export function calculatePersonalFunding(input: unknown, legacyIdentity = false) {
+export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean | "n6" = false) {
   const people = personYearList(copyAvd(input), "personenjahre");
   const byPersonYear = new Set<string>();
   const childOwners = new Map<string, Set<string>>();
@@ -73,7 +82,7 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity = false)
   }
   const earlierBonus = new Set<string>();
   return [...people].sort((a, b) => a.year - b.year).map(p => {
-    const identity = legacyIdentity ? p : personYearBasis(p);
+    const identity = legacyIdentity === true ? p : personYearBasis(p, legacyIdentity !== "n6");
     const issues: Open[] = [];
     const claims: Claim[] = [];
     const isNew = p.ruleVersion === "estg-2027-v1" || p.ruleVersion === "estg-2028-v1";

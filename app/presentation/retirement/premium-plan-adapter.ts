@@ -8,6 +8,7 @@ import type { PremiumDraft } from "../../domain/retirement/premium-session";
 import { CUSTOMER_RETURN, parseCustomerTotalReturn, type CurveRequest } from "../../domain/retirement/premium-series";
 import { customerGrant, customerPayments, editCustomerCapital, type CustomerPlan } from "./customer-plan-adapter";
 import { fundingRegisterForCase, type FundingEvidence } from "../../domain/retirement/premium-funding-input";
+import { ownPaymentYear } from "../../domain/retirement/premium-own-evidence";
 import { productCurves, type ProductDraft } from "./premium-product-configuration";
 import { parseEuroCents } from "./direct-grant-adapter";
 import { resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
@@ -18,10 +19,12 @@ export interface BoundFundingEvidence {
   readonly draftBasis: string | null;
   readonly opening: OpeningContext;
   readonly openingContexts: ReadonlyMap<string, OpeningContext>;
+  readonly boundOwnYearConflicts: ReadonlyMap<string, BoundOwnYearConflict>;
   readonly activation: string | null;
 }
 
 type OpeningContext = { readonly cents: number | null; readonly month: string };
+type BoundOwnYearConflict = { readonly personId: string | null; readonly requiresCalendar: boolean };
 export type SelectedFunding = { readonly basis: string; readonly caseId: string; readonly bookingMonth: string; readonly openingCents: number | null; readonly timing: string | null;
   readonly register: FundingRegister };
 
@@ -124,11 +127,75 @@ export function grantOpeningCurrent(plan: CustomerPlan, timeline: Timeline, boun
   });
 }
 
+function planOutsideTerm(event: Cashflow, term: Timeline["contributions"]) {
+  return event.cents > 0 && event.kind === "regular" && term.kind === "regular"
+    && (event.month < term.first || event.month > term.last);
+}
+
+function legacyOwnYears(data: FundingEvidence, plan: CustomerPlan, term: Extract<Timeline["contributions"], { kind: "regular" }>,
+  payments: Extract<ReturnType<typeof customerPayments>, { status: "valid" }>) {
+  const posted = new Map<number, bigint>();
+  for (const event of data.bookedOwnPayments) if (data.bookedOwnOwners.has(event.id)) {
+    const year = Number(event.month.slice(0, 4));
+    posted.set(year, (posted.get(year) ?? 0n) + BigInt(event.cents));
+  }
+  const scope = new Map<number, number>();
+  for (const { year } of data.submittedOwnYears.values()) scope.set(year, (scope.get(year) ?? 0) + 1);
+  const first = monthIndex(term.first), last = monthIndex(term.last);
+  const remainderYear = Number(payments.remainderMonth.slice(0, 4));
+  const oneOffYear = plan.capital.oneOffEnabled ? Number(plan.capital.oneOffMonth.slice(0, 4)) : null;
+  const oneOff = plan.capital.oneOffEnabled ? parseEuroCents(plan.capital.oneOff)! : 0;
+  const assessment = new Map<string, boolean>();
+  for (const [key, { year, cents }] of data.submittedOwnYears) {
+    const months = Math.min(last, year * 12 + 11) - Math.max(first, year * 12) + 1;
+    const actual = posted.get(year);
+    if (months <= 0 && actual === undefined) continue;
+    const planned = BigInt(Math.max(months, 0)) * BigInt(payments.monthly)
+      + BigInt(year === remainderYear ? payments.remainder : 0) + BigInt(year === oneOffYear ? oneOff : 0);
+    assessment.set(key, scope.get(year) === 1 && !(actual && planned > 0n) && (actual ?? 0n) + planned === BigInt(cents));
+  }
+  return assessment;
+}
+
+function reconcileBoundOwnYears(data: FundingEvidence, timeline: Timeline | null, effective: CustomerPlan | null,
+  payments: ReturnType<typeof customerPayments>, prior?: BoundFundingEvidence["boundOwnYearConflicts"]) {
+  const conflicts = new Map(prior);
+  const term = timeline?.contributions;
+  const regular = (data.ownPayments ?? []).filter(event => event.cents > 0 && event.kind === "regular");
+  const regularYears = new Set(regular.map(ownPaymentYear));
+  const lateYears = new Set(term ? regular.filter(event => planOutsideTerm(event, term)).map(ownPaymentYear) : []);
+  const legacy = data.ownPayments === null && term?.kind === "regular" && effective && payments.status === "valid"
+    ? legacyOwnYears(data, effective, term, payments) : null;
+  for (const [key, conflict] of conflicts) {
+    const proof = data.submittedOwnYears.get(key);
+    const consistent = data.ownPayments === null ? !conflict.requiresCalendar && legacy?.get(key) === true
+      : !lateYears.has(key) && (term?.kind === "regular" || !regularYears.has(key));
+    if (proof?.verified && (conflict.personId === null || conflict.personId === proof.personId)
+      && !data.openOwnYears.has(key) && consistent) conflicts.delete(key);
+  }
+  const record = (key: string, requiresCalendar: boolean) => {
+    const before = conflicts.get(key);
+    if (before && (before.requiresCalendar || !requiresCalendar)) return;
+    conflicts.set(key, { requiresCalendar, personId: before?.personId ?? data.documentedYears.get(key)?.personId
+      ?? data.submittedOwnYears.get(key)?.personId ?? null });
+  };
+  for (const key of lateYears) record(key, true);
+  for (const [key, consistent] of legacy ?? []) {
+    if (!consistent) record(key, false);
+  }
+  return prior && conflicts.size === prior.size && [...conflicts].every(([key, conflict]) => prior.get(key) === conflict) ? prior : conflicts;
+}
+
 export function importBoundFunding(plan: CustomerPlan, timing: TimelineDraft, data: FundingEvidence, previous: BoundFundingEvidence | null) {
-  if (previous?.data.register.registerVersion === data.register.registerVersion) {
+  const sameRegister = previous?.data.register.registerVersion === data.register.registerVersion;
+  if (sameRegister && !previous.boundOwnYearConflicts.size) {
     return previous.data === data ? previous : { ...previous, data };
   }
   const { timeline, effective, payments } = timedPaymentBasis(plan, timing);
+  const boundOwnYearConflicts = reconcileBoundOwnYears(data, timeline, effective, payments, previous?.boundOwnYearConflicts);
+  if (sameRegister && boundOwnYearConflicts === previous.boundOwnYearConflicts) {
+    return previous.data === data ? previous : { ...previous, data };
+  }
   const basis = effective && payments.status === "valid" && timing.mode !== "holdings_only" ? fundingBasis(effective) : null;
   const currentOpening = { cents: parseEuroCents(plan.capital.initial), month: plan.capital.start };
   const openingContexts = new Map(previous?.openingContexts);
@@ -138,7 +205,7 @@ export function importBoundFunding(plan: CustomerPlan, timing: TimelineDraft, da
   }
   const opening = data.ownOpening ? openingContexts.get(data.ownOpening.id)! : previous?.opening ?? currentOpening;
   const next: BoundFundingEvidence = { data, basis,
-    draftBasis: effective && payments.status === "valid" ? fundingBasis(plan) : null, opening, openingContexts, activation: null };
+    draftBasis: effective && payments.status === "valid" ? fundingBasis(plan) : null, opening, openingContexts, boundOwnYearConflicts, activation: null };
   // Uploading a prepared dossier with a chosen schedule is an explicit submission.
   // Replays of that schedule after invalidation need a fresh choice.
   const submitted = data.register.hypothesis;
@@ -233,29 +300,14 @@ export function effectiveOwnPayments(plan: CustomerPlan, timeline: Timeline, bou
   const candidates = usesDossier ? imported.filter(event => event.amountEvidence.class === "S") : planned;
   const overlap = candidates.some(event => event.cents > 0 && byMonth.get(event.month)?.some(actual =>
     actual.contractId === null || event.contractId === null || event.contractId === actual.contractId));
-  const plannedOutOfTerm = usesDossier && domain.kind === "regular" && candidates.some(event =>
-    event.cents > 0 && event.kind === "regular" && (event.month < domain.first || event.month > domain.last));
+  const plannedOutOfTerm = usesDossier && candidates.some(event => planOutsideTerm(event, domain));
   const bookedYears = new Set(history.filter(event => belongsToCase(event) && event.cents > 0).map(event => event.month.slice(0, 4)));
   const unallocatedDraft = !usesDossier && planned.some(event => event.cents > 0 && bookedYears.has(event.month.slice(0, 4)));
-  let legacyDraftOpen = false;
-  if (bound && imported === null && domain.kind === "regular" && currentBoundFunding(plan, timeline, bound)) {
-    const startYear = Number(domain.first.slice(0, 4)), endYear = Number(domain.last.slice(0, 4));
-    const totals = new Map<number, bigint>();
-    for (const event of [...history.filter(belongsToCase), ...planned]) {
-      const year = Number(event.month.slice(0, 4));
-      totals.set(year, (totals.get(year) ?? 0n) + BigInt(event.cents));
-    }
-    for (const [year, expected] of bound.data.annualOwnCents) {
-      if (year >= startYear && year <= endYear || totals.has(year)) {
-        if (expected.length !== 1 || (totals.get(year) ?? 0n) !== BigInt(expected[0])) legacyDraftOpen = true;
-      }
-    }
-  }
   const recorded = [...(bound?.data.openOwnYears.values() ?? [])];
   const recordedIssue = recorded.some(conflict => conflict.reason === "OWN_PLAN_OVERLAP_OPEN") ? "OWN_PLAN_OVERLAP_OPEN"
-    : recorded.length ? "OWN_CONTRACT_YEAR_OPEN" : null;
+    : recorded.length || bound?.boundOwnYearConflicts.size ? "OWN_CONTRACT_YEAR_OPEN" : null;
   const issue = openingOpen ? "OWN_OPENING_OVERLAP_OPEN" : recordedIssue ?? (overlap ? "OWN_PLAN_OVERLAP_OPEN"
-    : plannedOutOfTerm || unallocatedDraft || legacyDraftOpen ? "OWN_CONTRACT_YEAR_OPEN" : null);
+    : plannedOutOfTerm || unallocatedDraft ? "OWN_CONTRACT_YEAR_OPEN" : null);
   return { booked, planned, issue, events: issue ? null : [...booked, ...planned], usesDossier };
 }
 

@@ -3,7 +3,7 @@ import type { Cashflow } from "./premium-contract";
 import type { PersonYearInput } from "./premium-entitlement";
 
 const contractYear = (contractId: string | null, year: number | string) => JSON.stringify([contractId, Number(year)]);
-const paymentYear = (event: Cashflow) => contractYear(event.contractId, event.month.slice(0, 4));
+export const ownPaymentYear = (event: Cashflow) => contractYear(event.contractId, event.month.slice(0, 4));
 type AnnualBasis = { readonly personId: string; readonly cents: number; readonly verified: boolean };
 type OwnIssue = "OWN_CONTRACT_YEAR_OPEN" | "OWN_PLAN_OVERLAP_OPEN";
 type AnnualConflict = { readonly reason: OwnIssue; readonly requiresPlan: boolean; readonly personId: string | null };
@@ -13,7 +13,7 @@ export interface OwnPaymentEvidence {
   readonly bookedOwnPayments: readonly Cashflow[];
   readonly bookedOwnOwners: ReadonlyMap<string, string>;
   readonly unresolvedOwnIds: ReadonlySet<string>;
-  readonly annualOwnCents: ReadonlyMap<number, readonly number[]>;
+  readonly submittedOwnYears: ReadonlyMap<string, AnnualBasis & { readonly year: number }>;
   readonly documentedYears: ReadonlyMap<string, AnnualBasis>;
   readonly openOwnYears: ReadonlyMap<string, AnnualConflict>;
 }
@@ -28,21 +28,19 @@ export function reconcileOwnPayments(people: readonly PersonYearInput[], incomin
     event => event.id, "bookedOwnPayments").sort(order);
   distinctRegister([...bookedOwnPayments, ...(ownPayments ?? [])], event => event.id, "ownPayment provenance");
 
-  const currentYears = new Map<string, AnnualBasis>();
-  const annualOwnCents = new Map<number, number[]>();
+  const currentYears = new Map<string, AnnualBasis & { year: number }>();
   for (const person of people) {
-    const amounts = annualOwnCents.get(person.year) ?? [];
     for (const contract of person.contracts) {
-      currentYears.set(contractYear(contract.id, person.year), { personId: person.personId, cents: contract.ownCents,
+      currentYears.set(contractYear(contract.id, person.year), { personId: person.personId, year: person.year, cents: contract.ownCents,
         verified: contract.eligibility.class === "B" && person.contractScope?.class === "B" });
-      amounts.push(contract.ownCents);
     }
-    annualOwnCents.set(person.year, amounts);
   }
   const documentedYears = new Map(previous?.documentedYears);
   for (const [key, current] of currentYears) {
     const before = documentedYears.get(key);
-    if (current.verified && (!before || before.personId === current.personId)) documentedYears.set(key, current);
+    if (current.verified && (!before || before.personId === current.personId)) {
+      documentedYears.set(key, { personId: current.personId, cents: current.cents, verified: current.verified });
+    }
   }
 
   const openOwnYears = new Map(previous?.openOwnYears);
@@ -53,25 +51,23 @@ export function reconcileOwnPayments(people: readonly PersonYearInput[], incomin
   const overlaps = new Set<string>();
   const plannedYears = new Set<string>();
   const invalidYears = new Set<string>();
-  const checkedYears = new Set(currentYears.keys());
-  const existingIds = new Set(previous?.bookedOwnPayments.map(event => event.id));
+  const previousPlannedYears = new Set(previous?.ownPayments?.filter(event => event.cents > 0).map(ownPaymentYear));
   for (const event of bookedOwnPayments) {
-    const key = paymentYear(event);
-    if (!existingIds.has(event.id)) checkedYears.add(key);
+    const key = ownPaymentYear(event);
     if (event.cents > 0) bookedMonths.add(JSON.stringify([event.contractId, event.month]));
     const owner = documentedYears.get(key)?.personId;
     if (owner !== undefined && !bookedOwnOwners.has(event.id)) bookedOwnOwners.set(event.id, owner);
     const current = currentYears.get(key);
-    if (!bookedOwnOwners.has(event.id) || current && bookedOwnOwners.get(event.id) !== current.personId) {
+    if (!bookedOwnOwners.has(event.id) || current && bookedOwnOwners.get(event.id) !== current.personId
+      || !current && previous?.unresolvedOwnIds.has(event.id)) {
       unresolvedOwnIds.add(event.id);
       invalidYears.add(key);
     }
     totals.set(key, (totals.get(key) ?? 0n) + BigInt(event.cents));
   }
   for (const event of ownPayments ?? []) {
-    const key = paymentYear(event);
-    checkedYears.add(key);
-    plannedYears.add(key);
+    const key = ownPaymentYear(event);
+    if (event.cents > 0) plannedYears.add(key);
     if (!currentYears.has(key)) {
       unresolvedOwnIds.add(event.id);
       invalidYears.add(key);
@@ -79,17 +75,23 @@ export function reconcileOwnPayments(people: readonly PersonYearInput[], incomin
     if (event.cents > 0 && bookedMonths.has(JSON.stringify([event.contractId, event.month]))) overlaps.add(key);
     totals.set(key, (totals.get(key) ?? 0n) + BigInt(event.cents));
   }
+  // Years with booked money or an unresolved discrepancy survive omission.
+  // A withdrawn projection without postings leaves the scope with its claim.
+  const checkedYears = new Set([...currentYears.keys(), ...totals.keys(), ...openOwnYears.keys()]);
   for (const key of checkedYears) {
     const current = currentYears.get(key);
-    const expected = current ?? documentedYears.get(key);
-    const compare = ownPayments !== null || totals.has(key);
-    const total = totals.get(key) ?? 0n;
+    const documented = documentedYears.get(key);
+    const expected = documented ?? current;
     const prior = openOwnYears.get(key);
+    const compare = Boolean(current && ownPayments !== null || totals.has(key) || previousPlannedYears.has(key));
+    const requiresPlan = plannedYears.has(key) || previousPlannedYears.has(key) || prior?.requiresPlan === true;
+    const inconsistent = compare && (!expected || (totals.get(key) ?? 0n) !== BigInt(expected.cents)
+      || current && (current.personId !== expected.personId || current.cents !== expected.cents)
+      || ownPayments === null && previousPlannedYears.has(key));
     const reason = overlaps.has(key) ? "OWN_PLAN_OVERLAP_OPEN"
-      : invalidYears.has(key) || compare && (!expected || total !== BigInt(expected.cents)) ? "OWN_CONTRACT_YEAR_OPEN" : null;
+      : invalidYears.has(key) || inconsistent ? "OWN_CONTRACT_YEAR_OPEN" : null;
     if (reason) {
-      openOwnYears.set(key, { reason, requiresPlan: plannedYears.has(key) || prior?.requiresPlan === true,
-        personId: prior?.personId ?? documentedYears.get(key)?.personId ?? current?.personId ?? null });
+      openOwnYears.set(key, { reason, requiresPlan, personId: prior?.personId ?? expected?.personId ?? null });
     } else if (current?.verified && compare && (!prior?.personId || prior.personId === current.personId)
       && (ownPayments !== null || !prior?.requiresPlan)) {
       // Omission cannot settle a recorded discrepancy. A booked-only correction can
@@ -97,10 +99,6 @@ export function reconcileOwnPayments(people: readonly PersonYearInput[], incomin
       openOwnYears.delete(key);
     }
   }
-  // A previously disputed owner remains unusable for opening inclusion when its
-  // contract year is omitted, even though the original posted payment survives.
-  for (const event of bookedOwnPayments) {
-    if (!currentYears.has(paymentYear(event)) && previous?.unresolvedOwnIds.has(event.id)) unresolvedOwnIds.add(event.id);
-  }
-  return { ownPayments, bookedOwnPayments, bookedOwnOwners, unresolvedOwnIds, annualOwnCents, documentedYears, openOwnYears };
+  return { ownPayments, bookedOwnPayments, bookedOwnOwners, unresolvedOwnIds,
+    submittedOwnYears: currentYears, documentedYears, openOwnYears };
 }

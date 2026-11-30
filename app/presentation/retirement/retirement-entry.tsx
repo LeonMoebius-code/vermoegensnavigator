@@ -378,7 +378,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
             if (imported === before) return true;
             paymentInputRevision.current++;
             updateFundingState({ dossier: imported, manual: null });
-            if (before?.data.register.registerVersion !== imported.data.register.registerVersion) {
+            if (before?.data.register.registerVersion !== imported.data.register.registerVersion
+              || before.boundOwnYearConflicts !== imported.boundOwnYearConflicts) {
               premiumController.session.invalidate();
               setPremiumRevision(newPremiumIdentity());
             }
