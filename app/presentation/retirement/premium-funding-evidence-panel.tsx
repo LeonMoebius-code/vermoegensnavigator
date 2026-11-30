@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { AvdError } from "../../domain/retirement/avd-data";
-import { readFundingEvidence, type FundingEvidence } from "../../domain/retirement/premium-funding-input";
 import { euro } from "./direct-grant-adapter";
 
 import type { BoundFundingEvidence } from "./premium-plan-adapter";
 
 export function FundingEvidencePanel({ value, isCurrent, ownIssue, hypothesisActive, canChoose, choose, bind }: {
   value: BoundFundingEvidence | null; isCurrent: boolean; ownIssue: string | null; hypothesisActive: boolean; canChoose: boolean;
-  choose: () => void; bind: () => (data: FundingEvidence) => boolean;
+  choose: () => void; bind: () => (payload: unknown) => boolean;
 }) {
   const [feedback, setFeedback] = useState("");
   const generation = useRef(0);
@@ -27,8 +26,7 @@ export function FundingEvidencePanel({ value, isCurrent, ownIssue, hypothesisAct
           if (file.size > 1_000_000) throw new AvdError("input_limit", "förderakte");
           const text = await file.text();
           if (generation.current !== request) return;
-          const data = readFundingEvidence(JSON.parse(text), value?.data);
-          setFeedback(accept(data) ? "Förderakte übernommen." : "Zahlungsgrundlage geändert. Bitte die Förderakte erneut auswählen.");
+          setFeedback(accept(JSON.parse(text)) ? "Förderakte übernommen." : "Zahlungsgrundlage geändert. Bitte die Förderakte erneut auswählen.");
         } catch (error) {
           if (generation.current !== request) return;
           setFeedback("Förderakte konnte nicht übernommen werden. " + (error instanceof AvdError ? error.code : "Dateiformat prüfen."));

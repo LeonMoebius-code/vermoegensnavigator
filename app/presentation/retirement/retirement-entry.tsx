@@ -15,11 +15,12 @@ import { emptyRetirementAnswers, invalidateAnswer, RetirementInformation, Retire
 import type { CapitalRun } from "./projection-adapter";
 import { DEFAULT_TIMELINE_DRAFT, resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
 import { PremiumModelPanel, createModelController } from "./premium-model-panel";
-import { DEFAULT_PREMIUM_TERMS, currentBoundFunding, effectiveOwnPayments, hypothesisBinding, importBoundFunding, matchingFunding, retainHypothesis, selectScenarioFunding, timedPaymentBasis, type BoundFundingEvidence, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
+import { DEFAULT_PREMIUM_TERMS, currentBoundFunding, effectiveOwnPayments, grantOpeningCurrent, hypothesisBinding, importBoundFunding, matchingFunding, retainHypothesis, selectScenarioFunding, timedPaymentBasis, type BoundFundingEvidence, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
 
 import { jsonHash } from "../../domain/case/recovery-hash";
 import { modelCatalog } from "../../domain/retirement/model-catalog";
 import { productChannelAllowed } from "../../domain/retirement/premium-products";
+import { readFundingEvidence } from "../../domain/retirement/premium-funding-input";
 import { PUBLIC_MODEL_RIGHTS } from "../../domain/retirement/premium-session";
 import { PremiumTimelinePanel } from "./premium-timeline-panel";
 import { PremiumProductPanel } from "./premium-product-panel";
@@ -61,8 +62,15 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const [premiumTiming, setPremiumTiming] = useState<TimelineDraft>(DEFAULT_TIMELINE_DRAFT);
   const currentTiming = useRef(premiumTiming);
   const [premiumTerms, setPremiumTerms] = useState<PremiumTerms>(DEFAULT_PREMIUM_TERMS);
-  const [premiumFunding, setPremiumFunding] = useState<SelectedFunding | null>(null);
-  const [fundingEvidence, setFundingEvidence] = useState<BoundFundingEvidence | null>(null);
+  const [fundingState, setFundingState] = useState<{ manual: SelectedFunding | null; dossier: BoundFundingEvidence | null }>(
+    { manual: null, dossier: null });
+  const latestFunding = useRef(fundingState);
+  const { manual: premiumFunding, dossier: fundingEvidence } = fundingState;
+  const updateFundingState = (next: typeof fundingState) => {
+    if (next.manual === latestFunding.current.manual && next.dossier === latestFunding.current.dossier) return;
+    latestFunding.current = next;
+    setFundingState(next);
+  };
   const currentPlan = useRef(plan);
   const paymentInputRevision = useRef(0);
   const [answers, setAnswers] = useState(() => ({ ...emptyRetirementAnswers(), year: paymentYear(plan.capital.start) }));
@@ -104,17 +112,22 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     setResult(null);
     setRefresh(status => status === "none" ? "none" : cause);
   };
+  const retainFunding = (next: CustomerPlan, timing: TimelineDraft) => {
+    const active = timedPaymentBasis(next, timing);
+    const { manual, dossier } = latestFunding.current;
+    updateFundingState({
+      manual: active.effective && active.payments.status === "valid" && timing.mode !== "holdings_only"
+        ? matchingFunding(active.effective, manual, active.timeline) : null,
+      dossier: retainHypothesis(next, timing, dossier),
+    });
+  };
   const storePlan = (next: CustomerPlan) => {
     premiumController.session.invalidate();
     currentPlan.current = next;
     paymentInputRevision.current++;
     setPlan(next);
     setPremiumRevision(newPremiumIdentity());
-    const timing = currentTiming.current;
-    const active = timedPaymentBasis(next, timing);
-    setPremiumFunding(prior => active.effective && active.payments.status === "valid" && timing.mode !== "holdings_only"
-      ? matchingFunding(active.effective, prior, active.timeline) : null);
-    setFundingEvidence(prior => retainHypothesis(next, timing, prior));
+    retainFunding(next, currentTiming.current);
   };
   const storeAnswers = (next: RetirementAnswers) => {
     currentAnswers.current = next;
@@ -224,10 +237,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     currentTiming.current = value;
     paymentInputRevision.current++;
     setPremiumTiming(value); setPremiumRevision(newPremiumIdentity()); setDirty(true);
-    const plan = currentPlan.current;
-    const active = timedPaymentBasis(plan, value);
-    setPremiumFunding(prior => active.effective && active.payments.status === "valid" && value.mode !== "holdings_only" ? matchingFunding(active.effective, prior, active.timeline) : null);
-    setFundingEvidence(prior => retainHypothesis(plan, value, prior));
+    retainFunding(currentPlan.current, value);
     try {
       const t = resolvePremiumTimeline(currentPlan.current, value, null);
       if (t.contributions.kind === "regular" && value.mode === "end_age") {
@@ -256,7 +266,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     if (!confirmDiscard()) return;
     setDirty(false); setStep("choice"); setIntro(true); setAdvisor(false);
     currentTiming.current = DEFAULT_TIMELINE_DRAFT;
-    setPremiumId(newPremiumIdentity()); setPremiumController(createModelController(allowedWorkspace)); setConfigurations({}); setPremiumTerms(DEFAULT_PREMIUM_TERMS); setPremiumTiming(DEFAULT_TIMELINE_DRAFT); setPremiumFunding(null); setFundingEvidence(null);
+    setPremiumId(newPremiumIdentity()); setPremiumController(createModelController(allowedWorkspace)); setConfigurations({}); setPremiumTerms(DEFAULT_PREMIUM_TERMS); setPremiumTiming(DEFAULT_TIMELINE_DRAFT); updateFundingState({ manual: null, dossier: null });
     setBDraft(emptyOldDraft()); setBPreview(null); setBJourney(emptyRiesterJourney());
     storeProductFinder({ selected: [], answers: emptyProductAnswers }); setProductStep(0);
     setResult(null); setRefresh("none"); setCapitalView("neutral");
@@ -269,7 +279,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const activePaymentBasis = timedPaymentBasis(plan, premiumTiming);
   const ownBasis = activePaymentBasis.timeline && activePaymentBasis.payments.status === "valid"
     ? effectiveOwnPayments(plan, activePaymentBasis.timeline, fundingEvidence) : null;
-  const previewBlocked = Boolean(ownBasis?.issue)
+  const previewBlocked = Boolean(ownBasis?.issue || fundingEvidence?.data.grantConflicts.length
+    || fundingEvidence && activePaymentBasis.timeline && !grantOpeningCurrent(plan, activePaymentBasis.timeline, fundingEvidence))
     || (!activePaymentBasis.timeline && (Boolean(fundingEvidence) || premiumTiming.mode !== "dated"));
   const dossierChoice = hypothesisBinding(plan, activePaymentBasis.timeline, fundingEvidence);
   const dossierActive = Boolean(dossierChoice && dossierChoice === fundingEvidence?.activation);
@@ -327,13 +338,16 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
       : step === "a2" ? <><RetirementCustomer plan={plan} change={updatePlan} back={() => navigateA("a1")}
         timing={premiumTiming} changeTiming={changeTiming} advisor={advisor} onAdvisor={() => setAdvisor(true)}
         boundFunding={fundingEvidence} fundingSelection={activeSelection?.bookingMonth ?? null} chooseFunding={month => {
-          const active = timedPaymentBasis(currentPlan.current, premiumTiming);
-          if (month === (activeSelection?.bookingMonth ?? null)) return true;
-          const choice = month === null || !active.effective || !active.timeline || premiumTiming.mode === "holdings_only" ? null
+          const timing = currentTiming.current, { manual, dossier } = latestFunding.current;
+          if (dossier) return false;
+          const active = timedPaymentBasis(currentPlan.current, timing);
+          if (month === (manual?.bookingMonth ?? null)) return true;
+          const choice = month === null || !active.effective || !active.timeline || timing.mode === "holdings_only" ? null
             : selectScenarioFunding(active.effective, premiumId, month, active.timeline);
           if (month !== null && !choice) return false;
           premiumController.session.invalidate();
-          setPremiumFunding(choice); setPremiumRevision(newPremiumIdentity()); setDirty(true);
+          paymentInputRevision.current++;
+          updateFundingState({ manual: choice, dossier: null }); setPremiumRevision(newPremiumIdentity()); setDirty(true);
           return true;
         }} next={() => {
         if (!yearIsBound() || timedPaymentBasis(currentPlan.current, premiumTiming).payments.status !== "valid") return false;
@@ -344,24 +358,30 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         ownIssue={ownBasis?.issue ?? null}
         hypothesisActive={dossierActive} canChoose={Boolean(dossierChoice)}
         choose={() => {
-          if (!dossierChoice || !fundingEvidence) return;
+          const { dossier } = latestFunding.current;
+          const plan = currentPlan.current;
+          const choice = hypothesisBinding(plan, timedPaymentBasis(plan, currentTiming.current).timeline, dossier);
+          if (!choice || !dossier || choice === dossier.activation) return;
           premiumController.session.invalidate();
           paymentInputRevision.current++;
-          setFundingEvidence({ ...fundingEvidence, activation: dossierChoice });
+          updateFundingState({ manual: null, dossier: { ...dossier, activation: choice } });
           setPremiumRevision(newPremiumIdentity());
           setDirty(true);
         }}
         bind={() => {
           const revision = paymentInputRevision.current;
-          return data => {
+          return payload => {
             if (revision !== paymentInputRevision.current) return false;
-            const imported = importBoundFunding(currentPlan.current, currentTiming.current, data, fundingEvidence);
-            if (imported === fundingEvidence) return true;
-            premiumController.session.invalidate();
+            const before = latestFunding.current.dossier;
+            const data = readFundingEvidence(payload, before?.data);
+            const imported = importBoundFunding(currentPlan.current, currentTiming.current, data, before);
+            if (imported === before) return true;
             paymentInputRevision.current++;
-            setFundingEvidence(imported);
-            setPremiumFunding(null);
-            setPremiumRevision(newPremiumIdentity());
+            updateFundingState({ dossier: imported, manual: null });
+            if (before?.data.register.registerVersion !== imported.data.register.registerVersion) {
+              premiumController.session.invalidate();
+              setPremiumRevision(newPremiumIdentity());
+            }
             setDirty(true);
             return true;
           };

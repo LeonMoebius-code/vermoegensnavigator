@@ -5,6 +5,7 @@ import { calculateOldRiesterGrant } from "./old-riester-grant";
 import { oldRiesterRuleContext } from "./old-riester-grant-rules";
 import { directGrantRuleContext } from "./direct-grant-rules";
 import { childYearKey, claimId, type Claim, type ClaimKey, type ClaimPart } from "./premium-funding";
+import { unorderedFundingFacts } from "./premium-funding-identity";
 import { open, type Evidence, type Open } from "./premium-contract";
 
 const money = integer(0, Number.MAX_SAFE_INTEGER);
@@ -42,7 +43,12 @@ function combine(rules: string, values: readonly GrantFact[]): GrantFact {
   return { class: values.some(item => item.class === "S") ? "S" : "B", source: rules, version: jsonHash(values) };
 }
 
-export function calculatePersonalFunding(input: unknown) {
+function personYearBasis(person: PersonYearInput) {
+  return { ...person, contracts: unorderedFundingFacts(person.contracts, contract => contract.id),
+    children: unorderedFundingFacts(person.children, child => child.id), allocations: unorderedFundingFacts(person.allocations) };
+}
+
+export function calculatePersonalFunding(input: unknown, legacyIdentity = false) {
   const people = personYearList(copyAvd(input), "personenjahre");
   const byPersonYear = new Set<string>();
   const childOwners = new Map<string, Set<string>>();
@@ -67,6 +73,7 @@ export function calculatePersonalFunding(input: unknown) {
   }
   const earlierBonus = new Set<string>();
   return [...people].sort((a, b) => a.year - b.year).map(p => {
+    const identity = legacyIdentity ? p : personYearBasis(p);
     const issues: Open[] = [];
     const claims: Claim[] = [];
     const isNew = p.ruleVersion === "estg-2027-v1" || p.ruleVersion === "estg-2028-v1";
@@ -82,7 +89,7 @@ export function calculatePersonalFunding(input: unknown) {
     const own = p.contracts.reduce((total, c) => total + BigInt(c.ownCents), 0n);
     requireAvd(own <= BigInt(Number.MAX_SAFE_INTEGER), "CONTRIBUTION_OVERFLOW", p.personId);
     const basis = validRules && (isNew ? context?.value === "direct_new" : context?.value === "direct_old") && context && p.contractScope && p.contracts.length > 0
-      ? combine(rules.id, [context.evidence, p.contractScope, ...p.contracts.map(c => c.eligibility)]) : null;
+      ? combine(rules.id, [context.evidence, p.contractScope, ...identity.contracts.map(c => c.eligibility)]) : null;
     const partner = people.find(entry => entry.personId === p.partnerPersonId && entry.year === p.year && entry.personId !== p.personId);
     const old = !isNew && basis && p.contracts.length === 1 ? calculateOldRiesterGrant(p.oldRiester) : null;
     const oldAmounts = old?.status === "calculated" && old.contributionYear === p.year && old.ruleContext?.id === rules.id
@@ -116,7 +123,7 @@ export function calculatePersonalFunding(input: unknown) {
         id: ids[index], contractId: a.contractId, allocationId: ids[index], allocationVersion: jsonHash(a), cents: a.cents, evidence: a.evidence,
       }]);
       const claimEvidence: Evidence | null = evidence;
-      const claim: Claim = { key, claimRevision: jsonHash([p, kind, childId, cents, evidence]), regimeVersion: rules.id,
+      const claim: Claim = { key, claimRevision: jsonHash([identity, kind, childId, cents, evidence]), regimeVersion: rules.id,
         sourceVersion: evidence?.version ?? jsonHash([rules.id, reason]), amount: cents === null || !evidence ? null : { cents, evidence },
         eligibility: claimEvidence, parts, supersedes: previous === null ? null : claimId({ ...key, personId: previous }),
         reconciliationGroup: previous === null ? null : childYearKey(key) };
