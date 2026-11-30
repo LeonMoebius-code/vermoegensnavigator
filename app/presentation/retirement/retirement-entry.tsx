@@ -269,7 +269,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const activePaymentBasis = timedPaymentBasis(plan, premiumTiming);
   const ownBasis = activePaymentBasis.timeline && activePaymentBasis.payments.status === "valid"
     ? effectiveOwnPayments(plan, activePaymentBasis.timeline, fundingEvidence) : null;
-  const previewBlocked = !ownBasis || Boolean(ownBasis.issue);
+  const previewBlocked = Boolean(ownBasis?.issue)
+    || (!activePaymentBasis.timeline && (Boolean(fundingEvidence) || premiumTiming.mode !== "dated"));
   const dossierChoice = hypothesisBinding(plan, activePaymentBasis.timeline, fundingEvidence);
   const dossierActive = Boolean(dossierChoice && dossierChoice === fundingEvidence?.activation);
   const payments = activePaymentBasis.payments;
