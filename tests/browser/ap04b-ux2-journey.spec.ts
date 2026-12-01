@@ -5,7 +5,7 @@ import { calculateM1, calculateM2 } from "../../app/domain/retirement/savings-mo
 import type { Catalog } from "../../app/domain/retirement/catalog-contract";
 import { reference, revisionHash } from "../../app/domain/retirement/identity-contract";
 
-import { openGrantEvidence } from "./ap04b-ux2-helpers";
+import { openGrantEvidence, useAdvisorView } from "./ap04b-ux2-helpers";
 
 const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
 const input = (p: Page, label: string) => p.getByLabel(label, { exact: true });
@@ -41,6 +41,7 @@ for (const width of [375, 768, 1280]) test(`UX01/03/04/06–13/24/26/33/34/37–
   await expect(page.getByRole("region", { name: "Ihr Förderergebnis" })).toContainText("Sie sind unmittelbar zulagenberechtigt");
   await noOverflow(page);
   await capture(page, info, `02-Foerderstatus-${width}`);
+  await useAdvisorView(page);
   await button(page, "Weiter zum eigenen Sparplan").click();
   await expect(page.getByRole("group", { name: "Beitragsziele" }).getByRole("button")).toHaveCount(5);
   await input(page, "Ab wann möchten Sie sparen?").fill("2027-10");
@@ -196,10 +197,10 @@ test("UX02/05/19–23/35: navigation preserves a valid preview, changes revoke i
   await expect(page.getByRole("status").filter({ hasText: "Vorschau ist veraltet" })).toBeVisible();
   await expect(page.getByTestId("customer-end-value")).toHaveCount(0);
   await button(page, "A2 Sparen & Förderung").click();
-  await input(page, "Wie viel möchten Sie monatlich einzahlen?").fill("-1");
+  await input(page, "Monatsrate in Euro").fill("-1");
   await button(page, "Weiter zum Produktvergleich").click();
-  await expect(input(page, "Wie viel möchten Sie monatlich einzahlen?")).toBeFocused();
-  await expect(input(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveAttribute("aria-invalid", "true");
+  await expect(input(page, "Monatsrate in Euro")).toBeFocused();
+  await expect(input(page, "Monatsrate in Euro")).toHaveAttribute("aria-invalid", "true");
 });
 
 

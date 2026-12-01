@@ -4,18 +4,18 @@ import { clearNeutralReturns, enterStep, openGrantEvidence, runNeutral } from ".
 const label = (p: Page, name: string) => p.getByLabel(name, { exact: true });
 async function enter(p: Page) { await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click(); await p.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click(); await p.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click(); }
 async function zero(p: Page) {
-  await label(p, "Ab wann möchten Sie sparen?").fill("2027-10");
-  await label(p, "Bis wann möchten Sie sparen?").fill("2027-12");
+  await label(p, "Sparbeginn").fill("2027-10");
+  await label(p, "Letzter Sparmonat").fill("2027-12");
   await clearNeutralReturns(p);
 }
 
-test("UX03 U1: payment questions and annual optimizer after guided entry, no checkboxes, open funding plus three actual curves", async ({ page }) => {
+test("UX03 U1: three savings inputs after guided entry, open funding plus three actual curves", async ({ page }) => {
   await enter(page);
-  const inputs = page.locator(".avd-contribution-layout");
-  await expect(inputs.locator("input:not([type=range]):visible, select:visible")).toHaveCount(4);
+  const inputs = page.getByRole("region", { name: "Sparplan" });
+  await expect(inputs.locator("input:not([type=range]):visible, select:visible")).toHaveCount(3);
   await expect(inputs.getByRole("slider", { name: "Monatsrate einstellen" })).toBeVisible();
   await expect(page.locator(".retirement-customer input[type=checkbox]:visible")).toHaveCount(0);
-  await expect(page.getByTestId("funding-from-a1")).toContainText("Ihre Zulagen sind noch offen");
+  await expect(page.getByTestId("funding-from-a1")).toContainText("Für die Zulagen fehlen Angaben zur Berechtigung.");
   await runNeutral(page);
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
   await expect(page.locator(".retirement-result")).toBeFocused();
@@ -30,11 +30,11 @@ test("UX03 one central rate, October first year, no annualisation or stale resul
   await enter(page); await zero(page); await runNeutral(page);
   for (const v of await page.getByTestId("customer-end-value").allTextContents()) expect(v).toBe("300,00 €");
   await enterStep(page, "A2");
-  await label(page, "Wie viel möchten Sie monatlich einzahlen?").fill("200");
+  await label(page, "Monatsrate in Euro").fill("200");
   await enterStep(page, "A4");
   await expect(page.getByTestId("scenario-line")).toHaveCount(0);
   await enterStep(page, "A2");
-  await expect(page.getByTestId("customer-annual")).toContainText("600,00 €");
+  await expect(page.getByTestId("a2-own")).toHaveText("600,00 €");
   await runNeutral(page); for (const v of await page.getByTestId("customer-end-value").allTextContents()) expect(v).toBe("600,00 €");
   await page.getByText("Verlaufswerte als Tabelle", { exact: true }).click();
   await page.getByText("Mittlere Annahme · 3 Werte", { exact: true }).click();
@@ -71,10 +71,10 @@ test("UX03 malformed amount: local error, keyboard focus, other inputs survive",
   await enter(page); await enterStep(page, "A1");
   await label(page, "Geburtsjahr (optional)").fill("2004");
   await enterStep(page, "A2");
-  await label(page, "Wie viel möchten Sie monatlich einzahlen?").fill("-1");
+  await label(page, "Monatsrate in Euro").fill("-1");
   await page.getByRole("button", { name: "Weiter zum Produktvergleich", exact: true }).click();
-  await expect(label(page, "Wie viel möchten Sie monatlich einzahlen?")).toBeFocused();
-  await expect(label(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveAttribute("aria-invalid", "true");
+  await expect(label(page, "Monatsrate in Euro")).toBeFocused();
+  await expect(label(page, "Monatsrate in Euro")).toHaveAttribute("aria-invalid", "true");
   await enterStep(page, "A1");
   await expect(label(page, "Geburtsjahr (optional)")).toHaveValue("2004");
 });
@@ -106,9 +106,9 @@ test("UX03 optional ETF comparison uses the same period and own payments", async
 
 test("UX03 customer draft survives internal navigation; general storage stays byte-identical", async ({ page }) => {
   await enter(page); const before = await page.evaluate(() => ({ local: JSON.stringify(localStorage), session: JSON.stringify(sessionStorage) }));
-  await label(page, "Wie viel möchten Sie monatlich einzahlen?").fill("125");
+  await label(page, "Monatsrate in Euro").fill("125");
   await page.getByRole("button", { name: "A/B-Auswahl", exact: true }).click(); await page.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click(); await page.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click();
-  await expect(label(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveValue("125");
+  await expect(label(page, "Monatsrate in Euro")).toHaveValue("125");
   page.once("dialog", d => d.dismiss()); await page.locator(".sidebar nav").getByRole("button", { name: /Beratungsfälle/ }).click();
   await expect(page.getByTestId("customer-retirement")).toBeVisible();
   expect(await page.evaluate(() => ({ local: JSON.stringify(localStorage), session: JSON.stringify(sessionStorage) }))).toEqual(before);
@@ -116,23 +116,24 @@ test("UX03 customer draft survives internal navigation; general storage stays by
 
 for (const width of [390, 1440]) test(`UX03 layout and keyboard at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 1000 }); await enter(page);
+  await enterStep(page, "A1");
+  await label(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
+  await enterStep(page, "A2");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await label(page, "Wie viel möchten Sie monatlich einzahlen?").focus(); await page.keyboard.press("Tab");
+  await label(page, "Monatsrate in Euro").focus(); await page.keyboard.press("Tab");
   await expect(page.getByRole("slider", { name: "Monatsrate einstellen" })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("group", { name: "Beitragsziele" }).getByRole("button").first()).toBeFocused();
+  await expect(page.getByRole("group", { name: "Beitragsziele 2027" }).getByRole("button").first()).toBeFocused();
   const tabPastMonth = async (name: string) => {
     const month = label(page, name);
     await expect(month).toBeFocused();
     // Chromium tabs through the native month field's individual segments.
     for (let i = 0; i < 6 && await month.evaluate(el => el === document.activeElement); i++) await page.keyboard.press("Tab");
   };
-  await label(page, "Ab wann möchten Sie sparen?").focus();
-  await tabPastMonth("Ab wann möchten Sie sparen?");
-  await tabPastMonth("Bis wann möchten Sie sparen?");
-  await expect(page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByText("Eigene Einmalzahlung ergänzen", { exact: true })).toBeFocused();
+  await label(page, "Sparbeginn").focus();
+  await tabPastMonth("Sparbeginn");
+  await tabPastMonth("Letzter Sparmonat");
+  await expect(page.getByRole("button", { name: "+ Einmalzahlung ergänzen", exact: true })).toBeFocused();
   const png = await page.screenshot({ path: info.outputPath(`ux03-${width}.png`), fullPage: true });
   console.log(`UX03_SCREENSHOT ${JSON.stringify({ width, gzipBase64: gzipSync(png).toString("base64") })}`);
 });

@@ -81,7 +81,7 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
   const childProjection = childCount > 0 && years.length > 1;
   return <form ref={form} className="retirement-customer avd-savings" data-testid="customer-retirement" noValidate onSubmit={event => {
     event.preventDefault();
-    if (!next()) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    if (!next()) requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
   }}>
     <div className="panel avd-savings-sheet">
       <section className="avd-savings-plan" aria-label="Sparplan">
@@ -148,7 +148,7 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
       </section>
       <section className="avd-savings-result" aria-label="Beitrag und Förderung">
         <h2>Ihr Beitrag {year}</h2>
-        <div className="avd-savings-live" aria-live="polite">
+        <div className="avd-savings-live" aria-live="polite" data-testid="funding-from-a1">
           <p className="avd-savings-total"><span>{totalLabel}</span><strong data-testid="total-inflow">{money(total)}</strong></p>
           {total !== null && total > 0 && <div className="avd-savings-bar" aria-hidden="true">
             <span style={{ flexGrow: ownCents ?? 0 }} />
@@ -159,6 +159,7 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
             {usableModel && components.map(item => (item.key !== "bonus" || item.cents === null && firstCheck?.status === "direct" || Boolean(item.cents))
               && <div key={item.key}><dt>{item.title}{item.key === "bonus" && <small> · einmalig</small>}</dt>
                 <dd data-testid={item.test}>{money(item.cents)}</dd></div>)}
+            {usableModel && amounts?.total != null && <div><dt>Zulagen gesamt</dt><dd data-testid="total-grant">{euro(amounts.total)}</dd></div>}
             {usableModel && amounts && <div><dt>{incomplete ? "Berechenbare Zulagen im Verhältnis zum Eigenbeitrag" : "Förderquote auf den Eigenbeitrag"}</dt>
               <dd>{ownCents ? percent.format(knownGrant / ownCents) : "–"}</dd></div>}
           </dl>

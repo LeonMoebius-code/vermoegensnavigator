@@ -120,7 +120,7 @@ test("A1 neutral model and A/B route retain answers without creating persisted e
   await expect(partner).toHaveValue("new");
   await expect(page.getByLabel(yearLabel, { exact: true })).toHaveValue("2028");
   await button(page, "Weiter zum eigenen Sparplan").click();
-  await expect(page.getByTestId("funding-from-a1")).toContainText("mehrere Verträge");
+  await expect(page.getByTestId("funding-from-a1")).toContainText("Die Zulagenzuordnung bei mehreren Verträgen ist offen.");
   await runNeutral(page);
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
   await enterStep(page, "A1");

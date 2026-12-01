@@ -161,7 +161,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
       setYearFocus(request => request + 1);
       return;
     }
-    if (target !== "a1" && !advisor) initializeSavingsTiming();
+    if (target === "a2" && !advisor) initializeSavingsTiming();
     setStep(target);
   };
   const changeSituation = (current: CustomerPlan, next: CustomerPlan, affectsCalendarOrValidity = false): CustomerPlan => {
