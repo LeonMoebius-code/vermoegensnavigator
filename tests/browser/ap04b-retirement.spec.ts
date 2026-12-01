@@ -170,11 +170,11 @@ for(const group of [0,1])test(`A4B-09b: conditional assumption group ${group} in
     await expect(page.getByLabel("Referenz: vollständigen hypothetischen Kostenpfad bestätigt; keine Herstellerkosten übernommen",{exact:true})).toBeChecked({ checked: label !== "Referenz: jährliche modellierte Bestandsminderung in %" });
   }
 });
-test("A4B-10: A2 remains yearly, no silent transfer, A/B navigation invalidates A4",async({page})=>{
+test("A4B-10: the advisor assessment preserves the separate legacy scenario and A/B invalidation",async({page})=>{
   await entry(page);
   await button(page,"A2 Sparen & Förderung").click();
-  await input(page,"Jahresziel für das erste Kalenderjahr in Euro").fill("360");
   await openGrantEvidence(page);
+  await input(page,"Jahresziel für das erste Kalenderjahr in Euro").fill("360");
   await input(page,"Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
   await input(page,"Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed");
   await input(page,"Geprüfte Förderregelung").selectOption("new_confirmed");

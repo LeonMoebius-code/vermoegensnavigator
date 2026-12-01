@@ -33,11 +33,11 @@ test("MODEL D2-T01–T04 and D2-T40: live total return preserves two decimals an
   await expect(retirementButton(page, "Modellvergleich fixieren")).toHaveCount(0);
 });
 
-test("MODEL X01 / X02: A2 explicitly selects a modeled booking and A4 automatically uses it", async ({ page }) => {
+test("MODEL X01 / X02: the advisor booking remains bound to its inputs", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A2");
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2028-12");
   await openGrantEvidence(page);
+  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2028-12");
   await retirementInput(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
   await retirementInput(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
   await retirementInput(page, "Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed");
@@ -61,13 +61,11 @@ test("MODEL X01 / X02: A2 explicitly selects a modeled booking and A4 automatica
   await expect(compare).not.toContainText("Mit gewählter Förderannahme");
 });
 
-test("MODEL X11: blocked continuation opens the section with the invalid one-off payment", async ({ page }) => {
+test("MODEL X11: blocked continuation focuses the invalid one-off date", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A2");
-  const details = page.getByText("Eigene Einmalzahlung ergänzen", { exact: true });
-  await details.click();
-  await retirementInput(page, "Zusätzliche eigene Einmalzahlung einplanen").check();
-  await details.click();
+  await retirementButton(page, "+ Einmalzahlung ergänzen").click();
+  await retirementInput(page, "Monat der Einmalzahlung").fill("2026-12");
   await retirementButton(page, "Weiter zum Produktvergleich").click();
   await expect(retirementInput(page, "Monat der Einmalzahlung")).toBeFocused();
   await expect(retirementInput(page, "Monat der Einmalzahlung")).toHaveAttribute("aria-invalid", "true");

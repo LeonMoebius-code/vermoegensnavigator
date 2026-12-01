@@ -28,11 +28,16 @@ async function enterProtectedWorkspace(page: Page) {
   await retirementButton(page, "Neue Altersvorsorge planen").click();
 }
 
+async function setAdvisorTerm(page: Page, end: string, start?: string) {
+  await useAdvisorView(page);
+  if (start) await retirementInput(page, "Ab wann möchten Sie sparen?").fill(start);
+  await retirementInput(page, "Bis wann möchten Sie sparen?").fill(end);
+}
+
 test("R88-F01/F02 X01-X02: person total stays separate and A4 automatically includes posted evidence", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A2");
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2028-12");
-  await useAdvisorView(page);
+  await setAdvisorTerm(page, "2028-12");
   await page.getByText("Förderbelege und mehrere Verträge", { exact: true }).click();
   const person = personYear({ allocations: [
     { component: "base", childId: null, contractId: "V1", cents: 27000, evidence: evidenceB },
@@ -67,23 +72,32 @@ test("R88-F02 FT-07/08/09: A1 orientation, A2 child scope and available targets"
   await retirementInput(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
   await expect(page.getByTestId("funding-orientation")).toHaveText("Sie sind unmittelbar zulagenberechtigt");
   await retirementButton(page, "Weiter zum eigenen Sparplan").click();
-  const goals = page.getByRole("group", { name: "Beitragsziele" });
-  await expect(goals.getByRole("button", { name: /Förder-Mindestbeitrag/ })).toBeVisible();
-  await expect(goals.getByRole("button", { name: /Kinderzulage voll/ })).toContainText("Der persönliche Kinderzulagenanspruch ist offen.");
+  const goals = page.getByRole("group", { name: "Beitragsziele 2027" });
+  await expect(goals.getByRole("button", { name: /Mindestbeitrag/ })).toBeVisible();
+  await expect(goals.getByRole("button", { name: /Volle Kinderzulage/ })).toHaveCount(0);
   await enterStep(page, "A1");
   await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
   await retirementButton(page, "Weiter zum eigenen Sparplan").click();
   await expect(page.getByTestId("a1-child-grant")).toHaveText("Offen");
-  await expect(page.getByTestId("premium-child-card")).toHaveCount(0);
-  await expect(goals.getByRole("button", { name: /Kinderzulage voll/ })).toHaveCount(0);
-  await page.getByText("Fachlicher Gesamtkatalog der Beitragsziele", { exact: true }).click();
-  await expect(page.getByText(/300,00 € Jahresziel für eine mögliche volle Kinderzulage/)).toBeVisible();
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("390,00 €");
+  await expect(goals.getByRole("button", { name: /Volle Kinderzulage/ })).toHaveCount(0);
+  await expect(page.getByText("Fachlicher Gesamtkatalog der Beitragsziele", { exact: true })).toHaveCount(0);
+  await enterStep(page, "A4");
+  await expect(page.getByTestId("premium-comparison")).toContainText("Mit modellierten Zulagen");
   await enterStep(page, "A1");
   await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("1");
   await retirementButton(page, "Weiter zum eigenen Sparplan").click();
   await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 €");
-  await expect(goals.getByRole("button", { name: /Kinderzulage voll/ })).toBeVisible();
+  await expect(goals.getByRole("button", { name: /Volle Kinderzulage/ })).toBeVisible();
   await expect(retirementButton(page, "Weiter zum Produktvergleich")).toBeEnabled();
+  await expect(retirementInput(page, "Anzahl Ihnen zugeordneter Kinder")).toHaveCount(0);
+  await enterStep(page, "A1");
+  await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("2");
+  await enterStep(page, "A2");
+  await goals.getByRole("button", { name: /Volle Kinderzulage/ }).click();
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("150,00 €");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("600,00 €");
+  await expect(page.getByTestId("total-inflow")).toHaveText("1.050,00 €");
 });
 
 test("R88-F03 X03/X13: A3 and A4 share one profile and stress does not change M1", async ({ page }) => {
@@ -162,8 +176,7 @@ test("R88-N3: an open pre-window child reversal blocks new A4 documents but pres
   const f = childReversalDossiers();
   await enterProtectedWorkspace(page);
   await enterStep(page, "A2");
-  await retirementInput(page, "Ab wann möchten Sie sparen?").fill("2030-01");
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2030-12");
+  await setAdvisorTerm(page, "2030-12", "2030-01");
   const importDossier = async (data: object) => {
     await enterStep(page, "A2");
     await useAdvisorView(page);
@@ -272,6 +285,7 @@ async function importN4Dossier(page: Page, data: object) {
 }
 
 async function selectN4PaymentMode(page: Page, mode: "dated" | "end_age" | "holdings_only") {
+  await useAdvisorView(page);
   const field = retirementInput(page, "Art des Zahlungsplans");
   if (!await field.isVisible()) await page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true }).click();
   await field.selectOption(mode);
@@ -283,7 +297,7 @@ test("R90-N4: posted own payment keeps its date and identity, ambiguous opening 
   await openNeutralSettings(page);
   await retirementInput(page, "Anfangskapital in Euro").fill("1000");
   await enterStep(page, "A2");
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-12");
+  await setAdvisorTerm(page, "2027-12");
   await selectN4PaymentMode(page, "holdings_only");
   const valuation = retirementInput(page, "Kapital bewerten bis Monat");
   const p = n4Person();
@@ -344,7 +358,7 @@ test("R90-N4: posted own payment keeps its date and identity, ambiguous opening 
 test("R90-N4: dossier hypothesis needs an explicit fresh choice and prior PDF and CSV remain byte-identical", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A2");
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-12");
+  await setAdvisorTerm(page, "2027-12");
   const p = n4Person();
   const source = fundingFile([p]);
   const dossier = { ...source, ownPayments: [{ ...source.ownPayments[0], month: "2027-08" }], chosenSchedule: {
@@ -415,10 +429,11 @@ function n5Dossier() {
 }
 
 async function setN5EquivalentTiming(page: Page) {
+  await useAdvisorView(page);
   await enterStep(page, "A1");
   await retirementInput(page, "Geburtsjahr (optional)").fill("1980");
   await enterStep(page, "A2");
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-12");
+  await setAdvisorTerm(page, "2027-12");
   await selectN4PaymentMode(page, "end_age");
   await retirementInput(page, "Spar-Endalter").fill("48");
   await retirementInput(page, "Geburtsmonat als Modellannahme").selectOption("1");
@@ -485,7 +500,7 @@ test("R90-N5 B/D: changing the window never validates a future or foreign inclus
   await openNeutralSettings(page);
   await retirementInput(page, "Anfangskapital in Euro").fill("1000");
   await enterStep(page, "A2");
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-12");
+  await setAdvisorTerm(page, "2027-12");
   await selectN4PaymentMode(page, "holdings_only");
   const original = { ...n5Dossier(), chosenSchedule: null };
   const posted = original.ownPayments[0];
@@ -759,7 +774,7 @@ async function enterN7Comparison(page: Page) {
 
 test("R90-N7: omitting an out-of-term contract keeps A2 and A4 open until dated proof", async ({ page }) => {
   const view = await enterN7Comparison(page);
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-06");
+  await setAdvisorTerm(page, "2027-06");
   await selectN4PaymentMode(page, "dated");
   await retirementInput(page, "Kapital bewerten bis Monat").fill("2027-12");
   const original = n5Dossier();
