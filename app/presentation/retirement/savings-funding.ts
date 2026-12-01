@@ -26,15 +26,25 @@ export function savingsFundingYears(timeline: Timeline, payments: readonly Cashf
     const yearlyAnswers: RetirementAnswers = { ...answers, year: yearText, priorBonus: bonusUsed ? "yes" : answers.priorBonus,
       birthdayAfterJanuaryFirst: answers.birthdayAfterJanuaryFirst || (Number(birthMonth) > 1 ? "yes" : "") };
     const check = fundingCheck(yearlyAnswers, birthYear, yearText, year > 2028 ? "2028" : yearText);
+    const childEndErrors = new Map<number, string>();
     const childIds = Array.from({ length: check.childCount ?? 0 }, (_, child) => child + 1).filter(child => {
       const end = childEndYears[child];
-      return /^\d{4}$/.test(end ?? "") ? year <= Number(end) : year === firstYear;
+      if (!end) return year === firstYear;
+      if (!/^\d{4}$/.test(end)) childEndErrors.set(child, "Bitte ein vierstelliges Jahr eingeben oder das Feld leeren.");
+      else if (Number(end) < firstYear) childEndErrors.set(child,
+        `Die Kinderzulage ist für ${firstYear} angegeben. Das letzte Kindergeldjahr muss ${firstYear} oder später sein.`);
+      else return year <= Number(end);
+      return false;
     });
-    const amounts = Number.isSafeInteger(own)
-      ? modeledFunding({ ...check, childCount: check.childCount === null ? null : childIds.length }, own, partner) : null;
+    const candidateCount = childIds.length + childEndErrors.size;
+    const estimate = Number.isSafeInteger(own)
+      ? modeledFunding({ ...check, childCount: check.childCount === null ? null : candidateCount }, own, partner) : null;
+    const amounts = estimate && childEndErrors.size > 0 && estimate.child !== 0 ? { ...estimate, child: null, total: null } : estimate;
+    const knownChildCents = estimate?.child && childEndErrors.size > 0
+      ? estimate.child / candidateCount * childIds.length : estimate?.child ?? null;
     bonusUsed ||= Boolean(amounts?.bonus);
     return { year, month: year === lastYear ? last : `${yearText}-12`, own: Number.isSafeInteger(own) ? own : null,
-      check, childIds, amounts };
+      check, childIds, childEndErrors, knownChildCents, amounts };
   });
 }
 

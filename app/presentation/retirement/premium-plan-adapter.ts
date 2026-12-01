@@ -62,19 +62,23 @@ type ScenarioYear = { bookingMonth: string; year: number; rule: DirectGrantRuleI
 
 export function selectSavingsFunding(plan: CustomerPlan, caseId: string, timeline: Timeline,
   years: readonly SavingsFundingYear[]): SelectedFunding | null {
-  const rows = years.flatMap(({ year, month, check, amounts, childIds }): ScenarioYear[] => {
+  const rows = years.flatMap(({ year, month, check, amounts, childIds, knownChildCents }): ScenarioYear[] => {
     if (!check.rule || !amounts) return [];
     const components: ScenarioAmount[] = [];
     if (amounts.base) components.push({ component: "base", childId: null, cents: amounts.base });
-    if (amounts.child) for (const child of childIds)
-      components.push({ component: "child", childId: `a1-kind-${child}`, cents: amounts.child / childIds.length });
+    if (knownChildCents) for (const child of childIds)
+      components.push({ component: "child", childId: `a1-kind-${child}`, cents: knownChildCents / childIds.length });
     if (amounts.bonus) components.push({ component: "bonus", childId: null, cents: amounts.bonus });
-    return components.length ? [{ bookingMonth: month, year, rule: check.rule, sourceVersion: year > 2028
-      ? "A2-Regelstand-2028-fortgeschrieben" : "A2-Foerdermodell", amounts: components }] : [];
+    return [{ bookingMonth: month, year, rule: check.rule, sourceVersion: year > 2028
+      ? "A2-Regelstand-2028-fortgeschrieben" : "A2-Foerdermodell", amounts: components }];
   });
   if (!rows.length) return null;
-  const version = jsonHash([caseId, rows, fundingBasis(plan), timingBasis(timeline)]);
-  return { ...scenarioFunding(plan, caseId, timeline, version, rows), automatic: true };
+  const claimIssues = years.flatMap(({ check, amounts, month }) => check.rule && amounts?.total == null
+    ? [open("A2_FUNDING_INCOMPLETE", "funding", month)] : []);
+  if (!claimIssues.length && !rows.some(row => row.amounts.length)) return null;
+  const version = jsonHash([caseId, rows, claimIssues, fundingBasis(plan), timingBasis(timeline)]);
+  const selected = scenarioFunding(plan, caseId, timeline, version, rows);
+  return { ...selected, automatic: true, register: { ...selected.register, claimIssues } };
 }
 
 function scenarioFunding(plan: CustomerPlan, caseId: string, timeline: Timeline | undefined, version: string,

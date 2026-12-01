@@ -48,6 +48,7 @@ function openNotice(reason?: string) {
     case "EXPOSURE_OPEN": return "Die Aktienexponierung im Ereignismonat ist unbelegt.";
     case "UNTERDECKUNG": return "Im Zahlungsplan kann ein Abgang nicht gedeckt werden.";
     case "FUNDING_SELECTION_OPEN": return "Förderzuflüsse und Vertragszuordnung sind noch zu klären.";
+    case "A2_FUNDING_INCOMPLETE": return "Einzelne Zulagen sind in A2 noch offen. Die Vorschau zeigt den berechenbaren Teil.";
     default: return "Ein vollständiger Wert ist offen. Bitte Plan, Tarifdaten und Nachweise prüfen.";
   }
 }
@@ -67,11 +68,13 @@ function Capital({ results, controls, options }: { results: readonly Result[]; c
   const end = endValue(active);
   const opening = priceValue(active, active.openingCents, active.rows[0].month);
   const partial = active.specifiedEnd.status === "computed" ? active.specifiedEnd.cents : null;
+  const grantLabel = active.end.status === "O" && active.end.reason === "A2_FUNDING_INCOMPLETE"
+    ? "Berechenbare Zulagen" : "Zulagen im Modell";
   const growth = partial === null ? null : partial - opening - row.ownCents - row.grantCents;
   const build = [
     { label: "Anfangsbestand", value: opening, color: capitalColors.opening },
     { label: "Eigenbeiträge", value: row.ownCents, color: capitalColors.own },
-    { label: "Zulagen im Modell", value: row.grantCents, color: capitalColors.grants },
+    { label: grantLabel, value: row.grantCents, color: capitalColors.grants },
     { label: "Wertentwicklung", value: growth, color: growth !== null && growth < 0 ? capitalColors.negative : capitalColors.positive },
   ];
   const composition = end !== null && end > 0 && build.every(item => item.value !== null && item.value >= 0);
@@ -86,7 +89,7 @@ function Capital({ results, controls, options }: { results: readonly Result[]; c
       band: { from: inputParts.map(r => r ? 0 : null), to: inputParts.map(r => r ? opening : null) } },
     { label: "Eigenbeiträge", color: capitalColors.own, values: inputParts.map(r => r?.own ?? null),
       band: { from: inputParts.map(r => r ? opening : null), to: inputParts.map(r => r?.principal ?? null) } },
-    ...(funded ? [{ label: "Zulagen im Modell", color: capitalColors.grants, values: inputParts.map(r => r?.grant ?? null),
+    ...(funded ? [{ label: grantLabel, color: capitalColors.grants, values: inputParts.map(r => r?.grant ?? null),
       band: { from: inputParts.map(r => r?.principal ?? null), to: inputParts.map(r => r?.funded ?? null) } }] : []),
     { label: "Wertentwicklung positiv", color: capitalColors.positive,
       values: inputParts.map(r => r ? Math.max(0, r.end - r.funded) : null),

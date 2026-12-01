@@ -38,7 +38,7 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
   const amounts = first?.amounts;
   const components = [
     { key: "base", title: "Grundzulage", cents: amounts?.base, test: "a1-base-grant" },
-    { key: "child", title: "Kinderzulage", cents: amounts?.child, test: "a1-child-grant" },
+    { key: "child", title: "Kinderzulage", cents: first?.knownChildCents, test: "a1-child-grant" },
     { key: "bonus", title: "Berufseinsteigerbonus", cents: amounts?.bonus, test: "a1-bonus" },
   ];
   const knownGrant = components.reduce((sum, item) => sum + (item.cents ?? 0), 0);
@@ -78,7 +78,7 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
   const missingChildren = usableModel && amounts?.child === null && firstCheck?.childCount === null;
   const missingPartner = usableModel && firstCheck?.status === "indirect" && amounts?.base === null && parseEuroCents(answers.partnerContribution) === null;
   const childCount = usableModel ? firstCheck?.childCount ?? 0 : 0;
-  const childProjection = childCount > 0 && years.length > 1;
+  const childProjection = childCount > 0 && (years.length > 1 || Boolean(first?.childEndErrors.size));
   return <form ref={form} className="retirement-customer avd-savings" data-testid="customer-retirement" noValidate onSubmit={event => {
     event.preventDefault();
     if (!next()) requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
@@ -158,7 +158,8 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
             <div><dt>Eigenbeitrag</dt><dd data-testid="a2-own">{money(ownCents)}</dd></div>
             {usableModel && components.map(item => (item.key !== "bonus" || item.cents === null && firstCheck?.status === "direct" || Boolean(item.cents))
               && <div key={item.key}><dt>{item.title}{item.key === "bonus" && <small> · einmalig</small>}</dt>
-                <dd data-testid={item.test}>{money(item.cents)}</dd></div>)}
+                <dd data-testid={item.test}>{item.key === "child" && amounts?.child === null
+                  ? item.cents ? `${euro(item.cents)} berechenbar · Rest offen` : "Offen" : money(item.cents)}</dd></div>)}
             {usableModel && amounts?.total != null && <div><dt>Zulagen gesamt</dt><dd data-testid="total-grant">{euro(amounts.total)}</dd></div>}
             {usableModel && amounts && <div><dt>{incomplete ? "Berechenbare Zulagen im Verhältnis zum Eigenbeitrag" : "Förderquote auf den Eigenbeitrag"}</dt>
               <dd>{ownCents ? percent.format(knownGrant / ownCents) : "–"}</dd></div>}
@@ -195,11 +196,17 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
           && <small className="avd-savings-muted">Die Angaben zum Bonus lassen sich im Fördercheck ergänzen.</small>}
         {childProjection && <div className="avd-savings-children">
           <small>Ohne Endjahr zählt die Kinderzulage nur im Startjahr.</small>
-          {Array.from({ length: childCount }, (_, index) => index + 1).map(child => <label className="avd-savings-field" key={child}>
-            Letztes Kindergeldjahr{childCount > 1 && ` · Kind ${child}`}
-            <input inputMode="numeric" maxLength={4} placeholder="JJJJ" value={childEndYears[child] ?? ""}
-              onChange={event => changeChildEnd(child, event.target.value)} />
-          </label>)}
+          {Array.from({ length: childCount }, (_, index) => index + 1).map(child => {
+            const fieldId = `${id}-child-end-${child}`;
+            const error = first?.childEndErrors.get(child);
+            return <div className="avd-savings-field" key={child}>
+              <label htmlFor={fieldId}>Letztes Kindergeldjahr{childCount > 1 && ` · Kind ${child}`}</label>
+              <input id={fieldId} inputMode="numeric" maxLength={4} placeholder="JJJJ" value={childEndYears[child] ?? ""}
+                aria-invalid={Boolean(error)} aria-describedby={error ? `${fieldId}-error` : undefined}
+                onChange={event => changeChildEnd(child, event.target.value)} />
+              {error && <small className="retirement-field-error" id={`${fieldId}-error`} role="status">{error}</small>}
+            </div>;
+          })}
         </div>}
         <div className="avd-savings-tax">
           <h3>Zusätzliche Steuerentlastung {year}</h3>

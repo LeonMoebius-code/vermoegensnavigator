@@ -115,7 +115,8 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
     {configure}
     <div className="avd-model-footer">
     {fundingEvidence ? <p>Belegte Buchungen stehen in A2. Nur eindeutig zugeordnete Zahlungen im Bewertungsfenster fließen in das Modell ein.</p>
-      : selected?.automatic ? <p>Modellierte Zulagen aus dem Sparplan in A2.</p>
+      : selected?.automatic ? <p>{selected.register.claimIssues?.length
+        ? "Fördermodell aus A2 · weitere Zulagen offen." : "Modellierte Zulagen aus dem Sparplan in A2."}</p>
       : selected ? <p>Förderannahme aus A2 · Buchungsmonat {selected.bookingMonth} · erstes Beitragsjahr.</p>
       : <p>{timing.mode === "holdings_only" ? "Keine reguläre Förderannahme im Bestandsmodell." : "Förderung offen. Die Vorschau verwendet den Eigenbeitrag."}</p>}
     <button type="button" className="secondary" onClick={editFunding}>Förderplan in A2 bearbeiten</button>

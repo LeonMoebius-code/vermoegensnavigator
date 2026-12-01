@@ -132,6 +132,90 @@ test("A2 Rechner: Teiljahre, Kinderlaufzeit, Einmalzahlung und einziger Bonus we
   await expect(row).toContainText("1.280,00 €");
 });
 
+const modeledRow = (page: Page) => page.getByTestId("premium-comparison").getByRole("row", { name: /Mit modellierten Zulagen 0 %/ });
+const partialCapital = (page: Page) => page.locator(".avd-headline-result > div")
+  .filter({ has: page.getByText("Berechenbarer Teil", { exact: true }) });
+
+async function setDirectTerm(page: Page, end: string) {
+  await retirementButton(page, "Weiter zum eigenen Sparplan").click();
+  await retirementButton(page, "Sparmonat direkt festlegen").click();
+  await retirementInput(page, "Letzter Sparmonat").fill(end);
+}
+
+test("A2 HOLD 1: ein widersprüchliches Kindergeld-Endjahr bleibt korrigierbar und sperrt nur den betroffenen Anteil", async ({ page }) => {
+  await direct(page, "1980", true);
+  await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("2");
+  await setDirectTerm(page, "2028-12");
+  await retirementInput(page, "Monatsrate in Euro").fill("30");
+  const first = retirementInput(page, "Letztes Kindergeldjahr · Kind 1");
+  const second = retirementInput(page, "Letztes Kindergeldjahr · Kind 2");
+  await first.fill("2027");
+  await second.fill("2026");
+  await expect(second).toHaveAttribute("aria-invalid", "true");
+  await expect(second).toHaveAccessibleDescription(/Kinderzulage ist für 2027 angegeben/);
+  await expect(first).toHaveAttribute("aria-invalid", "false");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 € berechenbar · Rest offen");
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("180,00 €");
+  await expect(page.getByTestId("total-grant")).toHaveCount(0);
+  await enterStep(page, "A4");
+  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("Offen");
+  await expect(partialCapital(page)).toContainText("1.380,00 €");
+
+  await retirementButton(page, "Förderplan in A2 bearbeiten").click();
+  await second.fill("2028");
+  await expect(second).toHaveAttribute("aria-invalid", "false");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("600,00 €");
+  await enterStep(page, "A4");
+  await expect(modeledRow(page)).toContainText("1.980,00 €");
+  await expect(partialCapital(page)).toHaveCount(0);
+
+  await enterStep(page, "A2");
+  await retirementInput(page, "Sparbeginn").fill("2028-01");
+  await expect(first).toHaveAttribute("aria-invalid", "true");
+  await expect(first).toHaveAccessibleDescription(/Kinderzulage ist für 2028 angegeben/);
+  await first.clear();
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("600,00 €");
+});
+
+test("A4 HOLD 2: offene Kinderzuordnung lässt den Endwert offen und erhält die Grundzulage", async ({ page }) => {
+  await direct(page, "1980", true);
+  await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").clear();
+  await setDirectTerm(page, "2027-12");
+  await retirementInput(page, "Monatsrate in Euro").fill("30");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("Offen");
+  await enterStep(page, "A4");
+  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("Offen");
+  await expect(partialCapital(page)).toContainText("540,00 €");
+  await expect(page.getByText("Einzelne Zulagen sind in A2 noch offen. Die Vorschau zeigt den berechenbaren Teil.")).toBeVisible();
+  await expect(page.locator(".avd-capital-build")).toContainText("Berechenbare Zulagen180,00 €");
+  await expect(retirementButton(page, "Modellvergleich fixieren")).toHaveCount(0);
+
+  await retirementButton(page, "Förderplan in A2 bearbeiten").click();
+  await retirementInput(page, "Anzahl Ihnen zugeordneter Kinder").fill("0");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("0,00 €");
+  await enterStep(page, "A4");
+  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("540,00 €");
+  await expect(partialCapital(page)).toHaveCount(0);
+  await expect(retirementButton(page, "Modellvergleich fixieren")).toBeVisible();
+});
+
+test("A4 HOLD 2: eine offene Grundzulage im letzten Teiljahr bleibt trotz vollständigem Startjahr offen", async ({ page }) => {
+  await direct(page, "1980", false);
+  await setDirectTerm(page, "2028-05");
+  await retirementInput(page, "Monatsrate in Euro").fill("30,01");
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("180,03 €");
+  await expect(page.getByTestId("total-grant")).toHaveText("180,03 €");
+  await enterStep(page, "A4");
+  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("Offen");
+  await expect(partialCapital(page)).toContainText("690,20 €");
+  await retirementInput(page, "Monatsrate in Euro").fill("30");
+  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("765,00 €");
+  await expect(partialCapital(page)).toHaveCount(0);
+});
+
 test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze", async ({ page }) => {
   await enter(page);
   await retirementInput(page, "Berufsgruppe im Beitragsjahr").selectOption("none");
@@ -144,6 +228,11 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
   await retirementInput(page, "Monatsrate in Euro").fill("10");
   await expect(page.getByTestId("a2-own")).toHaveText("120,00 €");
   await expect(page.getByTestId("a1-base-grant")).toHaveText("Offen");
+  await enterStep(page, "A4");
+  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("Offen");
+  await expect(partialCapital(page)).toContainText("120,00 €");
+  await enterStep(page, "A2");
   await page.getByLabel(/Förderfähiger Jahresbeitrag der Partnerin/).fill("120");
   await expect(page.getByTestId("a1-base-grant")).toHaveText("60,00 €");
   await expect(page.getByTestId("a1-child-grant")).toHaveText("120,00 €");
@@ -166,6 +255,9 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
   await enterStep(page, "A2");
   await expect(page.getByTestId("a1-base-grant")).toHaveText("0,00 €");
   await expect(page.getByTestId("total-inflow")).toHaveText("120,00 €");
+  await enterStep(page, "A4");
+  await expect(page.getByTestId("premium-comparison").getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("120,00 €");
+  await expect(partialCapital(page)).toHaveCount(0);
   await enterStep(page, "A1");
   await page.getByLabel(/Förderfähiger Jahresbeitrag Ihrer Partnerin/).fill("1800");
   await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("0");
