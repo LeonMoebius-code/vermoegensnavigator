@@ -9,6 +9,11 @@ wird dokumentiert; private Chat-/Auftragstexte und Nachweise werden nicht kopier
 Rollen-Kickoff einmal bestätigen, dann im vereinbarten Rahmen anwenden.
 Owner und Änderungsanlässe: [Pflegevertrag](OPERATING_MODEL.md#pflegevertrag).
 
+Die datierten Einträge halten den jeweils damaligen Beschluss fest. Für das
+aktuelle Reviewverfahren und seine Wirksamkeit siehe
+[GOV-07 / D-25](#gov-07--01122026). Die Browserverteilung aus GOV-05 wurde
+durch [GOV-06](GOV06_BROWSER_SHARDS.md) fortgeschrieben.
+
 | ID / Datum / Status | Beschluss und Gültigkeitsbereich | Quelle / Ersetzung |
 | --- | --- | --- |
 | D-01 · 22.10.2026 · **beschlossen** | Projektleiter, Work und separater Review bleiben getrennt. Zwei parallel unabhängig zustande kommende positive Code-/Fach-/Architekturabnahmen desselben finalen Stands; identisches Paket gleichzeitig übergeben. | Auftrag §5 A/B; [Ablauf](OPERATING_MODEL.md#paketablauf-und-feature-merge). Ersetzt keine technische CI. **Spätere Fortentwicklung: D-19 vom 16.11.2026**, wirksam erst nach dessen gesonderter Governance-Integration. Der Beschluss vom 22.10.2026 bleibt hier historisch unverändert erhalten. |
@@ -115,3 +120,30 @@ Bei Ersetzung alten Eintrag sichtbar erhalten und auf Nachfolger verweisen.
 | D-22 · **Umsetzung freigegeben, Wirksamkeit erst nach gesonderter Integration** | Präzisiert D-05 für beauftragte reguläre Features. Die im konkreten Work-Auftrag erteilte Transportbefugnis umfasst den initialen Transport und notwendige Fast-forward-Korrekturen desselben Pakets. Initial ist der frisch bestätigte direkte Parent `main`, bei Fortsetzungen der frisch bestätigte bisherige Feature-Head. Original und Remote müssen denselben Parent und den identischen rekursiven Tree haben. Branchanlage bindet die Abwesenheit des autorisierten Namens, Aktualisierung bindet atomar oder gleichwertig den erwarteten bisherigen Head und bewahrt die Historie. Originalobjekte bleiben überprüfbar erhalten. | [GOV-05-Vertrag](GOV05_TRANSPORT_CI_REVIEW.md#d-22--transport), [Übergang](OPERATING_MODEL.md#gov-05-übergang-und-wirksamkeit). GOV-05 nutzt ausschließlich seine eigene konkrete Transportautorisierung. D-21 und die getrennten Sonderfreigaben gelten fort. |
 | D-23 · **Umsetzung freigegeben, Wirksamkeit erst nach gesonderter Integration** | Führt das vollständige D-21-PR-Gate mit einem versiegelten Pages-Build und vier isolierten Playwright-Shards aus. Fachtests, Typecheck, R1, Diff und CI-Regressionsschutz bleiben verpflichtend. Der einzige Required Check verlangt vollständige, erfolgreiche, aktuelle PR-Prüfungen mit nachgewiesener exakter Testfallmenge und Build-/Checkout-Identität desselben Laufs und Attempts. | [GOV-05-Vertrag](GOV05_TRANSPORT_CI_REVIEW.md#d-23--vollständige-pr-prüfung). Fortschreibung der Ausführungsform von D-21. Lokal und für Release bleibt `npm run verify` der vollständige Einstieg. |
 | D-24 · **Umsetzung freigegeben, Wirksamkeit erst nach gesonderter Integration** | Führt D-19/D-20 bei unveränderter Review-Anzahl, Unabhängigkeit und fachlich-technischer Tiefe fort. Eigenständig verifizierte vollständige CI ist Ausführungsbeleg. Eigene risikobezogene Gegenproben bleiben Pflicht. Nach HOLD können Reviewer ihre eigenen weiterhin belegbar gültigen Teilnachweise übernehmen. Der neue finale Head und alle betroffenen Anforderungen sind neu zu bewerten. Übergaben bleiben knapp. | [GOV-05-Vertrag](GOV05_TRANSPORT_CI_REVIEW.md#d-24--unabhängige-abnahme-und-übergabe). R88-A01 bis A03 dienen als Erfahrung. A04/A05 und die historische Transportausnahme bleiben auf PR #88 beschränkt. |
+
+## GOV-07 · 01.12.2026
+
+**D-25 · beschlossen, wirksam nach gesondert freigegebener Integration.**
+Quelle ist Leons GOV-07-Auftrag vom 01.12.2026. D-25 führt D-19 und D-24
+bei Review-Anzahl, Prüfumfang und Übergabe fort. Frühere Beschlüsse und
+einmalige Freigaben bleiben in ihrem damaligen Geltungsbereich nachvollziehbar.
+
+- Ein unabhängiger Review ist auch bei fachlichen Änderungen der Regelfall.
+  Ein zweiter ist bei besonders hohen konkreten Risiken oder begründeten
+  fachlichen Zweifeln erforderlich. Alle erforderlichen GO binden den finalen
+  Stand. Die Trennung von Work, Projektleitung und unabhängiger Abnahme gilt fort.
+- Belastbare Originalnachweise weiterverwenden und redundante Vollprüfungen
+  vermeiden. Nachabnahmen auf betroffene Bereiche und die Prüfung der neuen
+  finalen Identität beschränken.
+- Work entscheidet technische und gestalterische Details innerhalb des
+  vereinbarten Umfangs. Stitch kann bei anspruchsvollen Gestaltungsaufgaben
+  gezielt eingesetzt werden. Work-Aufträge, Review-Berichte und Übergaben
+  bleiben kompakt. Leon prüft persönlich die Nutzung nach jedem UX-Arbeitspaket.
+- Alle technischen Pflichtgates, Sicherheitsmechanismen, Originalnachweise,
+  Git-Integritätsanforderungen und gesonderten Freigabebefugnisse gelten fort.
+
+GOV-07 selbst erfordert genau einen unabhängigen Review zum finalen Head
+und nach GO die gesonderte Integrationsfreigabe. GOV-06 ist abgeschlossen.
+Die nächste Priorität ist A1, danach A2, A3, A4.1, A4.2 und A4.3.
+[Ablauf und Übergang](OPERATING_MODEL.md#gov-07-übergang-und-wirksamkeit),
+[Projektstatus](PROJECT_STATUS.md).

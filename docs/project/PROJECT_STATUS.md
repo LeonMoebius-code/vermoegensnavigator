@@ -1,6 +1,32 @@
 # Projektstatus und nächste Schritte
 
-## Live-Checkpoint · GOV-05 / 25.11.2026
+## Live-Checkpoint · GOV-07 / 01.12.2026
+
+Ausgangsstand auf main: `440a0aad7f8a01a363fc2adf75071bd18fd75642`,
+Tree `a2f26409ff9f1366b2a08420c61ef6db06ed3423`, geprüft über GitHub-Refs,
+Git-Objekte und PR-Daten. Die folgenden älteren Checkpoints sind historische
+Momentaufnahmen.
+
+- **GOV-06 abgeschlossen.** [PR #91](https://github.com/LeonMoebius-code/vermoegensnavigator/pull/91)
+  ist integriert. Die vollständige PR-CI mit fünf Shards und 1.008 Browserfällen
+  lief laut Integrationsvermerk in 6:15 Minuten erfolgreich durch.
+  [Push-CI](https://github.com/LeonMoebius-code/vermoegensnavigator/actions/runs/46628476458/attempts/1)
+  und [PR-CI](https://github.com/LeonMoebius-code/vermoegensnavigator/actions/runs/46628545151/attempts/1).
+- GOV-05 und D-22 bis D-24 sind über
+  [PR #89](https://github.com/LeonMoebius-code/vermoegensnavigator/pull/89)
+  integriert. AVD-PREMIUM-UX R90-N8 ist über
+  [PR #90](https://github.com/LeonMoebius-code/vermoegensnavigator/pull/90)
+  per einmaliger Integrationsausnahme integriert. Die beiden HOLD-Urteile und
+  die im Mergevermerk genannten offenen Nutzungs- und Laufzeitnachweise
+  behalten ihren Status. AP-07c und ORG-O01 bleiben offen.
+- **Nächste Priorität ist A1**, anschließend **A2, A3, A4.1, A4.2 und A4.3**.
+  Leon prüft die persönliche Nutzung nach jedem UX-Arbeitspaket. Die
+  Prioritätenfolge dokumentiert die Planung und erteilt keinen Work-Auftrag.
+- GOV-07 liegt zur unabhängigen Abnahme durch einen Reviewer und zur
+  gesonderten Integrationsfreigabe vor. [D-25](DECISIONS.md#gov-07--01122026)
+  gilt nach Integration. Der öffentliche Release wurde hier nicht neu geprüft.
+
+## Historischer Checkpoint · GOV-05 / 25.11.2026
 
 Ausgangsbasis `main` = `d7d3456e9cc8ad41c204db29d4f9ed2e19a24687`,
 Tree `245ebf539d5945a6bd47babbce3f95684db5fed4`. GOV-02/03/04
@@ -86,8 +112,8 @@ hierfür nicht aus. Kein eigenes GO, Merge, Release oder Deployment durch Work.
 ## Historischer Checkpoint · 10.11.2026
 
 **Die folgenden damaligen Status-, Offen- und Prioritätsaussagen gelten nur für
-diesen historischen Checkpoint. Aktuell maßgeblich ist der Checkpoint 13.11.2026
-oben; insbesondere sind #70 inzwischen veröffentlicht und #71 integriert.**
+diesen historischen Checkpoint. Die Fortschreibung vom 13.11.2026 dokumentiert
+die Veröffentlichung von #70 und die Integration von #71.**
 
 Erneut READ-ONLY anhand Git-Objekten, GitHub-PR-/Actions-/Artefaktbelegen und
 öffentlicher Provenienz geprüft. Dieser Abschnitt ersetzt die Aktualitätsansprüche
@@ -140,7 +166,7 @@ Bankfreigabe, keine revisionssichere Speicherung und keine neue Datenaktualität
 ## Historische Dokumentation vom 26.10.2026 und davor
 
 **Sämtliche folgenden Aktualitäts-/Offen-/Liveaussagen gehören ausschließlich zu
-ihrem damaligen Checkpoint. Für den Stand 13.11.2026 gilt der aktuelle Abschnitt oben.**
+ihrem damaligen Checkpoint. Neuere Checkpoints stehen weiter oben.**
 
 
 **Datierter Checkpoint vom 26.10.2026; Live-GitHub vor Entscheidungen erneut prüfen.**

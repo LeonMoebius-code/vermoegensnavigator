@@ -1,11 +1,9 @@
 # GOV-04: Entwicklungs-CI und vollständige Integrationsprüfung
 
 Historischer Vertrag zu GOV-04, integriert mit PR #77. Kritische Governance-
-und CI-Änderung. Zwei organisatorisch unabhängige vollständige Reviews und Leons
-gesonderte Integrationsentscheidung erforderlich. Es gilt die
-[Übergangsgrenze](OPERATING_MODEL.md#gov-04-übergang-und-wirksamkeit).
-Mit wirksamem D-23 hat die [verteilte Vollprüfung nach GOV-05](GOV05_TRANSPORT_CI_REVIEW.md#d-23--vollständige-pr-prüfung)
-Vorrang vor dem hier dokumentierten monolithischen PR-Job. D-21 bleibt für die
+und CI-Änderung. Für ihre Einführung galten zwei organisatorisch unabhängige
+vollständige Reviews und Leons gesonderte Integrationsentscheidung. Die [verteilte Vollprüfung nach GOV-05](GOV05_TRANSPORT_CI_REVIEW.md#d-23--vollständige-pr-prüfung)
+hat Vorrang vor dem hier dokumentierten monolithischen PR-Job. D-21 bleibt für die
 Trennung von schneller Push-CI und verpflichtender vollständiger PR-CI maßgeblich.
 
 ## Ausführbarer Vertrag
@@ -89,8 +87,8 @@ Falls Pflichtstatus/App-Bindung, strikte Aktualität oder PR-Pflicht ohne Bypass
 fehlen: HOLD. Genau diese Regeln müssen dann nach gesonderter ausdrücklicher
 Freigabe eingerichtet werden. Den bisherigen Pflichtstatus niemals durch
 „Schnelle Entwicklungsprüfung“ ersetzen. Dieser Auftrag ändert keine Settings.
-Die zwei unabhängigen Governance-Reviews sind weiterhin Prozesspflicht, keine
-neu eingerichtete GitHub-Approval-Regel (vorhandene Required Approvals: 0).
+Die damaligen zwei unabhängigen Reviews waren eine Prozesspflicht. Der
+damalige GitHub-Schutz hatte keine Required Approvals (0).
 
 ## Technische Nachweisgrenze
 

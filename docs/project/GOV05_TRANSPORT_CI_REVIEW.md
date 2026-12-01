@@ -1,9 +1,9 @@
 # GOV-05 · Transport, vollständige CI und unabhängige Abnahme
 
-Kritische Governance. Die vorgeschlagenen D-22 bis D-24 werden erst nach der
-[gesonderten Integration](OPERATING_MODEL.md#gov-05-übergang-und-wirksamkeit)
-wirksam. Der Draft führt die technische PR-Prüfung aus. Für seine Abnahme
-gelten die bisherigen vollständigen unabhängigen Doppelreviews.
+Mit [PR #89](https://github.com/LeonMoebius-code/vermoegensnavigator/pull/89)
+nach zwei unabhängigen GO und gesonderter Freigabe integriert. Zur heutigen
+Anwendung gelten die Fortschreibungen durch [GOV-06](GOV06_BROWSER_SHARDS.md)
+und [GOV-07](OPERATING_MODEL.md#gov-07-übergang-und-wirksamkeit).
 
 ## D-22 · Transport
 
@@ -31,8 +31,9 @@ gelten die bisherigen vollständigen unabhängigen Doppelreviews.
 
 ## D-23 · Vollständige PR-Prüfung
 
-Die Tabelle beschreibt den GOV-05-Stand. [GOV-06](GOV06_BROWSER_SHARDS.md)
-führt die Browserplanung nach gesonderter Integration fort.
+Die Tabelle beschreibt den ursprünglichen GOV-05-Stand mit vier Shards.
+Seit Integration von [GOV-06](GOV06_BROWSER_SHARDS.md) gelten fünf
+laufzeitbalancierte Shards und die dazugehörigen Plan- und Pflichtnachweise.
 
 | Job | Verbindliche Prüfung |
 | --- | --- |
@@ -57,28 +58,10 @@ unverändert. Laufzeiten werden an erfolgreichen regulären Läufen verglichen.
 
 ## D-24 · Unabhängige Abnahme und Übergabe
 
-- Im Initialreview den gesamten relevanten Diff und alle betroffenen Verträge
-  risikogerecht prüfen. Eigene gezielte Gegenproben decken kritische Grenzen,
-  neu entstandene Risiken, Ausgabepfade und konkrete Zweifel ab. Verifizierte
-  vollständige finale CI belegt die Vollsuite. Ein weiterer Vollbrowserlauf
-  pro Reviewer ist bei schlüssigen Originalbelegen entbehrlich.
-- Standardfeatures erfordern einen vollständigen unabhängigen Review.
-  Kritische Änderungen erfordern zwei voneinander und von Work unabhängige
-  vollständige Reviews. Beide Entscheidungen binden den exakten finalen Head.
-  Gleichwertige Assertions dürfen mehrere Anforderungen gemeinsam belegen.
-- Nach HOLD prüft jeder erforderliche Reviewer Korrekturdiff, tatsächliche
-  Abhängigkeiten, ursprüngliche Gegenproben, neue Risiken und finale Identität.
-  Eigene frühere Teilnachweise nur mit kurzer Begründung übernehmen, wenn
-  Code, Daten, Fachregeln, Abhängigkeiten und Prüfbedingungen unverändert
-  oder nachweislich weiter gültig sind. Bei neuer Abhängigkeit die betroffene
-  Prüfung erneuern. Ein Fremdvotum oder früheres Gesamt-GO reicht dafür nicht.
-- Neue materielle Befunde, ungedeckte Anforderungen und unklare Bedingungen
-  bedeuten HOLD. Aus R88-A01 bis A03 folgen schlanke Gegenproben und
-  gebündelte Evidenz. R88-A04 (CP0B) und R88-A05 (konkrete Tarifnachweise)
-  gelten jeweils fallbezogen. Ein Bestandsfehler erfordert einen Base-/Head-
-  Nachweis, begrenztes Risiko und die zuständige separate Entscheidung.
-- Work und Reviewer liefern jeweils maximal 10–12 Chatzeilen und ein kompaktes
-  ZIP mit Identitäten, CI-/Originalreferenzen, wesentlichen Gegenproben und
-  offenen Punkten. Gefährdete notwendige Originale gezielt sichern. Die
-  Projektleitung prüft Identität, Gates, Ergebnisse und Restrisiken kompakt.
-  AP-07c und ORG-O01 bleiben offen.
+D-24 führte risikobezogene Gegenproben, Wiederverwendung belegbar gültiger
+Teilnachweise nach HOLD und kompakte Übergaben ein. Die ursprüngliche
+Review-Anzahl und Übergabeform sind historisch in [DECISIONS](DECISIONS.md#gov-05--25112026)
+eingeordnet. Die R88-Ausnahmen A04/A05 bleiben auf PR #88 beschränkt.
+Für aktuelle Aufträge ab GOV-07 gelten das
+[Reviewverfahren](OPERATING_MODEL.md#risikoeinstufung-und-unabhängige-reviews)
+und die [kompakte Übergabe](OPERATING_MODEL.md#review-abschlussbericht-und-übergabe).
