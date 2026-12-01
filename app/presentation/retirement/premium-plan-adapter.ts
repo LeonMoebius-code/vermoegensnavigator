@@ -11,6 +11,8 @@ import { fundingRegisterForCase, type FundingEvidence } from "../../domain/retir
 import { ownPaymentYear } from "../../domain/retirement/premium-own-evidence";
 import { productCurves, type ProductDraft } from "./premium-product-configuration";
 import { parseEuroCents } from "./direct-grant-adapter";
+import type { DirectGrantRuleId } from "../../domain/retirement/direct-grant-contract";
+import type { FundingCheck, modeledFunding } from "./funding-check";
 import { resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
 
 export interface BoundFundingEvidence {
@@ -46,27 +48,53 @@ export function selectScenarioFunding(plan: CustomerPlan, caseId: string, bookin
   try { monthIndex(bookingMonth); }
   catch (error) { if (error instanceof AvdError) return null; throw error; }
   if (Number(bookingMonth.slice(0, 4)) < input.contributionYear) return null;
-  const version = newPremiumIdentity(), caseContract = `${caseId}:planned-contract`;
-  const evidence = { class: "S" as const, source: input.ruleContext, version };
+  return scenarioFunding(plan, caseId, bookingMonth, timeline, input.contributionYear, input.ruleContext,
+    result.ruleContext?.calculationVersion ?? input.ruleContext, newPremiumIdentity(), [
+      { component: "base", childId: null, cents: result.baseGrantCents },
+      ...result.childGrants.map(child => ({ component: "child" as const, childId: child.childId, cents: child.grantCents })),
+    ]);
+}
+
+type ScenarioAmount = { component: "base" | "child" | "bonus"; childId: string | null; cents: number };
+
+export function selectCheckedScenarioFunding(plan: CustomerPlan, caseId: string, timeline: Timeline,
+  check: FundingCheck, amounts: NonNullable<ReturnType<typeof modeledFunding>>): SelectedFunding | null {
+  if (!check.rule || !amounts.total || amounts.base === null || amounts.child === null || amounts.bonus === null || check.childCount === null)
+    return null;
+  const bookingMonth = `${check.year + 1}-06`;
+  const rows: ScenarioAmount[] = [{ component: "base", childId: null, cents: amounts.base }];
+  if (check.childCount > 0) {
+    for (let child = 1; child <= check.childCount; child++) {
+      rows.push({ component: "child", childId: `a1-kind-${child}`, cents: amounts.child / check.childCount });
+    }
+  }
+  if (amounts.bonus) rows.push({ component: "bonus", childId: null, cents: amounts.bonus });
+  const version = jsonHash(["funding-check-v1", caseId, check, rows, fundingBasis(plan), timingBasis(timeline), bookingMonth]);
+  return scenarioFunding(plan, caseId, bookingMonth, timeline, check.year, check.rule, "funding-check-v1", version, rows);
+}
+
+function scenarioFunding(plan: CustomerPlan, caseId: string, bookingMonth: string, timeline: Timeline | undefined,
+  year: number, rule: DirectGrantRuleId, sourceVersion: string, version: string, amounts: readonly ScenarioAmount[]): SelectedFunding {
+  const caseContract = `${caseId}:planned-contract`;
+  const evidence = { class: "S" as const, source: rule, version };
   const claims: Claim[] = [], events: Hypothesis[] = [];
-  const add = (component: "base" | "child", childId: string | null, cents: number) => {
+  for (const { component, childId, cents } of amounts) {
     const part = { id: `${component}:${childId ?? caseId}`, evidence, cents, contractId: caseContract,
-      allocationVersion: version, allocationId: `${caseContract}:${childId ?? "base"}` };
-    const claim: Claim = { key: { personId: caseId, year: input.contributionYear, component, childId, bonusLifetimeKey: null },
-      claimRevision: version, regimeVersion: input.ruleContext,
-      sourceVersion: result.ruleContext?.calculationVersion ?? input.ruleContext, amount: { cents, evidence }, eligibility: evidence,
+      allocationVersion: version, allocationId: `${caseContract}:${childId ?? component}` };
+    const claim: Claim = { key: { personId: caseId, year, component, childId,
+      bonusLifetimeKey: component === "bonus" ? jsonHash([caseId, "entry-bonus"]) : null },
+      claimRevision: version, regimeVersion: rule,
+      sourceVersion, amount: { cents, evidence }, eligibility: evidence,
       parts: [part], supersedes: null, reconciliationGroup: null };
     claims.push(claim);
     events.push({ id: `${version}:${part.id}`, month: bookingMonth, kind: "grant", cents, contractId: part.contractId,
       amountEvidence: evidence, claim: claimId(claim.key), claimVersion: claimVersion(claim), partId: part.id,
       allocationId: part.allocationId, allocationVersion: version, hypothesisVersion: version, scheduleRevision: version,
       confirmedBookingIds: [] });
-  };
-  add("base", null, result.baseGrantCents);
-  for (const child of result.childGrants) add("child", child.childId, child.grantCents);
+  }
   return { basis: fundingBasis(plan), caseId, bookingMonth, openingCents: parseEuroCents(plan.capital.initial), timing: timeline ? timingBasis(timeline) : null, register: {
     registerVersion: version, claims, activeClaimVersions: claims.map(claimVersion), booked: [], opening: null, disjointSettlements: [],
-    hypothesis: { version, scheduleRevision: version, firstYear: input.contributionYear, lastYear: input.contributionYear, events },
+    hypothesis: { version, scheduleRevision: version, firstYear: year, lastYear: year, events },
   } };
 }
 

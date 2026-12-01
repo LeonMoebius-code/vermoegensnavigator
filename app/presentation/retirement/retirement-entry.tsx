@@ -1,7 +1,7 @@
 import { newPremiumIdentity } from "../../domain/retirement/premium-contract";
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import { directGrantRuleContext } from "../../domain/retirement/direct-grant-rules";
-import { changeYear, euro } from "./direct-grant-adapter";
+import { changeYear, euro, parseEuroCents } from "./direct-grant-adapter";
 import { oldRiesterRuleContext } from "../../domain/retirement/old-riester-grant-rules";
 import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId, previewComparison, previewOldGrant,
   type Comparison, type NewScenario, type OldDraft, type OldField, type OldPreview, type NewPreview } from "./old-riester-adapter";
@@ -11,11 +11,12 @@ import { emptyProductAnswers, nextProductAnswers, nextProductSelection, type Pro
 import { RetirementCapital, type CapitalView } from "./retirement-capital";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, runCustomerCapital, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { RetirementCustomer } from "./retirement-customer";
-import { emptyRetirementAnswers, invalidateAnswer, RetirementInformation, RetirementQuestions, type RetirementAnswers } from "./retirement-questions";
+import { invalidateAnswer, RetirementInformation, RetirementQuestions } from "./retirement-questions";
+import { emptyRetirementAnswers, fundingCheck, modeledFunding, type RetirementAnswers } from "./funding-check";
 import type { CapitalRun } from "./projection-adapter";
 import { DEFAULT_TIMELINE_DRAFT, resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
 import { PremiumModelPanel, createModelController } from "./premium-model-panel";
-import { DEFAULT_PREMIUM_TERMS, currentBoundFunding, effectiveOwnPayments, grantOpeningCurrent, hypothesisBinding, importBoundFunding, matchingFunding, retainHypothesis, selectScenarioFunding, timedPaymentBasis, type BoundFundingEvidence, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
+import { DEFAULT_PREMIUM_TERMS, currentBoundFunding, effectiveOwnPayments, grantOpeningCurrent, hypothesisBinding, importBoundFunding, matchingFunding, retainHypothesis, selectCheckedScenarioFunding, selectScenarioFunding, timedPaymentBasis, type BoundFundingEvidence, type PremiumTerms, type SelectedFunding } from "./premium-plan-adapter";
 
 import { jsonHash } from "../../domain/case/recovery-hash";
 import { modelCatalog } from "../../domain/retirement/model-catalog";
@@ -53,7 +54,6 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const allowedWorkspace = workspace && catalog && (workspace.scope === "internal" || productChannelAllowed(catalog, "display")) ? workspace : null;
   const [step, setStep] = useState<Step>("choice");
   const [advisor, setAdvisor] = useState(false);
-  const [intro, setIntro] = useState(true);
   const [plan, setPlan] = useState(emptyCustomerPlan);
   const [premiumId, setPremiumId] = useState(() => newPremiumIdentity());
   const [premiumRevision, setPremiumRevision] = useState(() => newPremiumIdentity());
@@ -75,7 +75,6 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const paymentInputRevision = useRef(0);
   const [answers, setAnswers] = useState(() => ({ ...emptyRetirementAnswers(), year: paymentYear(plan.capital.start) }));
   const currentAnswers = useRef(answers);
-  const [questionSection, setQuestionSection] = useState(0);
   const [yearFocus, setYearFocus] = useState(0);
   const [productFinder, setProductFinder] = useState({ selected: [] as readonly ProductId[], answers: emptyProductAnswers });
   const currentFinder = useRef(productFinder);
@@ -140,7 +139,9 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     if (JSON.stringify(prior) === JSON.stringify(next)) return;
     if (next.capital.start !== prior.capital.start) {
       const year = paymentYear(next.capital.start);
-      if (year !== currentAnswers.current.year) storeAnswers({ ...currentAnswers.current, year });
+      if (year !== currentAnswers.current.year) storeAnswers({
+        ...emptyRetirementAnswers(), year,
+      });
     }
     if (JSON.stringify([next.capital, next.contribution]) !== JSON.stringify([prior.capital, prior.contribution])
       || validBirthYear(next.birthYear, next.capital.start) !== validBirthYear(prior.birthYear, prior.capital.start))
@@ -152,8 +153,6 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     && currentAnswers.current.year === paymentYear(currentPlan.current.capital.start);
   const navigateA = (target: AStep) => {
     if (target !== "a1" && !yearIsBound()) {
-      setIntro(false);
-      setQuestionSection(0);
       setStep("a1");
       setYearFocus(request => request + 1);
       return;
@@ -170,9 +169,19 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const answer = <K extends keyof RetirementAnswers>(key: K, value: RetirementAnswers[K]) => {
     const prior = currentAnswers.current;
     if (prior[key] === value) return;
-    const next = { ...prior, [key]: value };
-    if ((key === "care" || key === "upbringing") && value) next.additions = "";
-    if (key === "additions" && value) { next.care = false; next.upbringing = false; }
+    const newYear = key === "year" && validContributionYear(String(value))
+      && value !== paymentYear(currentPlan.current.capital.start);
+    const next = { ...(newYear ? emptyRetirementAnswers() : prior), [key]: value };
+    if (key === "employment") {
+      next.occupationalCondition = ""; next.under67 = ""; next.household = ""; next.partner = ""; next.partnerContribution = "";
+      if (value === next.additionalEmployment) {
+        next.additionalEmployment = ""; next.additionalCondition = ""; next.additionalUnder67 = "";
+      }
+    }
+    if (key === "additionalEmployment") { next.additionalCondition = ""; next.additionalUnder67 = ""; }
+    if (key === "household") { next.partner = ""; next.assignedChildren = ""; }
+    if (key === "household" || key === "partner") next.partnerContribution = "";
+    if (key === "childBenefit") next.assignedChildren = "";
     storeAnswers(next);
     updatePlan(current => {
       let p = invalidateAnswer(current, key);
@@ -184,13 +193,19 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
       return changeSituation(current, p, key === "year");
     });
     if (key === "year") invalidateResult("inputs");
+    premiumController.session.invalidate();
+    paymentInputRevision.current++;
+    setPremiumRevision(newPremiumIdentity());
     setDirty(true);
   };
-  const changeBirth = (value: string) => updatePlan(p => {
-    if (p.birthYear === value) return p;
-    const validityChanged = validBirthYear(p.birthYear, p.capital.start) !== validBirthYear(value, p.capital.start);
-    return changeSituation(p, { ...p, birthYear: value, evidence: changeYear(p.evidence, p.evidence.year) }, validityChanged);
-  });
+  const changeBirth = (value: string) => {
+    if (currentPlan.current.birthYear === value) return;
+    storeAnswers({ ...currentAnswers.current, birthdayAfterJanuaryFirst: "", under67: "", additionalUnder67: "" });
+    updatePlan(p => {
+      const validityChanged = validBirthYear(p.birthYear, p.capital.start) !== validBirthYear(value, p.capital.start);
+      return changeSituation(p, { ...p, birthYear: value, evidence: changeYear(p.evidence, p.evidence.year) }, validityChanged);
+    });
+  };
   const storeProductFinder = (next: typeof productFinder) => {
     currentFinder.current = next;
     setProductFinder(next);
@@ -251,7 +266,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     setPayoutMonth={payoutMonth => changeTiming({ ...premiumTiming, payoutMonth })} advisor={advisor} showPreference={showPreference} />;
   const confirmDiscard = () => !dirty || window.confirm(discardMessage);
   useImperativeHandle(ref, () => ({ confirmDiscard }), [dirty]);
-  useEffect(() => { title.current?.focus(); }, [step, intro]);
+  useEffect(() => { title.current?.focus(); }, [step]);
   useEffect(() => {
     premiumController.session.replaceCatalog(allowedWorkspace?.catalog ?? null);
     premiumController.session.replaceRights(allowedWorkspace?.rights ?? PUBLIC_MODEL_RIGHTS);
@@ -264,7 +279,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   }, [dirty]);
   const restart = () => {
     if (!confirmDiscard()) return;
-    setDirty(false); setStep("choice"); setIntro(true); setAdvisor(false);
+    setDirty(false); setStep("choice"); setAdvisor(false);
     currentTiming.current = DEFAULT_TIMELINE_DRAFT;
     setPremiumId(newPremiumIdentity()); setPremiumController(createModelController(allowedWorkspace)); setConfigurations({}); setPremiumTerms(DEFAULT_PREMIUM_TERMS); setPremiumTiming(DEFAULT_TIMELINE_DRAFT); updateFundingState({ manual: null, dossier: null });
     setBDraft(emptyOldDraft()); setBPreview(null); setBJourney(emptyRiesterJourney());
@@ -272,7 +287,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     setResult(null); setRefresh("none"); setCapitalView("neutral");
     const fresh = emptyCustomerPlan();
     storePlan(fresh); storeAnswers({ ...emptyRetirementAnswers(), year: paymentYear(fresh.capital.start) });
-    setQuestionSection(0); setYearFocus(0);
+    setYearFocus(0);
   };
 
   const guided = steps.find(s => s.id === step);
@@ -287,6 +302,11 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const payments = activePaymentBasis.payments;
   const activeSelection = activePaymentBasis.effective && premiumTiming.mode !== "holdings_only"
     ? matchingFunding(activePaymentBasis.effective, premiumFunding, activePaymentBasis.timeline) : null;
+  const check = fundingCheck(answers, plan.birthYear, paymentYear(plan.capital.start));
+  const scenario = !fundingEvidence && premiumTiming.mode !== "holdings_only" && payments.status === "valid"
+    ? modeledFunding(check, payments.total, parseEuroCents(answers.partnerContribution)) : null;
+  const autoSelection = !activeSelection && scenario?.total && check.rule && activePaymentBasis.effective && activePaymentBasis.timeline
+    ? selectCheckedScenarioFunding(activePaymentBasis.effective, premiumId, activePaymentBasis.timeline, check, scenario) : null;
   const monthError = payments.status === "invalid_input" && payments.field === "monthly" ? payments.message : null;
   return <div className={`tool-view retirement-view retirement-ux2${guided ? " avd-workspace" : ""}`} data-retirement-stage={step}>
     {guided ? <div className="avd-workbar avd-journey-toolbar">
@@ -328,15 +348,11 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
       </RiesterJourney>
     </> : <>
 
-      {step === "a1" ? intro ? <div className="retirement-introduction">
-        <RetirementInformation />
-        <button className="primary" onClick={() => setIntro(false)}>Meine Voraussetzungen prüfen</button>
-      </div> : <RetirementQuestions answers={answers} plan={plan} change={answer}
-        section={questionSection} setSection={setQuestionSection}
-        birth={changeBirth} yearFocus={yearFocus} advisor={advisor}
-        back={() => setIntro(true)} next={() => navigateA("a2")} riester={enterB} />
+      {step === "a1" ? <RetirementQuestions answers={answers} check={check} plan={plan} change={answer}
+        birth={changeBirth} yearFocus={yearFocus} next={() => navigateA("a2")} riester={enterB} />
       : step === "a2" ? <><RetirementCustomer plan={plan} change={updatePlan} back={() => navigateA("a1")}
-        timing={premiumTiming} changeTiming={changeTiming} advisor={advisor} onAdvisor={() => setAdvisor(true)}
+        timing={premiumTiming} changeTiming={changeTiming} advisor={advisor}
+        check={check} scenario={scenario}
         boundFunding={fundingEvidence} fundingSelection={activeSelection?.bookingMonth ?? null} chooseFunding={month => {
           const timing = currentTiming.current, { manual, dossier } = latestFunding.current;
           if (dossier) return false;
@@ -353,7 +369,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         if (!yearIsBound() || timedPaymentBasis(currentPlan.current, premiumTiming).payments.status !== "valid") return false;
         navigateA("a3");
         return true;
-      }} /><FundingEvidencePanel value={fundingEvidence}
+      }} />{advisor && <FundingEvidencePanel value={fundingEvidence}
         isCurrent={!ownBasis?.issue && currentBoundFunding(plan, activePaymentBasis.timeline, fundingEvidence)}
         ownIssue={ownBasis?.issue ?? null}
         hypothesisActive={dossierActive} canChoose={Boolean(dossierChoice)}
@@ -386,14 +402,14 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
             setDirty(true);
             return true;
           };
-        }} /></>
+        }} />}</>
       : step === "a3" ? <>
         <RetirementProducts selected={productFinder.selected} toggleSelection={toggleProduct} answers={productFinder.answers}
           changeAnswers={changeProductAnswers} step={productStep} navigate={setProductStep} next={() => navigateA("a4")} />
         {configureProducts(true)}
       </> : <>
         <PremiumModelPanel headingRef={title} plan={plan} caseId={premiumId} caseRevision={premiumRevision} controller={premiumController}
-          timing={premiumTiming} terms={premiumTerms} selection={premiumFunding} fundingEvidence={fundingEvidence} product={premiumProducts}
+          timing={premiumTiming} terms={premiumTerms} selection={activeSelection ?? autoSelection} fundingEvidence={fundingEvidence} product={premiumProducts}
           configure={configureProducts(false)} workspace={allowedWorkspace}
           showDocuments={Boolean(allowedWorkspace)} editFunding={() => navigateA("a2")} advisor={advisor}
           selectedProducts={productFinder.selected} toggleProduct={toggleProduct} changeConfiguration={changePremiumConfiguration}

@@ -9,13 +9,15 @@ import { ContributionOptimizer } from "./contribution-optimizer";
 import { deriveFunding, claimVersion } from "../../domain/retirement/premium-funding";
 import { boundFundingRegister, currentBoundFunding, effectiveOwnPayments, ownPaymentIssueText, timedPaymentBasis } from "./premium-plan-adapter";
 import type { BoundFundingEvidence } from "./premium-plan-adapter";
+import type { FundingCheck, modeledFunding } from "./funding-check";
 import type { CapitalDraft } from "./projection-adapter";
 
-export function RetirementCustomer({ plan, change, back, next, fundingSelection = null, chooseFunding, timing = DEFAULT_TIMELINE_DRAFT, changeTiming, advisor = false, onAdvisor, boundFunding }: {
+export function RetirementCustomer({ plan, change, back, next, fundingSelection = null, chooseFunding, timing = DEFAULT_TIMELINE_DRAFT, changeTiming, advisor = false, boundFunding, check, scenario }: {
   plan: CustomerPlan; change: ChangeCustomerPlan; back: () => void; next: () => boolean;
   fundingSelection?: string | null; chooseFunding?: (month: string | null) => boolean;
   timing?: TimelineDraft; changeTiming?: (value: TimelineDraft) => void;
-  advisor?: boolean; onAdvisor?: () => void; boundFunding?: BoundFundingEvidence | null;
+  advisor?: boolean; boundFunding?: BoundFundingEvidence | null;
+  check?: FundingCheck; scenario?: ReturnType<typeof modeledFunding>;
 }) {
   const prefix = useId(), form = useRef<HTMLFormElement>(null);
   const [modelBooking, setModelBooking] = useState<string | null>(fundingSelection);
@@ -100,7 +102,9 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
   };
   const claims = new Map(boundFunding?.data.register.claims.map(claim => [claimVersion(claim), claim]));
   const components = { base: "Grundzulage", child: "Kinderzulage", bonus: "Berufseinsteigerbonus · einmalig" } as const;
-  const availableChild = plan.evidence.children.some(child => {
+  const modelActive = Boolean(check && (!advisor || check.status !== "open" && grant.status !== "calculated"));
+  const modeledChildTarget = modelActive && check?.status === "direct" && !check.otherContract && (check.childCount ?? 0) > 0;
+  const availableChild = modeledChildTarget || plan.evidence.children.some(child => {
     const terms = { class: "S" as const, source: "A2-conditional-child", version: year };
     return childCard({ caseId: "guided-case", personId: "primary", childId: child.id, year: Number(year),
       childBenefit: plan.children === "yes" && child.status === "eligible_assigned_confirmed" ? { value: true, evidence: terms } : null,
@@ -124,7 +128,8 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
       onChange={e => evidence(key, e.target.value as GrantDraft[K])}>{choices.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
   </div>;
 
-  const projectedGrant = !boundFunding && grant.status === "calculated" ? grant.result.totalGrantCents : null;
+  const projectedGrant = !boundFunding ? modelActive ? scenario?.total ?? null
+    : grant.status === "calculated" ? grant.result.totalGrantCents : null : null;
   const inYear = (event: { month: string }) => event.month.slice(0, 4) === year;
   const ownTotal = own?.events?.filter(inYear).reduce((total, event) => total + BigInt(event.cents), 0n);
   const annual = ownTotal !== undefined && Number.isSafeInteger(Number(ownTotal)) ? Number(ownTotal) : null;
@@ -139,7 +144,7 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
           <div><dt>Eigener Jahresbeitrag</dt><dd>{annual === null ? "Offen" : euro(annual)}</dd>
             <dd className="avd-year-note">{holdings ? "Keine regulären Beiträge" : importedOwn ? "Datierte Vertragszahlungen" : payments.status === "valid" && !endOpen ? euro(payments.monthly) + " monatlich" : "Zahlungsplan prüfen"}</dd></div>
           <div><dt>Zulagen im Vertrag</dt><dd>{projectedGrant === null ? boundFunding ? "Siehe Buchungen" : holdings ? "Nicht angesetzt" : "Offen" : <span data-testid="total-grant">{euro(projectedGrant)}</span>}</dd>
-            <dd className="avd-year-note">{projectedGrant === null ? holdings ? "Keine reguläre Förderannahme aktiv" : "Nach Anspruch und Zuordnung" : "Regelbasiert modelliert"}</dd></div>
+            <dd className="avd-year-note">{projectedGrant === null ? holdings ? "Keine reguläre Förderannahme aktiv" : "Nach Anspruch und Zuordnung" : modelActive ? "Modelliert aus Ihrem Fördercheck" : "Regelbasiert modelliert"}</dd></div>
           <div className="avd-year-total"><dt>Eigenbeitrag und modellierte Zulagen</dt>
             <dd>{contributionTotal === null ? "Offen" : <span data-testid="total-inflow">{euro(contributionTotal)}</span>}</dd>
             <dd className="avd-year-note">{holdings && !boundFunding ? "Modellzufluss ohne Förderannahme" : "Geld im Vertrag"}</dd></div>
@@ -206,7 +211,23 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
             })}</ul>
           </details>}
         </>}
-        {!boundFunding && (grant.status === "calculated" ? <div data-testid="grant-result">
+        {!boundFunding && modelActive && check && <section data-testid="funding-from-a1">
+          {holdings ? <p>Im Bestandsmodell sind keine regulären Zulagen angesetzt.</p>
+            : check.otherContract && check.eligible ? <p>Sie planen Förderung für mehrere Verträge. Die Zulage für das neue Depot bleibt offen.</p>
+            : check.status === "open" ? <p>Ihre Zulagen sind noch offen. Ergänzen Sie bei Bedarf den Fördercheck.</p>
+            : !scenario ? <p>{payments.status === "valid" && payments.total > 684000
+              ? "Der Jahresbeitrag liegt über der Einzahlungshöchstgrenze von 6.840 €."
+              : "Die Zulagen werden berechnet, sobald Ihr Zahlungsplan vollständig ist."}</p>
+            : <dl className="retirement-funding-totals">
+              <div><dt>Grundzulage</dt><dd data-testid="a1-base-grant">{scenario.base === null ? "Offen" : euro(scenario.base)}</dd></div>
+              <div><dt>Kinderzulagen{check.childCount ? ` · ${check.childCount} ${check.childCount === 1 ? "Kind" : "Kinder"}` : ""}</dt>
+                <dd data-testid="a1-child-grant">{scenario.child === null ? "Offen" : euro(scenario.child)}</dd></div>
+              {check.status === "direct" && scenario.bonus !== 0 && <div>
+                <dt>Berufseinsteigerbonus · einmalig</dt><dd data-testid="a1-bonus">{scenario.bonus === null ? "Offen" : euro(scenario.bonus)}</dd>
+              </div>}
+            </dl>}
+        </section>}
+        {!boundFunding && !modelActive && (grant.status === "calculated" ? <div data-testid="grant-result">
           {grant.annualCents + grant.result.totalGrantCents > 0 && <div
             className="retirement-funding-bar" role="img"
             aria-label={`Finanzierung: ${euro(grant.annualCents)} Eigenbeitrag und ${euro(grant.result.totalGrantCents)} modellierte Zulagen`}>
@@ -244,9 +265,9 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
             <p>Kinderzulagen und Einmalbonus werden gesondert geprüft. Das Kapitalmodell übernimmt dieses bedingte Szenario nicht automatisch.</p>
           </div> : <p data-testid="conditional-funding-status">{possible.status === "calculated" ? "Bitte prüfen Sie zuerst Ihren Zahlungsplan." : possible.message}</p>}
         </>)}
-        {availableChild && <p data-testid="premium-child-card">Kinderzulage: Beitragsziel 300 € je zugeordnetem Kind im Modelljahr {year}. Die Annahme ist bedingt.</p>}
-        {plan.children === "yes" && !availableChild && <p>Kinderzulage prüfen. Förderjahr, Kindergeld und die Zuordnung zum Vertrag müssen zusammenpassen.</p>}
-        {(!boundFunding && grant.status === "calculated" && !fundingSelection) && <p className="avd-note">Mit einer ausdrücklich gewählten Förderbuchung fließt die Annahme in A4 ein.</p>}
+        {!modelActive && availableChild && <p data-testid="premium-child-card">Kinderzulage: Beitragsziel 300 € je zugeordnetem Kind im Modelljahr {year}. Die Annahme ist bedingt.</p>}
+        {!modelActive && plan.children === "yes" && !availableChild && <p>Kinderzulage prüfen. Förderjahr, Kindergeld und die Zuordnung zum Vertrag müssen zusammenpassen.</p>}
+        {(!modelActive && !boundFunding && grant.status === "calculated" && !fundingSelection) && <p className="avd-note">Mit einer ausdrücklich gewählten Förderbuchung fließt die Annahme in A4 ein.</p>}
       </section>
         <section className="retirement-form avd-payment-period" aria-labelledby={id("dates")}>
         <h3 id={id("dates")}>Laufzeit und Termine</h3>
@@ -272,15 +293,8 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
       </aside>
     </form>
     <div className="avd-a2-support">
-    <details className="retirement-customer-details" open={!advisor && onAdvisor ? false : undefined}>
-      <summary onClick={e => {
-        if (!advisor && onAdvisor) {
-          e.preventDefault();
-          const details = e.currentTarget.parentElement as HTMLDetailsElement;
-          onAdvisor();
-          requestAnimationFrame(() => { details.open = true; });
-        }
-      }}>Beraterprüfung: Förderung und Sonderfälle</summary>
+    {(!check || advisor) && <details className="retirement-customer-details">
+      <summary>Beraterprüfung: Förderung und Sonderfälle</summary>
       <div className="retirement-form"><p>Diese Angaben dokumentieren eine gesonderte fachliche Prüfung. Beruf, Familienstand und Geburtsjahr ersetzen keine Prüfung von Berechtigung, Vertrag und Kinderzuordnung. Beitragsjahr {year}.</p>
           <label htmlFor={id("funding")}>Wurde Ihre Förderberechtigung bereits geklärt?</label>
           <select id={id("funding")} value={plan.funding} onChange={e => updateFunding(e.target.value as CustomerPlan["funding"])}>
@@ -306,7 +320,7 @@ export function RetirementCustomer({ plan, change, back, next, fundingSelection 
         <label className="retirement-checkbox"><input type="checkbox" checked={plan.evidence.contributionConfirmed} onChange={e => evidence("contributionConfirmed", e.target.checked)} />Den geplanten Jahres-Eigenbeitrag für Person, Vertrag und Jahr fachlich als förderfähig geprüft</label>
         {grant.status !== "calculated" && <p data-testid="grant-review-message">Prüfhinweis: {grant.status === "unsupported" ? "Derzeit nicht unterstützt. " : "Fachlich prüfen. "}{grant.message}</p>}
       </div>
-    </details>
+    </details>}
     <details className="retirement-help"><summary>Regelstand und Quellen</summary>
       {rules ? <><p>Beitragsjahr {rules.contributionYear} · {rules.id} · geprüft am {rules.checkedOn} · {rules.calculationVersion}</p>
         <ul>{rules.sources.map(source => <li key={source}><a href={source} target="_blank" rel="noreferrer">{source}</a></li>)}</ul></> : <p>Für dieses Jahr liegt hier kein geprüfter Förderregelstand vor.</p>}
