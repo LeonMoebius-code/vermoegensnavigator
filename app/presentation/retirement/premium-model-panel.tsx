@@ -114,7 +114,10 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
     </div>
     {configure}
     <div className="avd-model-footer">
-    {fundingEvidence ? <p>Belegte Buchungen stehen in A2. Nur eindeutig zugeordnete Zahlungen im Bewertungsfenster fließen in das Modell ein.</p> : selected ? <p>Förderannahme aus A2 · Buchungsmonat {selected.bookingMonth} · erstes Beitragsjahr.</p>
+    {fundingEvidence ? <p>Belegte Buchungen stehen in A2. Nur eindeutig zugeordnete Zahlungen im Bewertungsfenster fließen in das Modell ein.</p>
+      : selected?.automatic ? <p>{selected.register.claimIssues?.length
+        ? "Fördermodell aus A2 · weitere Zulagen offen." : "Modellierte Zulagen aus dem Sparplan in A2."}</p>
+      : selected ? <p>Förderannahme aus A2 · Buchungsmonat {selected.bookingMonth} · erstes Beitragsjahr.</p>
       : <p>{timing.mode === "holdings_only" ? "Keine reguläre Förderannahme im Bestandsmodell." : "Förderung offen. Die Vorschau verwendet den Eigenbeitrag."}</p>}
     <button type="button" className="secondary" onClick={editFunding}>Förderplan in A2 bearbeiten</button>
     {visible?.snapshot && <section aria-label="Aktuelle Modellvorschau" data-testid="premium-comparison">
@@ -128,7 +131,7 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
           const marketOffset = Number(curve.curveId.split(":").at(-1));
           const rate = curve.modelMode === "M1" ? Number(curve.marketBasis) / 100 : (slider + marketOffset) / 100;
           const label = curve.label ?? (curve.modelMode === "ETF_BRUTTO" ? "ETF-Bruttoreferenz" : curve.fundingPerspective === "BEDINGT_KOMBINIERT"
-            ? "Mit gewählter Förderannahme" : curve.fundingPerspective === "NUR_BELEGTE_HISTORIE"
+            ? selected?.automatic ? "Mit modellierten Zulagen" : "Mit gewählter Förderannahme" : curve.fundingPerspective === "NUR_BELEGTE_HISTORIE"
               ? ownIssue ? "Nur belegte Zahlungen · Teilansicht" : "Nur belegte Förderbuchungen" : "Ohne Zulagen");
           const last = curve.rows.at(-1);
           const stressRow = curve.rows.find(row => "portfolio" in row && row.portfolio?.stress);

@@ -10,6 +10,7 @@ export interface TimelineDraft {
   readonly override: EndMonthOverride | null;
   readonly valuationEnd: string;
   readonly payoutMonth: string;
+  readonly directEnd?: boolean;
 }
 export const DEFAULT_TIMELINE_DRAFT: TimelineDraft = Object.freeze({ mode: "dated", endAge: "67", birthMonth: "",
   override: null, valuationEnd: "", payoutMonth: "" });

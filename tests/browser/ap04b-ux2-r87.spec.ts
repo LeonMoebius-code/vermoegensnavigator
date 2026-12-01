@@ -5,7 +5,7 @@ import { CASE_STORAGE_KEY, RECOVERY_PREFIX } from "../../app/case-storage";
 import { h5aHealthyCase, h5aLegacyCase } from "../../scripts/h5a-fixtures";
 import { calculateM1, calculateM2 } from "../../app/domain/retirement/savings-model";
 import { savingsDemoInputs } from "../../app/presentation/retirement/retirement-model-demo";
-import { enterStep, openNeutralSettings, retirementButton as button, retirementInput as input, runNeutral } from "./ap04b-ux2-helpers";
+import { enterStep, openNeutralSettings, retirementButton as button, retirementInput as input, runNeutral, useAdvisorView } from "./ap04b-ux2-helpers";
 
 const yearLabel = "Erstes Beitragsjahr";
 const confirmed = "Die sichtbaren neutralen Modellannahmen für diesen aktuellen Snapshot bewusst bestätigt";
@@ -105,7 +105,7 @@ test("R87-02 2028 gelöscht sperrt A2 und A4 bis zur Synchronisierung", async ({
   await enter(page);
   await input(page, yearLabel).fill("2028");
   await enterStep(page, "A2");
-  await expect(input(page, "Ab wann möchten Sie sparen?")).toHaveValue("2028-01");
+  await expect(input(page, "Sparbeginn")).toHaveValue("2028-01");
   await enterStep(page, "A4");
   await openNeutralSettings(page);
   await expect(input(page, "Startmonat des Modells")).toHaveValue("2028-01");
@@ -120,7 +120,7 @@ test("R87-02 2028 gelöscht sperrt A2 und A4 bis zur Synchronisierung", async ({
   await page.screenshot({ path: info.outputPath("R87-Jahr-unvollstaendig.png") });
   await input(page, yearLabel).fill("2027");
   await enterStep(page, "A2");
-  await expect(input(page, "Ab wann möchten Sie sparen?")).toHaveValue("2027-01");
+  await expect(input(page, "Sparbeginn")).toHaveValue("2027-01");
   await enterStep(page, "A4");
   await openNeutralSettings(page);
   await expect(input(page, "Startmonat des Modells")).toHaveValue("2027-01");
@@ -132,11 +132,11 @@ test("R87-03 echte A2-Batch erhält Start und Ende", async ({ page }) => {
   await enter(page, true);
   await enterStep(page, "A2");
   await batch(page, [
-    { control: "Ab wann möchten Sie sparen?", value: "2028-10" },
-    { control: "Bis wann möchten Sie sparen?", value: "2029-12" },
+    { control: "Sparbeginn", value: "2028-10" },
+    { control: "Letzter Sparmonat", value: "2029-12" },
   ]);
-  await expect(input(page, "Ab wann möchten Sie sparen?")).toHaveValue("2028-10");
-  await expect(input(page, "Bis wann möchten Sie sparen?")).toHaveValue("2029-12");
+  await expect(input(page, "Sparbeginn")).toHaveValue("2028-10");
+  await expect(input(page, "Letzter Sparmonat")).toHaveValue("2029-12");
 });
 
 async function costs(page: Page) {
@@ -154,11 +154,6 @@ test("R87-04 echte A4-Batch erhält beide Kostenbestätigungen", async ({ page }
   await expect(input(page, referenceCost)).toBeChecked();
 });
 
-async function ownOneOff(page: Page) {
-  await page.getByText("Eigene Einmalzahlung ergänzen", { exact: true }).click();
-  await input(page, "Zusätzliche eigene Einmalzahlung einplanen").check();
-}
-
 async function populateGrant(page: Page) {
   await openNeutralSettings(page);
   await input(page, grantToggle).check();
@@ -166,15 +161,13 @@ async function populateGrant(page: Page) {
   await input(page, "Hypothetischer Buchungsmonat der Zulage").fill("2028-06");
 }
 
-const monthly = "Wie viel möchten Sie monatlich einzahlen?";
-const end = "Bis wann möchten Sie sparen?";
-const start = "Ab wann möchten Sie sparen?";
+const monthly = "Monatsrate in Euro";
+const start = "Sparbeginn";
 const annual = "Jahresziel für das erste Kalenderjahr in Euro";
-const annualTest = "customer-annual";
+const removeOneOff = "Einmalzahlung entfernen";
 const modelStart = "Startmonat des Modells";
 const referenceToggle = "Ungeförderten ETF-/Fondssparplan vergleichen";
 const costRate = "Jährliche modellierte Bestandsminderung in %";
-const oneOffEnabled = "Zusätzliche eigene Einmalzahlung einplanen";
 const oneOffAmount = "Einmalzahlung in Euro";
 const oneOffMonth = "Monat der Einmalzahlung";
 const birth = "Geburtsjahr (optional)";
@@ -182,10 +175,10 @@ const birth = "Geburtsjahr (optional)";
 test("R87-05 echte A2-Batch erhält Rate und verschobene Einmalzahlung in A4", async ({ page }) => {
   await enter(page, true);
   await enterStep(page, "A2");
-  await ownOneOff(page);
+  await button(page, "+ Einmalzahlung ergänzen").click();
   await input(page, oneOffAmount).fill("90");
   await batch(page, [{ control: monthly, value: "25" }, { control: oneOffMonth, value: "2028-03" }]);
-  await expect(page.getByTestId(annualTest)).toContainText("300,00 €");
+  await expect(page.getByTestId("a2-own")).toHaveText("300,00 €");
   await enterStep(page, "A4");
   await openNeutralSettings(page);
   await expect(input(page, "Eigene monatliche Einzahlung in Euro")).toHaveValue("25");
@@ -196,24 +189,26 @@ test("R87-05 echte A2-Batch erhält Rate und verschobene Einmalzahlung in A4", a
 test("R87-06 echte A2-Batch erhält Einmalbetrag bei aus- und eingeschaltetem bereits sichtbarem Feld", async ({ page }) => {
   await enter(page, true);
   await enterStep(page, "A2");
-  await ownOneOff(page);
+  await button(page, "+ Einmalzahlung ergänzen").click();
   await batch(page, [
-    { control: oneOffEnabled, checked: false }, { control: oneOffAmount, value: "90" }, { control: oneOffEnabled, checked: true },
+    { control: removeOneOff }, { control: oneOffAmount, value: "90" }, { control: removeOneOff },
   ]);
-  await expect(input(page, oneOffEnabled)).toBeChecked();
+  await expect(button(page, removeOneOff)).toBeVisible();
   await expect(input(page, oneOffAmount)).toHaveValue("90");
 });
 
 test("R87-07 echte A2-Batch bindet Jahresziel und Centrest an den geänderten letzten Monat", async ({ page }) => {
   await enter(page, true);
+  await useAdvisorView(page);
   await enterStep(page, "A2");
-  await input(page, start).fill("2027-10");
-  await ownOneOff(page);
+  await input(page, "Ab wann möchten Sie sparen?").fill("2027-10");
+  await page.getByText("Eigene Einmalzahlung ergänzen", { exact: true }).click();
+  await input(page, "Zusätzliche eigene Einmalzahlung einplanen").check();
   await input(page, oneOffAmount).fill("90");
   await input(page, oneOffMonth).fill("2027-11");
-  await batch(page, [{ control: annual, value: "120,01" }, { control: end, value: "2027-12" }]);
+  await batch(page, [{ control: annual, value: "120,01" }, { control: "Bis wann möchten Sie sparen?", value: "2027-12" }]);
   await expect(page.getByTestId("contribution-explanation")).toContainText("0,01 € Centausgleich im Monat 2027-12");
-  await expect(page.getByTestId(annualTest)).toContainText("120,01 €");
+  await expect(page.getByTestId("customer-annual")).toContainText("120,01 €");
 });
 
 test("R87-08 echte A2-Batch verwendet die letzte Änderung am selben Feld", async ({ page }) => {
@@ -221,7 +216,7 @@ test("R87-08 echte A2-Batch verwendet die letzte Änderung am selben Feld", asyn
   await enterStep(page, "A2");
   await batch(page, [{ control: monthly, value: "37" }, { control: monthly, value: "42" }]);
   await expect(input(page, monthly)).toHaveValue("42");
-  await expect(page.getByTestId(annualTest)).toContainText("504,00 €");
+  await expect(page.getByTestId("a2-own")).toHaveText("504,00 €");
 });
 
 test("R87-09 echte A4-Batch erhält unabhängige Bestätigungen für Kosten und Förderhypothese", async ({ page }) => {
@@ -380,6 +375,7 @@ test("R87-20 leerer A4-Start blockiert Neuberechnung und hinterlässt keine NaN-
   await input(page, yearLabel).fill("2028");
   await enterStep(page, "A2");
   await expect(input(page, start)).toHaveValue("2028-01");
+  await useAdvisorView(page);
   await page.getByText("Regelstand und Quellen", { exact: true }).click();
   await expect(page.getByText(/estg-2028-v1/)).toBeVisible();
   await expect(page.getByText(/NaN/)).toHaveCount(0);

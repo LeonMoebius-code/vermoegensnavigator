@@ -84,12 +84,12 @@ function assignedChildren(a: RetirementAnswers) {
   return Number(a.assignedChildren);
 }
 
-export function fundingCheck(a: RetirementAnswers, birthYear: string, startYear: string) {
+export function fundingCheck(a: RetirementAnswers, birthYear: string, startYear: string, ruleYear = a.year) {
   const ageDifference = /^\d{4}$/.test(birthYear) && birthYear >= "0100" && birthYear <= a.year
     ? Number(a.year) - Number(birthYear) : NaN;
-  const rule = a.year === startYear && (a.year === "2027" || a.year === "2028")
-    ? `estg-${a.year}-v1` as DirectGrantRuleId : null;
-  const primary = rule ? directEntitlement(a.employment, a.occupationalCondition, a.under67, a.year, ageDifference) : null;
+  const rule = a.year === startYear && (ruleYear === "2027" || ruleYear === "2028")
+    ? `estg-${ruleYear}-v1` as DirectGrantRuleId : null;
+  const primary = rule ? directEntitlement(a.employment, a.occupationalCondition, a.under67, ruleYear, ageDifference) : null;
   const bonusAge = ageDifference < 25 || ageDifference === 25 && a.birthdayAfterJanuaryFirst === "yes" ? true
     : ageDifference > 25 || ageDifference === 25 && a.birthdayAfterJanuaryFirst === "no" ? false : null;
   const secondaryEmployment = a.additionalEmployment === a.employment ? "" : a.additionalEmployment;
@@ -100,7 +100,7 @@ export function fundingCheck(a: RetirementAnswers, birthYear: string, startYear:
       || Boolean(secondaryEmployment && secondaryEmployment !== "none"))
   ));
   const secondary = needsAdditional
-    ? directEntitlement(secondaryEmployment, a.additionalCondition, a.additionalUnder67, a.year, ageDifference) : false;
+    ? directEntitlement(secondaryEmployment, a.additionalCondition, a.additionalUnder67, ruleYear, ageDifference) : false;
   const needsHousehold = primary === false && secondary === false;
   const needsPartner = needsHousehold && a.household === "yes";
   const status = primary === true || secondary === true ? "direct"

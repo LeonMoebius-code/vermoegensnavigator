@@ -56,19 +56,22 @@ test("A1 direct to A2: child assignment and one-time bonus update with the real 
   await expect(page.getByText("Beraterprüfung: Förderung und Sonderfälle")).toHaveCount(0);
   await expect(page.getByText("Förderbelege und mehrere Verträge")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Förderannahme im Kapitalmodell verwenden" })).toHaveCount(0);
-  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("25");
+  await retirementInput(page, "Monatsrate in Euro").fill("25");
   await expect(page.getByTestId("total-grant")).toHaveText("650,00 €");
-  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("9");
+  await retirementInput(page, "Monatsrate in Euro").fill("9");
   await expect(page.getByTestId("total-grant")).toHaveText("0,00 €");
-  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("25");
+  await retirementInput(page, "Monatsrate in Euro").fill("25");
+  await retirementButton(page, "Sparmonat direkt festlegen").click();
+  await retirementInput(page, "Letzter Sparmonat").fill("2027-12");
   await enterStep(page, "A4");
   await expect(page.locator(".avd-capital-build > dl > div").filter({ hasText: "Zulagen im Modell" })).toContainText("650,00 €");
   await enterStep(page, "A2");
-  await retirementInput(page, "Ab wann möchten Sie sparen?").fill("2028-01");
-  await expect(page.getByTestId("total-grant")).toHaveCount(0);
+  await retirementInput(page, "Letzter Sparmonat").fill("2028-12");
+  await retirementInput(page, "Sparbeginn").fill("2028-01");
+  await expect(page.getByTestId("total-grant")).toHaveText("650,00 €");
   await enterStep(page, "A1");
   await expect(retirementInput(page, yearLabel)).toHaveValue("2028");
-  await expect(job(page)).toHaveValue("");
+  await expect(job(page)).toHaveValue("employee");
   await expect(retirementInput(page, birthLabel)).toHaveValue("2004");
 });
 
@@ -89,7 +92,7 @@ test("A1 indirect: actual partner contribution drives both components, old partn
   await expect(page.getByTestId("a1-base-grant")).toHaveText("175,00 €");
   await expect(page.getByTestId("a1-child-grant")).toHaveText("600,00 €");
   await expect(page.getByTestId("total-grant")).toHaveText("775,00 €");
-  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("5");
+  await retirementInput(page, "Monatsrate in Euro").fill("5");
   await expect(page.getByTestId("total-grant")).toHaveText("0,00 €");
   await enterStep(page, "A1");
   await partner.selectOption("old");
@@ -188,7 +191,7 @@ test("A1 invalid year and birth focus, neutral continuation with unanswered ques
   await expect(birth).toHaveAttribute("aria-invalid", "true");
   await birth.fill("");
   await next(page).click();
-  await expect(page.getByTestId("funding-from-a1")).toContainText("Ihre Zulagen sind noch offen");
+  await expect(page.getByTestId("funding-from-a1")).toContainText("Für die Zulagen fehlen Angaben zur Berechtigung.");
 });
 
 for (const width of [375, 768, 1280]) test(`A1 local follow-ups reflow at ${width}px and 200% CSS zoom`, async ({ page }, info) => {

@@ -1,10 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clearNeutralReturns, enterStep, runNeutral } from "./ap04b-ux2-helpers";
+import { clearNeutralReturns, enterStep, runNeutral, useAdvisorView } from "./ap04b-ux2-helpers";
 const label = (p: Page, name: string) => p.getByLabel(name, { exact: true });
 async function enter(p: Page) {
   await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click();
   await p.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click();
   await label(p, "Berufsgruppe im Beitragsjahr").selectOption("employee");
+  await useAdvisorView(p);
   await p.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click();
 }
 async function october(p: Page) {

@@ -6,7 +6,17 @@ Wirtschaftsmodell für A1 bis A4. Regelstand `FE-01-D4/2026-11-24`, Modell `avd.
 
 - `premium-session.ts` nimmt den versionierten Fallentwurf entgegen. `edit` invalidiert den aktuellen Vergleich vor der Validierung. `reserve` bindet den nicht wiederverwendbaren Entwurf, die neue Vergleichsrevision, Zeitpunkt und Preisbasis. `commit` vergleicht den reservierten Stand und schreibt den Vergleich in einer synchronen Sitzungstransaktion.
 - `SavingsInputs.profiles` enthält für eine Produkt-/Tarif-Identität höchstens eine aktuelle Konfiguration. Modellkurven referenzieren nur Produkt und Tarif. Eine zweite aktuelle Konfiguration sperrt die betroffenen M2-Kurven. A3 und A4 können dieselbe `AllocationProfile` übergeben. Die Ergebniszeilen enthalten Zielgewichte, Zuflussgewichte, modellierte Ist-Gewichte und die wirksame Monatsendaktion.
-- `buildPremiumDraft` verbindet den vorhandenen A2-Einzahlungsplan, den getrennten Modellzeitraum und den ausgewählten Förderplan mit A4. Die explizite Buchungsannahme bleibt beim Wechsel von A2 nach A4 erhalten. Die Kursannahmen für das neutrale Gesamtmodell stammen aus einer gemeinsamen Eingabe und drei Szenarioabständen. Die frühere Detailanalyse bleibt über ihren bestehenden Einstieg verfügbar.
+- `buildPremiumDraft` verbindet den A2-Einzahlungsplan und die automatisch abgeleiteten oder in der Berateransicht erfassten Förderzahlungen mit A4. Die Kursannahmen für das neutrale Gesamtmodell stammen aus einer gemeinsamen Eingabe und drei Szenarioabständen. Die frühere Detailanalyse bleibt über ihren bestehenden Einstieg verfügbar.
+
+### AVD-UX-A2 · Kundensparplan
+
+A2 übernimmt den Fördercheck aus A1. Monatsrate, Monatsgrenzen, Einmalzahlung und gegebenenfalls Centausgleich eines Schnellziels speisen dieselben datierten Eigenzahlungen wie A4. Schnellziele beziehen sich auf das erste Beitragsjahr. Mit Geburtsjahr liegt das Modell-Endalter bei 67 Jahren, zunächst mit Januar als angenommenem Geburtsmonat. Alternativ lässt sich der letzte Sparmonat direkt setzen.
+
+Ein Kindergeld-Endjahr vor dem ersten Beitragsjahr widerspricht der dort angegebenen Kinderzuordnung. A2 kennzeichnet die betroffene Eingabe und lässt den betroffenen Förderbetrag offen. A4 rechnet mit den bekannten Beträgen weiter und weist bei einer unvollständigen Fördermodellierung einen berechenbaren Teil aus. Der vollständige Endwert und die Fixierung bleiben bis zur Klärung offen.
+
+Die Jahresrechnung verwendet die hinterlegten Regelstände 2027 und 2028. Ab 2029 dient der Stand 2028 als Fortschreibungsannahme. Die Modellrechnung hält die angegebene Berechtigung und Kinderzuordnung vorbehaltlich der bekannten Jahresregeln konstant. Kinderzulagen zählen über das erste Beitragsjahr hinaus nur bis zu einem angegebenen letzten Kindergeldjahr. Berechenbare Zulagen fließen als S-Ereignisse am Beitragsjahresende oder im letzten Sparmonat in A4 ein. Der Berufseinsteigerbonus zählt dabei höchstens einmal. Offene Centbruchteile, die Höchstgrenze von 6.840 EUR und ungeklärte Mehrvertragszuordnungen bleiben gesperrt. Eine vorhandene Förderakte und ihre Schutzprüfungen haben Vorrang vor den automatischen Modellzulagen.
+
+Bei unmittelbarer Berechtigung und Einzelveranlagung schätzt A2 die zusätzliche Einkommensteuerentlastung für das erste Beitragsjahr 2027 oder 2028. Grundlage ist der eingegebene Grenzsteuersatz auf höchstens 1.800 EUR Eigenbeiträge zuzüglich Grund- und Kinderzulagen. Von der rechnerischen Ermäßigung gehen diese Zulagen ab, der Berufseinsteigerbonus bleibt bei beiden Schritten außer Ansatz. Ein negatives Ergebnis wird zu null. Der Steuerwert fließt nicht ins Vertragskapital. Für Ehegattenkonstellationen nach Absatz 3 bleibt die Schätzung offen. [§ 10a EStG 2027](https://rvrecht.deutsche-rentenversicherung.de/SharedDocs/rvRecht/05_Normen_und_Vertraege/02_C-K/EStG/0010a/0010a_2027_01_01.html), [§ 10a EStG 2028](https://rvrecht.deutsche-rentenversicherung.de/SharedDocs/rvRecht/05_Normen_und_Vertraege/02_C-K/EStG/0010a/0010a_2028_01_01.html), [Begründung zur Günstigerprüfung](https://dserver.bundestag.de/brd/2025/0768-25-vor.pdf#page=70).
 - `createPremiumSession` und `calculateCurve` unterstützen einen explizit übergebenen Katalog. Geschützte Arbeitseingaben dürfen nur in einer hierfür berechtigten internen Umgebung geladen werden. Der öffentliche Seiteneinstieg lädt keinen Arbeitskatalog. Öffentliche Demos verwenden ihre eigene synthetische Datenbasis.
 
 ## Rechen- und Versionsvertrag
@@ -38,7 +48,7 @@ Die Folgeschnittstelle für die Premium-UX umfasst `TimelineDraft`, `SavingsInpu
 
 ### Förderakte in A2
 
-`avd.funding-evidence.v1` ist ein sitzungsgebundener Import für eine vorbereitete fachliche Förderakte. Die Datei wird lokal gelesen, strukturell geprüft und an den A2-Stand gebunden. Die Anwendung erzeugt aus den enthaltenen Referenzen keine eigene Echtheitsbestätigung.
+`avd.funding-evidence.v1` ist ein sitzungsgebundener Import für eine vorbereitete fachliche Förderakte in der Berateransicht. Die Datei wird lokal gelesen, strukturell geprüft und an den A2-Stand gebunden. Die Anwendung erzeugt aus den enthaltenen Referenzen keine eigene Echtheitsbestätigung.
 
 | Feld | Inhalt |
 | --- | --- |

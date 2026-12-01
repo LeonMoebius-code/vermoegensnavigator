@@ -1,5 +1,7 @@
 # AP-04a – Flüchtiger Altersvorsorge-Fördercheck A1/A2
 
+Der nachfolgende AP-04a-Vertrag dokumentiert den historischen und weiterhin gesondert prüfbaren Beraterpfad. Für die Kundenvorschau gilt der [AVD-UX-A2-Vertrag](AVD_PREMIUM_MODEL.md#avd-ux-a2--kundensparplan).
+
 ## Konzept vor Codeänderung – 28.10.2026
 
 Basis: `27a896799d0c02eb8976dbe74700956dfd58d69d`, Tree

@@ -8170,6 +8170,97 @@ body[data-print-mode="customer"] .internal-only {
 .avd-a1-next { display: grid; justify-items: start; gap: 8px; }
 .avd-a1-next > button { max-width: 100%; white-space: normal; }
 
+.avd-workspace .avd-savings { max-width: 1080px; }
+.avd-workspace .avd-savings-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  overflow: clip;
+  padding: 0;
+}
+.avd-savings-plan, .avd-savings-result {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  padding: 24px;
+}
+.avd-savings-result { background: #edf4fa; border-inline-start: 1px solid var(--avd-edge); }
+.avd-savings h2, .avd-savings h3, .avd-savings p { margin: 0; }
+.avd-savings h2 { font-size: 1.24rem; }
+.avd-savings h3 { font-size: 1rem; }
+.avd-savings-muted { color: var(--avd-subtle); font-size: .85rem; }
+.avd-savings .avd-savings-note { margin: 10px 0; }
+.avd-savings-field { display: grid; align-content: start; gap: 5px; min-width: 0; font-size: .9rem; font-weight: 650; }
+.avd-savings :is(input:not([type="range"]), select) {
+  min-height: 41px;
+  padding: 7px 10px;
+  border: 1px solid #879baa;
+  border-radius: 6px;
+  background: white;
+  color: var(--navy);
+  font-size: .94rem;
+  font-weight: 500;
+}
+.avd-savings input[aria-invalid="true"] { border-color: #a63f34; }
+.avd-savings-field > :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; }
+.avd-savings-rate { display: grid; grid-template-columns: minmax(145px, 1fr) minmax(0, 2fr); align-items: end; gap: 12px; }
+.avd-savings-rate input[type="range"] { margin: 0; min-width: 0; width: 100%; height: 41px; accent-color: var(--navy); }
+.avd-savings-goals { display: flex; flex-wrap: wrap; gap: 7px; }
+.avd-savings-goals button {
+  display: grid;
+  flex: 1 1 100px;
+  justify-items: start;
+  gap: 3px;
+  padding: 8px 10px;
+  white-space: normal;
+  text-align: left;
+}
+.avd-savings-goals button span { opacity: .9; font-size: .75rem; font-weight: 500; }
+.avd-savings-goals button[aria-pressed="true"] { border-color: var(--navy); background: var(--navy); color: white; }
+.avd-savings-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.avd-savings-end { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px 12px; }
+.avd-savings-birth-month { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; font-size: .84rem; }
+.avd-savings-birth-month select { min-height: 34px; padding-block: 4px; font-size: .86rem; }
+.avd-savings-end small { grid-column: 1 / -1; color: var(--avd-subtle); }
+.avd-savings .avd-savings-link {
+  justify-self: start;
+  align-self: start;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--navy-2);
+  font-weight: 650;
+  text-decoration: underline;
+}
+.avd-savings-extra { display: grid; gap: 8px; padding-block-start: 10px; border-top: 1px solid var(--avd-edge); }
+.avd-savings-live { display: grid; gap: 10px; }
+.avd-savings-total { display: grid; gap: 2px; color: var(--navy); }
+.avd-savings-total strong { font-size: clamp(1.7rem, 3vw, 2.45rem); line-height: 1.15; overflow-wrap: anywhere; }
+.avd-savings-bar { display: flex; overflow: hidden; height: 9px; border-radius: 20px; }
+.avd-savings-bar > span { flex-basis: 0; background: var(--navy); }
+.avd-savings-bar > [data-part="base"] { background: #2c8066; }
+.avd-savings-bar > [data-part="child"] { background: #63a889; }
+.avd-savings-bar > [data-part="bonus"] { background: #95702d; }
+.avd-savings-breakdown { margin: 0; }
+.avd-savings-breakdown > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 10px; padding: 6px 0; border-bottom: 1px solid #d5e2ef; }
+.avd-savings-breakdown dd { margin: 0; font-weight: 700; color: var(--navy); }
+.avd-savings-breakdown small { color: var(--avd-subtle); }
+.avd-savings-tax { display: grid; gap: 7px; border-top: 1px solid #c9daea; padding-top: 13px; }
+.avd-savings-tax input { max-width: 9rem; }
+.avd-savings-tax p { display: grid; gap: 2px; }
+.avd-savings-tax small, .avd-savings-children small { color: var(--avd-subtle); }
+.avd-savings-children { display: flex; flex-wrap: wrap; gap: 5px 10px; }
+.avd-savings-children small { flex: 1 0 100%; }
+.avd-savings-children input { max-width: 9rem; }
+@media (max-width: 880px) {
+  .avd-workspace .avd-savings-sheet { grid-template-columns: minmax(0, 1fr); }
+  .avd-savings-result { border-inline-start: 0; border-block-start: 1px solid var(--avd-edge); }
+}
+@media (max-width: 480px) {
+  .avd-savings-plan, .avd-savings-result { padding: 15px; }
+  .avd-savings-end { grid-template-columns: minmax(0, 1fr); }
+}
+
 .avd-workspace .avd-contribution-sheet { padding: 0; overflow: clip; }
 .avd-year-balance { padding: 17px 22px 19px; background: #edf4fa; border-bottom: 1px solid #dce7f1; }
 .avd-year-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 13px; margin-bottom: 11px; }
