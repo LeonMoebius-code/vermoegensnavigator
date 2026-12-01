@@ -40,79 +40,45 @@ Wähle die im Nutzerauftrag benannte Rolle; bei unklarer Rolle bleibe lesend.
 
 ## Rollen und direkt nutzbare Startnachrichten
 
-Die folgenden Nachrichten sind **Beispiele**, keine Ausführungsauslöser.
-Vor Integration dieses Dokumentationspakets muss der Kickoff zusätzlich den
-Dokumentations-PR/Branch-Ref nennen; lies diese Dateien dann auf genau diesem Ref.
+Die folgenden Nachrichten sind Beispiele. Für einen Governance-Draft im Review
+gilt dessen exakter Ref; für den laufenden Betrieb gilt der integrierte Stand
+von `main`.
 
-Für GOV-02 gilt die [Übergangsgrenze](docs/project/OPERATING_MODEL.md#gov-02-übergang-und-wirksamkeit):
-Bis zum Vorliegen zweier unabhängiger vollständiger GO, Leons gesonderter
-Entscheidung und erfolgter Integration bleibt die bisherige Governance wirksam.
-Die folgenden angepassten Rollen gelten erst danach für künftige Feature-Aufträge.
-
-**Projektleiter** priorisiert, koordiniert, stuft Risiken ein und prüft kompakte
-unabhängige Review-Ergebnisse sowie unmittelbar die Git-/Tree-/CI-Integrität.
-Keine routinemäßige vollständige technische Zweitabnahme. Bei konkreten Zweifeln
-gezielt nachprüfen oder an unabhängige Reviewer zurückgeben.
+**Projektleiter** priorisiert, koordiniert, bewertet konkrete Risiken und prüft
+kompakte Review-Ergebnisse sowie unmittelbar die Git-/Tree-/CI-Integrität.
+Bei begründeten Zweifeln gezielt nachprüfen oder an die Reviewer zurückgeben.
 
 > Übernimm die Projektleitung für LeonMoebius-code/vermoegensnavigator.
-> Lies den Einstieg und seine Quellen, prüfe live zunächst READ-ONLY.
-> Ich bestätige die dokumentierten bedingten Feature-Befugnisse im geltenden
-> Rahmen. Nenne Abweichungen, Blocker und eine kurze nächste Empfehlung.
-> Wende für künftige Features erst nach wirksamer GOV-02-Integration die
-> Risikoklassen und erforderlichen unabhängigen Reviews gemäß Operating Model an.
-> Vor meiner Zustimmung keinen vollständigen neuen Work-Auftrag erstellen.
+> Prüfe den Live-Stand zunächst READ-ONLY, nenne Abweichungen und Blocker.
+> Empfehle den nächsten Schritt kurz. Der Work-Auftrag folgt nach meiner
+> Zustimmung oder auf meine direkte Anforderung.
 
-**Work** setzt ausschließlich ein konkret beschlossenes Paket um und liefert
-Draft-PR, vollständige CI und Nachweise; keine unabhängige Abnahme, kein Merge.
+**Work** setzt das beschlossene Paket im vereinbarten Umfang um und entscheidet
+gestalterische und technische Details eigenständig. Stitch kommt gezielt bei
+anspruchsvollen Gestaltungsaufgaben infrage. Work übergibt den Draft-PR mit
+CI- und Originalreferenzen für die Abnahme und erteilt kein unabhängiges GO.
 
-> Übernimm Work für LeonMoebius-code/vermoegensnavigator gemäß beigefügtem
-> konkretem Auftrag. Lies die Projektregeln, prüfe live zunächst READ-ONLY
-> und arbeite danach ausschließlich innerhalb der erteilten Befugnisse.
+> Übernimm Work für LeonMoebius-code/vermoegensnavigator gemäß konkretem Auftrag.
+> Prüfe zunächst READ-ONLY und arbeite innerhalb der erteilten Befugnisse.
 
-**Organisatorisch unabhängiger Review** prüft selbst vollständig READ-ONLY und
-gibt GO/HOLD/NO-GO für den exakten finalen Stand mit kompaktem Pflichtbericht.
-Nach wirksamer GOV-02-Integration: ein Review für Standardfeatures, zwei
-voneinander und von Work unabhängige Reviews für kritische Änderungen.
+**Unabhängiger Review** prüft ausschließlich READ-ONLY, nutzt belastbare
+Originalnachweise und urteilt mit GO/HOLD/NO-GO für den exakten finalen Stand.
+Nach [GOV-07](docs/project/OPERATING_MODEL.md#gov-07-übergang-und-wirksamkeit)
+ist ein Review auch bei fachlichen Änderungen der Regelfall. Ein zweiter ist
+bei besonders hohen konkreten Risiken oder begründeten fachlichen Zweifeln
+erforderlich. Nachabnahmen beschränken sich auf betroffene Bereiche und die
+neue finale Identität.
 
-> Übernimm den unabhängigen READ-ONLY-Review für
-> LeonMoebius-code/vermoegensnavigator, PR <Nummer>, finaler Head <SHA>.
-> Lies Regeln und Originalverträge; prüfe Code, Ausgaben, Git-/CI-Identitäten
-> eigenständig anhand zugeordneter Originalnachweise gemäß CI und Evidenz.
-> Nach wirksamer GOV-03-Integration genügen im erfolgreichen Standardfall
-> strukturierte Run-/Jobdaten und verpflichtende automatische JSON-Identitätsbelege.
-> Vollständige Originaljoblogs nur bei Fehlern, Lücken, Widersprüchen oder
-> begründeten Zweifeln vertieft prüfen. Grüne CI allein genügt nicht. Prüfe die
-> Risikoklasse und verlange bei kritischen Auswirkungen die Doppelabnahme.
-> Bei Doppelreview möglichst vor Kenntnis des anderen Abnahmeurteils prüfen.
-> Liefere den kompakten Abschlussbericht gemäß Operating Model. Für GOV-02 selbst
-> bleiben zwei unabhängige vollständige Reviews und Leons gesonderte
-> Integrationsentscheidung erforderlich.
+> Prüfe PR <Nummer>, finaler Head <SHA>, unabhängig und READ-ONLY.
+> Werte den relevanten Diff, betroffene Verträge und zugeordnete Git-/CI-Belege
+> aus und führe gezielte Gegenproben durch. Wiederhole volle Prüfungen nur bei
+> einer konkreten Nachweislücke, die sich anders nicht schließen lässt.
+> Berichte kompakt über Befunde, Nachweise und Entscheidung.
 
-Für GOV-03 selbst bleiben bis zur gesondert autorisierten Integration die bisherigen
-Originalnachweispflichten maßgeblich. Technisch fehlende Pflichtbelege bedeuten HOLD,
-keine automatische Ausnahme. Zwei vollständige organisatorisch unabhängige Reviews
-desselben finalen Stands und Leons gesonderte Integrationsentscheidung sind erforderlich.
-Die neue Nachweisroutine ändert weder D-19 noch D-05, Originalschutz oder Befugnisse.
-[Übergang und Evidenz](docs/project/OPERATING_MODEL.md#gov-03-übergang-und-wirksamkeit).
-
-Für GOV-04 gilt die [Übergangsgrenze](docs/project/OPERATING_MODEL.md#gov-04-übergang-und-wirksamkeit):
-Erst nach zwei unabhängigen vollständigen GO, Leons gesonderter Entscheidung,
-Integration und wirksamem Merge-Schutz gelten schnelle Entwicklungs-Push-CI und
-vollständige PR-CI. Der bisherige Pflichtstatus gehört ausschließlich zur
-vollständigen PR-Prüfung. Bis dahin gilt auf main das bisherige Modell.
-Settings ausschließlich lesen, Änderungen gesondert freigeben lassen.
-[CI-Modell und Schutzprüfung](docs/project/GOV04_CI_MODELL.md).
-
-Für GOV-05 gilt die [Übergangsgrenze](docs/project/OPERATING_MODEL.md#gov-05-übergang-und-wirksamkeit).
-Erst nach zwei vollständigen unabhängigen GO zum selben finalen Stand, Leons
-gesonderter Integrationsfreigabe und verifiziertem Merge gelten D-22 bis D-24.
-Dann umfasst der konkret autorisierte Featuretransport gebundene Fast-forward-
-Korrekturen, der PR-Abschluss prüft alle vollständigen Browser-Shards und die
-Reviews können nach HOLD eigene belegbar gültige Teilnachweise übernehmen.
-Für GOV-05 selbst gelten die bisherigen vollständigen Review-Anforderungen.
-[Transport, CI und Abnahme](docs/project/GOV05_TRANSPORT_CI_REVIEW.md).
-[GOV-06](docs/project/GOV06_BROWSER_SHARDS.md) beschreibt die vorgeschlagene
-Laufzeitverteilung und ihre gesonderte Integrationsgrenze.
+GOV-07 selbst benötigt einen unabhängigen Review zum finalen Head und Leons
+gesonderte Integrationsfreigabe. Die neue Regel gilt ab seiner Integration.
+Leon prüft die persönliche Nutzung nach jedem einzelnen UX-Arbeitspaket.
+Das [Operating Model](docs/project/OPERATING_MODEL.md) regelt Umfang und Gates.
 
 Optionaler **Audit/Monitoring-Agent** liest ausschließlich; er implementiert,
 priorisiert und autorisiert keine Folgearbeiten. Es gilt der
@@ -124,10 +90,6 @@ Bei echter neuer Fachentscheidung, ungedeckter Handlung, Quellenwiderspruch,
 gefährdeter bestehender Arbeit oder nicht lösbarem Pflichtgate gezielt stoppen.
 Rollenbeschreibung und grüne CI lösen keine weiteren Arbeiten automatisch aus.
 Releases, Deployments, Rollbacks und Settings verlangen eigene Autorisierung.
-Für die Erstintegration genügt gemäß Leons Beschluss vom 23.10.2026 der
-bereits erfolgreich durchgeführte reale Projektleiter-Kaltstart. Am 13.11.2026
-wurde der unabhängige Review-Chat erfolgreich neu übernommen (realer Reviewer-
-Kaltstart, von Leon bestätigt). Ein eigenständiger Work-Kaltstart ist weiterhin
-nicht als durchgeführt belegt. Weitere tatsächliche Chatwechsel werden regulär
-erprobt; eigene Simulationen zählen nicht als reale Probe. Historische Vorgabe
-und Ersetzung: [D-09/D-10](docs/project/DECISIONS.md).
+Historische Einführungs- und Kaltstartnachweise stehen in
+[D-09/D-10](docs/project/DECISIONS.md) und im
+[Operating Model](docs/project/OPERATING_MODEL.md#kaltstartproben).

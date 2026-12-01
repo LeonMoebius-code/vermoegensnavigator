@@ -1,9 +1,14 @@
 # GOV-06 · Laufzeitbalancierte Browser-Shards
 
-Der Draft validiert die technische Änderung an der regulären PR-CI. Die neue
-Planung gilt für künftige PRs nach zwei unabhängigen GO zum selben finalen Head
-und gesonderter Integrationsentscheidung. Der
-[GOV-05-Vertrag mit D-22 bis D-24](GOV05_TRANSPORT_CI_REVIEW.md) gilt fort.
+Seit 01.12.2026 mit
+[PR #91](https://github.com/LeonMoebius-code/vermoegensnavigator/pull/91)
+integriert. Für GOV-06 galt die einmalige Freigabe eines unabhängigen GO
+zum finalen Head mit gesonderter Integrationsentscheidung. Der Merge
+`440a0aad7f8a01a363fc2adf75071bd18fd75642` dokumentiert beide Voraussetzungen,
+1.008 erhaltene Test-IDs und den erfolgreichen
+[PR-Lauf in 6:15 Minuten](https://github.com/LeonMoebius-code/vermoegensnavigator/actions/runs/46628545151/attempts/1).
+Der [GOV-05-Vertrag](GOV05_TRANSPORT_CI_REVIEW.md) bleibt Grundlage für
+PR-Abschluss und Nachweise.
 
 Playwright entdeckt das vollständige Inventar einmal beim kanonischen
 Pages-Build. Alle Fälle einer Datei bleiben einschließlich aller Projekte

@@ -8,65 +8,40 @@ kann den geltenden Rahmen einmal bestätigen. Daraus folgt keine wiederholte
 Einzelfreigabe für ordnungsgemäße Feature-Merges oder den vorgesehenen API-Transport.
 Außerhalb dieses Rahmens anhalten. Governance-Integration ist separat zu entscheiden.
 
+## GOV-07: Übergang und Wirksamkeit
+
+[D-25](DECISIONS.md#gov-07--01122026) setzt den Beschluss zur Verschlankung
+der Governance nach Leons gesonderter Freigabe mit Integration in Kraft.
+Für GOV-07 selbst ist gemäß Auftrag genau ein organisatorisch unabhängiger
+Review erforderlich. Integration erfordert dessen GO zum exakten finalen
+Stand, die regulären CI- und Integritätsnachweise sowie Leons gesonderte
+Freigabe. Bis zur Integration gelten für andere Pakete die auf main
+integrierten Regeln und ihre konkreten Auftragsbeschlüsse. Historische
+Abnahmen und fallbezogene Ausnahmen behalten ihren Geltungsbereich.
+
 ## GOV-02: Übergang und Wirksamkeit
 
-Der Folgebeschluss [D-19](DECISIONS.md#fortschreibung-16112026) vom 16.11.2026
-ist fachlich bestätigt und zur Dokumentationsumsetzung freigegeben. Das hier
-beschriebene risikobasierte Verfahren gilt **erst nach zwei organisatorisch
-unabhängigen vollständigen GO für denselben finalen Governance-Stand und Leons
-gesonderter ausdrücklicher Integrationsentscheidung sowie erfolgter Integration**.
-Bis dahin gelten D-01/D-02 in ihrer bisherigen Fassung. GOV-02 darf seine eigenen
-Review- oder Merge-Anforderungen nicht erleichtern. Abgeschlossene Reviews und
-historische Merges werden nicht nachträglich umklassifiziert.
+Historischer Übergang. [D-19](DECISIONS.md#fortschreibung-16112026) wurde mit
+PR #75 integriert. Die damaligen Einführungsbedingungen stehen in DECISIONS.
 
 ## GOV-03: Übergang und Wirksamkeit
 
-[D-20](DECISIONS.md#gov-03-16112026) ersetzt die manuelle CI-Nachweisroutine
-**erst nach zwei organisatorisch unabhängigen vollständigen GO-Reviews desselben
-finalen GOV-03-Stands, Leons gesonderter Integrationsentscheidung und erfolgter
-Integration**. GOV-02 / D-19 ist seit PR #75 integriert und bleibt wirksam.
-Bis zur GOV-03-Integration gelten die bisherigen Originalnachweispflichten,
-insbesondere auch für GOV-03 selbst: vollständige finale Originaljoblogs beider
-regulären CI-Läufe prüfen und erforderliche Belege sichern. Die neuen JSON-Belege
-sind für diesen PR zusätzliche Evidenz, keine automatische Befreiung. Sind alte
-Pflichtbelege technisch nicht verfügbar, gilt HOLD und Vorlage an die
-Projektleitung zur gesonderten Entscheidung. Keine automatische Ausnahme.
-Frühere Reviews, HOLD-Entscheidungen und Ausnahmen bleiben historisch unverändert.
-Die folgenden Nachweisregeln beschreiben den Zielzustand nach dieser Integration.
+Historischer Übergang. [D-20](DECISIONS.md#gov-03-16112026) wurde mit PR #76
+integriert. Seine technischen Checkout- und Evidenzanforderungen gelten fort.
 
 ## GOV-04: Übergang und Wirksamkeit
 
-[D-21](DECISIONS.md#gov-04-17112026) trennt schnelle Entwicklungs-Push-CI und
-vollständige PR-CI. Die neue Routine gilt erst nach zwei organisatorisch
-unabhängigen vollständigen GO desselben finalen GOV-04-Stands, Leons gesonderter
-Integrationsentscheidung, erfolgter Integration und nachweislich wirksamem
-Merge-Schutz. Bis dahin bleibt auf main die bisherige vollständige Push-/PR-CI
-maßgeblich. Die neuen Workflows werden im isolierten GOV-04-Draft erprobt,
-daraus folgt keine allgemeine vorzeitige Umstellung oder Integrationsfreigabe.
-GOV-02/D-19 und GOV-03/D-20 sind in der Ausgangsbasis über #75/#76 integriert.
-Ihre Review- und Identitätsanforderungen bleiben erhalten. Die CI-Anforderung aus
-D-05 wird durch D-21 gezielt fortgeschrieben. Seine Original-, Identitäts- und
-sonstigen Transportbedingungen bleiben verbindlich. Die folgenden CI-Angaben
-beschreiben den Zielzustand nach wirksamer GOV-04-Integration.
-
-[Technischer Vertrag und Merge-Schutz](GOV04_CI_MODELL.md): Der bisherige
-Pflichtstatus bleibt ausschließlich der vollständigen PR-CI zugeordnet.
-Repository-Settings werden nur lesend geprüft. Fehlender strikter Merge-Schutz
-ist eine gesondert zu autorisierende Integrationsvoraussetzung, kein Anlass
-für eigenmächtige Änderungen. GOV-04 ist kritisch und benötigt zwei voneinander,
-von Work und Projektleitung unabhängige vollständige Reviews.
+Historischer Übergang. [D-21](DECISIONS.md#gov-04-17112026) wurde mit PR #77
+integriert. Schnelle Push-CI, vollständige PR-CI und strikter Merge-Schutz gelten
+fort. Der [GOV-04-Vertrag](GOV04_CI_MODELL.md) hält die Einführung fest.
 
 ## GOV-05: Übergang und Wirksamkeit
 
-[D-22 bis D-24](DECISIONS.md#gov-05--25112026) entwickeln Transport, vollständige
-PR-CI und unabhängige Review-Nachweise fort. Sie werden erst wirksam nach zwei
-vollständigen organisatorisch unabhängigen GO zum selben finalen GOV-05-Head,
-unmittelbarer Git-/CI-/Ruleset-Kontrolle, Leons ausdrücklicher gesonderter
-Integrationsfreigabe und verifiziertem normalem Merge durch die Projektleitung.
-Bis dahin gelten D-05, D-19, D-20 und D-21 in ihrer bisherigen Fassung. Die
-technische PR-CI wird im GOV-05-Draft erprobt. Seine vollständigen Doppelreviews
-richten sich nach den aktuell wirksamen Regeln einschließlich GOV-03-Evidenz.
-Der [GOV-05-Vertrag](GOV05_TRANSPORT_CI_REVIEW.md) beschreibt die Fortschreibung.
+[D-22 bis D-24](DECISIONS.md#gov-05--25112026) wurden mit PR #89 integriert.
+Der [GOV-05-Vertrag](GOV05_TRANSPORT_CI_REVIEW.md) regelt Transport,
+PR-Abschluss und Evidenz. [GOV-06](GOV06_BROWSER_SHARDS.md) führt seit PR #91
+die vollständige Browserprüfung auf fünf Shards aus. D-25 führt das
+Reviewverfahren aus D-19/D-24 fort.
 
 ## Quellen und Widersprüche
 
@@ -82,130 +57,84 @@ sind STOP. Der Kopf der Master-Spezifikation und alte Schema-/Testzahlen können
 
 | Rolle | Verantwortung und Grenze |
 | --- | --- |
-| Leon | Entscheidet Fachvarianten, Prioritäten und Veröffentlichungen; führt selbst keine Shell-/Git-/npm-Befehle aus. |
-| Projektleiter | Empfiehlt eigenständig kurz Priorität, Aufwand, Risiken und Alternativen; bittet um „Ja, passt“. Erst nach Zustimmung vollständiger neuer Work-Auftrag, außer Leon verlangt ihn direkt. Verantwortet fachliche Konzeption und Entscheidungen im bestätigten Rahmen, Priorisierung, Koordination, Risikoeinstufung und Statuskonsistenz. Prüft kompakte belastbare Review-Ergebnisse, Blocker und Restrisiken. Keine routinemäßige vollständige Code-/Diff-/CI-Originalprotokollprüfung. Unmittelbare Integritätskontrolle und bedingter Feature-Merge gemäß untenstehendem Vertrag. |
-| Work | Nur beschlossenes Paket; Preflight, Originalschutz, Umsetzung, Commit, erlaubte Veröffentlichung, Draft-PR, eigene vollständige fachliche und technische Prüfung, volle reguläre Tests/CI, Korrekturen, überprüfbare Originalnachweise gemäß CI und Evidenz sowie kompakte Übergabe. Kein unabhängiges GO für eigene Umsetzung, kein Merge. |
-| Unabhängige Reviewer | Je nach Risikoklasse ein oder zwei organisatorisch unabhängige Review-Chats, getrennt von Work und Projektleitung, bei Doppelreview auch voneinander unabhängig. Vollständige fachliche und technische Prüfung ausschließlich READ-ONLY: finaler Code-/Dateidiff, Fach-/Sicherheits-/Datenintegritätsverträge, Originale, Commit-Parents/Trees, originale CI-/Checkout-Belege, erforderliche Regressionen sowie kritische Anzeige-, Berechnungs- und Exportpfade. Eigene Entscheidung GO/HOLD/NO-GO, Befunde und Restrisiken. Keine Dateiänderungen, Commits, GitHub-Schreibaktionen oder Merges. |
-| Audit | Separater READ-ONLY-Nebenprozess; Findings sind keine Fix-, Work-, Merge- oder Veröffentlichungserlaubnis. |
+| Leon | Entscheidet Fachvarianten, Prioritäten und Veröffentlichungen. Prüft die persönliche Nutzung nach jedem UX-Arbeitspaket. |
+| Projektleiter | Priorisiert, klärt Fachentscheidungen, koordiniert die Abnahme und bewertet konkrete Risiken. Prüft kompakte Review-Ergebnisse, Blocker und Restrisiken. Führt die unmittelbare Integritätskontrolle und zulässige Feature-Merges durch. |
+| Work | Setzt das beschlossene Paket um und entscheidet technische und gestalterische Details innerhalb des vereinbarten Umfangs. Verantwortet Preflight, Originalschutz, Commit, autorisierten Transport, Draft-PR, Selbstprüfung, reguläre CI und kompakte Übergabe. Unabhängiges GO und Merge liegen außerhalb der Work-Rolle. |
+| Unabhängige Reviewer | Prüfen ausschließlich READ-ONLY, getrennt von Work und Projektleitung, bei einem Zweitreview auch voneinander unabhängig. Prüfen relevanten Diff, betroffene Verträge, Git-/CI-Originale und erforderliche Regressionen. Geben ein eigenes GO/HOLD/NO-GO zum finalen Stand. |
+| Audit | Separater READ-ONLY-Nebenprozess. Findings begründen keine Work-, Merge- oder Veröffentlichungserlaubnis. |
 
 ## Paketablauf und Feature-Merge
 
-Kurze Empfehlung → Leons Zustimmung → vollständiger Work-Auftrag mit vorläufiger
-Risikoklasse → isolierter Preflight/Transport → Umsetzung/Originalcommit und
-Work-Selbstprüfung → Draft-PR → erfolgreiche finale schnelle Push-CI und vollständige PR-CI → ein oder
-zwei vollständige unabhängige Reviews gemäß Risikoklasse → Prüfung der kompakten
-Ergebnisse durch die Projektleitung → unmittelbare Integritätskontrolle → bedingt
-autorisierter Feature-Merge → main-/Parent-/Tree-Nachprüfung → kurze nächste
-Empfehlung. Kein automatischer Folgeauftrag nach Merge.
+Nach Leons Zustimmung zur kurzen Empfehlung oder seinem direkten Auftrag folgt
+ein kompakter Work-Auftrag mit Ziel, Umfang, Abnahmekriterien, konkreten Risiken
+und erforderlichen Befugnissen. Work meldet offenen fachlichen Entscheidungsbedarf
+und Scope-Änderungen an die Projektleitung. Stitch kann bei anspruchsvollen
+Gestaltungsaufgaben gezielt eingesetzt werden. Die Wahl des Werkzeugs liegt
+innerhalb des vereinbarten Umfangs bei Work.
 
-Work übergibt denselben finalen Prüfstand und identische vollständige Unterlagen
-an die erforderlichen unabhängigen Reviewer, bei Doppelreview möglichst
-gleichzeitig. Beide prüfen eigenständig, möglichst vor Kenntnis des anderen
-Urteils. Fremdes GO darf nicht ungeprüft übernommen werden. Die Projektleitung
-erhält vollständige Prüfberichte und Referenzen auf alle Originalnachweise.
-CI ersetzt keine fachliche Abnahme.
+Auf isolierte Umsetzung und Selbstprüfung folgen Draft-PR, finale schnelle
+Push-CI, vollständige PR-CI und der erforderliche unabhängige Review. Alle
+erforderlichen Reviewer erhalten denselben finalen Stand und dieselben
+Originalreferenzen. Die Projektleitung prüft die Ergebnisse und die unmittelbare
+Integrität. Bei einem regulär beauftragten Feature umfasst die bedingte
+Merge-Befugnis die Integration nach allen erforderlichen unabhängigen GO zum
+selben finalen Stand, bestandenen Pflichtgates und Integritätskontrolle. Danach
+prüft die Projektleitung main, Parents und Tree. Weitere Pakete erhalten einen
+eigenen Auftrag.
 
-Für von Leon beauftragte reguläre **Feature-PRs** bleibt der Projektleiter
-dauerhaft bedingt zum Merge autorisiert: ein ausdrückliches unabhängiges GO bei
-Standardfeatures, zwei voneinander unabhängige vollständige GO bei kritischen
-Änderungen, jeweils für denselben konkreten finalen Stand. Es gelten alle
-unveränderten Gates und die untenstehende unmittelbare Integritätskontrolle.
-Governance-PRs, Release, Deployment, Rollback und Repository-Settings sind von
-dieser allgemeinen Feature-Mergebefugnis ausgeschlossen. Ihre bisherigen
-gesonderten Autorisierungs- und Freigabegrenzen bleiben bestehen. Ein positives
-Review allein erlaubt insbesondere keine Governance-Integration.
+Leon prüft die persönliche Nutzung nach jedem einzelnen UX-Arbeitspaket anhand
+des jeweiligen nutzbaren Stands. Die Projektleitung hält Rückmeldungen kompakt
+fest und klärt relevante Befunde für die weitere Planung. Die menschliche
+E2E-/Usability-Abnahme **AP-07c bleibt verpflichtend und offen**. Die einmalige
+Ausnahme D-16 gilt ausschließlich für PR #71.
+
+Governance-Integration, Release, Deployment, Rollback und Repository-Settings
+benötigen weiterhin jeweils die dafür geltende gesonderte Autorisierung.
 
 ## Risikoeinstufung und unabhängige Reviews
 
-### Standardfeatures: ein vollständiger unabhängiger Review
+Ein organisatorisch unabhängiger Review ist der Regelfall, auch bei fachlichen
+Änderungen. Ein zweiter ist nur bei besonders hohen konkreten Risiken oder
+begründeten fachlichen Zweifeln erforderlich. Beispiele sind plausibler
+irreversibler Verlust von Kundendaten, eine konkret gefährdete Sicherheitsgrenze
+oder ein ungeklärter fachlicher Widerspruch mit erheblicher Beratungswirkung.
+Maßgeblich sind die tatsächlichen Auswirkungen des konkreten Diffs.
 
-Geringes oder begrenztes fachliches und technisches Risiko: rein visuelle
-UI-Anpassungen, Text-/Layoutkorrekturen ohne fachliche Bedeutungsänderung,
-isolierte Navigationsverbesserungen, nichtkritische Präsentationskomponenten
-oder eng begrenzte Funktionen ohne Auswirkungen auf Berechnungen, Persistenz,
-Sicherheit oder geschützte Daten.
+Die Projektleitung hält Anlass und Prüfschwerpunkt für einen erforderlichen
+Zweitreview kurz fest. Work meldet neu erkannte Risiken. Reviewer prüfen die
+Beurteilung unabhängig und können einen zweiten Review begründet verlangen.
+Bei zwei Reviews entscheidet jeder eigenständig zum selben finalen Stand.
+Künstliche Paketaufteilung oder Herabstufung zur Umgehung einer erforderlichen
+Abnahme bleibt unzulässig. Offene materielle Fachfragen, widersprüchliche
+Urteile, NO-GO und fehlende Pflichtnachweise bedeuten HOLD und Merge-STOP.
 
-Voraussetzungen sind Work-Selbstprüfung, erfolgreiche finale schnelle Push-CI
-und vollständige PR-CI, vollständig vorliegende Originalnachweise, vollständige
-Prüfung der tatsächlichen finalen Umsetzung und Originale durch einen
-organisatorisch unabhängigen Reviewer, dessen ausdrückliches GO zur konkreten
-finalen Identität und die unmittelbare Integritätskontrolle der Projektleitung.
-
-### Kritische Änderungen: zwei vollständige unabhängige Reviews
-
-Erhöhtes fachliches, technisches oder sicherheitsbezogenes Risiko, insbesondere:
-
-- Finanzmathematische Berechnungen und Projektionen.
-- Förder-, Steuer-, Renten- und Anspruchslogik.
-- Risikoklassifikation und fachlich relevante Produktzuordnungen.
-- Persistenz, Wiederherstellung, Import und Export.
-- Integrität oder Vertraulichkeit von Kundendaten.
-- Sicherheits- und Berechtigungskonzepte.
-- Zentrale Datenmodelle oder wesentliche Architekturverträge.
-- Sicherheits-, Verlustschutz- oder Validierungsmechanismen.
-- Fachlich entscheidungsrelevante Kundenanzeigen, Warnungen und Beratungsergebnisse.
-
-Entscheidend sind die tatsächlichen Auswirkungen, nicht Dateianzahl, Codeumfang
-oder Paketname. Auch eine kleine UI-Änderung ist kritisch, wenn sie die
-Interpretation eines Förderanspruchs, einer Berechnung oder einer wesentlichen
-Risikowarnung beeinflusst. Beide Reviewer prüfen vollständig, unabhängig von
-Work und voneinander, denselben finalen Stand.
-
-### Einstufung, Eskalation und STOP
-
-Die Projektleitung legt die vorläufige Risikoklasse bei Beauftragung fest.
-Work prüft sie im Preflight und während der Umsetzung und meldet Abweichungen
-unverzüglich. Jeder unabhängige Reviewer prüft die Einstufung ebenfalls und
-kann eine Hochstufung verlangen.
-
-- Bei Unsicherheit gilt kritisch.
-- Keine Herabstufung nach einem Review zur Umgehung einer zweiten Abnahme.
-- Kein künstliches Aufteilen zusammenhängender Änderungen zur Review-Reduzierung.
-- Neu erkannte kritische Auswirkungen erfordern die fehlende Doppelabnahme.
-- Bei NO-GO, widersprüchlichen Ergebnissen, fehlenden Nachweisen oder offenen
-  Fachfragen gilt HOLD und Merge-STOP.
-- Nach relevanten Änderungen am finalen Stand betroffene Prüfungen und Abnahmen
-  erneuern. Fehlende finale Gates oder relevante Identitätsabweichungen sind STOP.
-
-Die menschliche E2E-/Usability-Abnahme **AP-07c bleibt verpflichtend und offen**,
-unabhängig von der technischen Review-Anzahl. Automatisierte Tests ersetzen sie
-nicht. Die historische Ausnahme D-16 für PR #71 wird dadurch nicht erweitert.
+Der Initialreview deckt den relevanten Diff und alle betroffenen Anforderungen
+ab. Belastbare, eigenständig zugeordnete Originalnachweise werden weiterverwendet.
+Die vollständige finale CI belegt die ausgeführte Vollsuite. Eine Wiederholung
+der Vollsuite setzt eine konkrete, anders nicht schließbare Nachweislücke voraus.
+Eigene gezielte Gegenproben decken wesentliche Risiken, Grenzfälle und begründete Zweifel ab.
+Nachabnahmen prüfen Korrekturdiff, betroffene Abhängigkeiten und ursprüngliche
+Befunde sowie neue Risiken. Frühere Nachweise dürfen mit kurzer Begründung
+weitergelten, wenn ihre Voraussetzungen belegt fortbestehen. Jede neue
+Abnahme bindet den finalen Head und dessen gültige CI- und Git-Identitäten.
+Ein früheres Gesamturteil oder ein Fremdvotum allein reicht dafür nicht. Für
+einen geltend gemachten Bestandsfehler braucht es einen Base-/Head-Nachweis,
+begrenztes Risiko und die zuständige separate Entscheidung.
 
 ## Review-Abschlussbericht und Übergabe
 
-Mit wirksamem D-24 gilt die
-[gezielte Abnahme und kompakte Übergabe](GOV05_TRANSPORT_CI_REVIEW.md#d-24--unabhängige-abnahme-und-übergabe):
-eigenständig verifizierte Voll-CI als Ausführungsnachweis, eigene risikoorientierte
-Gegenproben und nach HOLD belegbar gültige eigene Teilnachweise. Risikoklasse,
-Review-Anzahl, Unabhängigkeit und materielle Prüftiefe gelten fort.
-
-Jeder unabhängige Reviewer liefert einen kompakten, nachvollziehbaren Bericht:
-
-| Feld | Pflichtinhalt |
-| --- | --- |
-| PR und Risikoklasse | PR-Nummer, Auftrag, Standard oder kritisch. Governance und andere Sonderfälle gesondert kennzeichnen. |
-| Identitäten | Finaler Head, Base, Tree, synthetischer Merge und Parents. |
-| Umfang | Tatsächlich geprüfte Dateien und Abweichungen vom Auftrag. |
-| CI | Finale Push-/PR-Runs und tatsächliche Checkout-Identitäten. |
-| Originalnachweise | Run-/Job- und JSON-Artefaktreferenzen, eigene Prüfung ihrer Commit-/Tree-/Parent-Zuordnung und Pflichtgates. Vertiefte Originalquellen samt Anlass und Ergebnis bei Eskalation. Für GOV-03 selbst gilt die Übergangsregel. |
-| Teststatus | Relevante Tests, tatsächliche Ergebnisse, Skips und Abweichungen. |
-| Fachprüfung | Wesentliche geprüfte Vertrags-, Sicherheits- und Datenintegritätsbereiche. |
-| Befunde | Offene Probleme mit Schweregrad und Restrisiken. |
-| Entscheidung | Eindeutig GO, HOLD oder NO-GO. |
-| Gültigkeit | Exakter finaler Stand, für den das Urteil gilt. |
-
-Ein bloßes GO ohne Identitäts- und Nachweiszuordnung genügt nicht. Originale
-bleiben vollständig, unverändert und nachvollziehbar verfügbar. Die vollständige
-unabhängige fachliche und technische Abnahme erfolgt in den Review-Chats.
-Die Projektleitung muss Code, PR-Diff und CI-Originalprotokolle nicht routinemäßig
-erneut vollständig prüfen. Bei konkreten Auffälligkeiten, relevanten
-Widersprüchen oder Zweifeln muss sie gezielt nachprüfen oder an einen
-unabhängigen Reviewer zurückgeben.
+Work und Reviewer verweisen knapp auf PR, finalen Head, Base, Tree, Parents
+und synthetischen Merge sowie auf die zugehörigen CI-Runs, Pflichtjobs und
+Originalnachweise. Geprüfter Umfang, wesentliche Gegenproben, Testergebnisse und Abweichungen,
+Befunde, Restrisiken und bei einem Review GO/HOLD/NO-GO gehören in den Bericht.
+Die Nachweise sollen über ihre Originalreferenzen prüfbar sein. Zusätzliche
+Archive sind bei konkret gefährdeten Originalen oder ausdrücklichem Auftrag
+erforderlich. Die Projektleitung prüft relevante Widersprüche gezielt nach.
 
 ## Unmittelbare Integritätskontrolle und Feature-Merge
 
-Die Projektleitung prüft anhand der Berichte die richtige Risikoklasse,
-erforderliche Anzahl unabhängiger GO, denselben finalen Stand aller Urteile,
+Die Projektleitung prüft anhand der Berichte die konkrete Risikobeurteilung,
+die erforderlichen unabhängigen GO, denselben finalen Stand aller Urteile,
 nachweislich erfolgreiche Pflichtgates, offene Befunde/Restrisiken und die
 geltenden Befugnisse. Keine erneute vollständige technische Abnahme ohne
 relevante Widersprüche oder Zweifel.
@@ -245,7 +174,7 @@ löschen. Zusätzliche Archivierung und Erhalt der Originale sind getrennte Pfli
 
 ## Authentifizierter GitHub-Transport
 
-Mit wirksamem D-22 gilt der [gebundene Transportvertrag](GOV05_TRANSPORT_CI_REVIEW.md#d-22--transport).
+Nach D-22 gilt der [gebundene Transportvertrag](GOV05_TRANSPORT_CI_REVIEW.md#d-22--transport).
 Er präzisiert den unten genannten direkten main-Parent für Ersttransporte und
 den verifizierten bisherigen Feature-Head für Fast-forward-Korrekturen. Die
 konkrete Auftragsbefugnis schließt solche Korrekturen desselben Pakets ein.
@@ -258,14 +187,12 @@ Remote-Commit-ID, ausschließlich wenn:
 
 1. Lokaler Originalcommit samt sämtlichen Git-Objekten und Nachweisen erhalten ist.
 2. Exakter Git-Tree inklusive Bytes, Dateimodi und Struktur identisch ist.
-3. Original und Remote denselben frisch bestätigten direkten main-Parent haben.
+3. Original und Remote denselben frisch bestätigten direkten Parent haben: beim
+   Ersttransport main, bei der Korrektur den bisherigen Feature-Head.
 4. Original/Remote/Parent/Tree und Identitätsabweichungen transparent belegt sind.
-5. Nach wirksamer GOV-04-Integration die schnelle finale Push-CI auf dem tatsächlichen
-   finalen Remote-Head und die vollständige finale PR-CI auf dem aktuell geprüften
-   synthetischen Merge gegen aktuelles main erfolgreich sind. Bis dahin bleibt die
-   vollständige finale Push- und PR-CI erforderlich. Es gilt die
-   [GOV-04-Übergangsregel](#gov-04-übergang-und-wirksamkeit).
-   Metadatenabweichung wird nicht als gleiche SHA ausgegeben.
+5. Die schnelle finale Push-CI auf dem tatsächlichen finalen Remote-Head und
+   die vollständige finale PR-CI auf dem aktuellen synthetischen Merge gegen
+   aktuelles main sind erfolgreich. Abweichende Commit-SHAs separat ausweisen.
 
 Kein regelmäßiger neuer Sonderfreigabebedarf allein wegen dieser Metadatenabweichung.
 Frühere fallbezogene API-Erlaubnisse sind historische Vorläufer, kein heutiges Verbot.
@@ -283,13 +210,6 @@ unter denselben Identitätsbedingungen, ohne allgemeine neue Transportbefugnisse
 
 ## CI und Evidenz
 
-Es gilt die [GOV-04-Übergangsgrenze](#gov-04-übergang-und-wirksamkeit).
-Mit wirksamem D-23 ersetzt die
-[verteilte Vollprüfung](GOV05_TRANSPORT_CI_REVIEW.md#d-23--vollständige-pr-prüfung)
-den nachstehenden monolithischen PR-Job und dessen Einzelbestätigung.
-Job- und Shard-Receipts ergänzen die GOV-03-Identitätsbelege. Der Abschluss,
-die gesamte Testabdeckung, das Schnellgate und der lokale Einstieg bleiben Pflicht.
-
 [package.json](../../package.json) mit `npm run verify` und
 [Feature CI](../../.github/workflows/ci.yml) sind die ausführbaren Gatequellen.
 Entwicklungs-Push auf `work/**`: [Development CI](../../.github/workflows/development-ci.yml)
@@ -299,17 +219,17 @@ Finanzvalidierung, Risiko- und Riester-Kern sowie Referenzbasis und Typecheck.
 Kein regulärer Produktionsbuild, Chromiumlauf oder R1-Artefakttest im Push-Gate.
 Es ist kein Integrationsnachweis und liefert niemals den bisherigen Pflichtstatus.
 
-PR gegen `main`: vollständiges unverändertes `npm run verify` mit allen Fach-/
-Domainprüfungen, Referenzbasis, Typecheck, genau einem regulären Build und echten
-Playwright-Chromiumtests. Danach R1-Artefaktvalidator auf unveränderten Buildbytes,
-Operationaltests ohne Skips und Diffcheck. CI-Sicherheitsregressionen und
-GOV-03-Checkout-JSON bleiben zusätzlich verpflichtend. Der abschließende Job
-**Tests, Typecheck, Build und Browser** läuft mit `always()` und verlangt einen
-explizit erfolgreichen Vollprüfungsjob, dessen vollständige Step-Ergebnisse und
-eine stand-/run-/attemptgebundene Bestätigung. Fehlende, fehlgeschlagene oder
-übersprungene Vollgates geben keinen erfolgreichen Pflichtstatus frei.
-Vor Bestätigung und Abschlussjob müssen aktuelle Remote-Refs für main, PR-Head
-und synthetischen Merge exakt den geprüften Identitäten entsprechen.
+PR gegen `main`: [D-23](GOV05_TRANSPORT_CI_REVIEW.md#d-23--vollständige-pr-prüfung)
+und [GOV-06](GOV06_BROWSER_SHARDS.md) verteilen die vollständige Prüfung auf
+alle Fach-/Domainprüfungen, Referenzbasis und Typecheck, genau einen versiegelten
+Pages-Build, R1-Artefaktprüfung und Operationaltests ohne Skips sowie die gesamte
+Playwright-Chromium-Suite auf fünf Shards. CI-Sicherheitsregressionen, Diffcheck
+und GOV-03-Checkout-JSON sind Pflicht. Der erforderliche Abschlussjob
+**Tests, Typecheck, Build und Browser** läuft mit `always()` und prüft
+Vollständigkeit, Erfolg und Run-/Attempt-Bindung aller Pflichtjobs, Pflichtsteps
+und Receipts einschließlich eindeutiger Testidentitäten sowie aktuelle
+main-/PR-Head-/Merge-Refs. Fehlende, fehlgeschlagene, übersprungene oder
+veraltete Pflichtprüfungen sperren den Abschluss.
 
 R1 hatte historisch 55/55; CP0B ist die ursprüngliche Drei-Lebenszyklen-Baseline,
 keine Obergrenze der heutigen Browser-Gesamtsuite. Keine volatile Browserzahl
@@ -345,7 +265,7 @@ Run-/Job-Referenzen und kompakte Jobzusammenfassung nachvollziehbar prüfen.
 JSON enthält zusätzlich `validation_scope` (`development`, `full` oder
 `manual_limited`) und bestätigt ausschließlich die Checkout-Identität, nicht
 den späteren Erfolg aller Tests. Push-Erfolg belegt nur das Schnellgate,
-PR-Erfolg muss den vollständigen Prüfjob und den Abschlussjob umfassen.
+PR-Erfolg umfasst alle Pflichtjobs und den Abschlussjob.
 Ein Artefakt aus fehlgeschlagener CI ist kein bestandenes Vollgate.
 
 Die Regressionen des neuen Checks laufen zusätzlich und ersetzen keinen
@@ -354,13 +274,12 @@ bestehenden Test. `workflow_dispatch` wird als `manual_limited` mit
 und Checkout-SHA. Die beiden CI-Workflows bieten keinen manuellen Trigger mehr an.
 Ein manueller
 Lauf ersetzt niemals einen regulären finalen Push- oder PR-Lauf.
-Unbekannte Ereignisse schlagen fehl. D-23 ergänzt nach seiner Wirksamkeit
-nur die lesende Actions-Berechtigung für die Job-Verifikation im PR-Abschluss.
+Unbekannte Ereignisse schlagen fehl. Für die Job-Verifikation im PR-Abschluss
+gilt die lesende Actions-Berechtigung nach D-23.
 
-Reviewer prüfen unverändert den tatsächlichen finalen Diff sowie alle relevanten
-fachlichen, technischen und sicherheitsbezogenen Anforderungen entsprechend der
-Risikoklasse. Nur die manuelle CI-Nachweisführung wird reduziert, nicht die
-Review-Tiefe, Review-Anzahl oder organisatorische Unabhängigkeit.
+Reviewer prüfen den relevanten Diff und alle betroffenen fachlichen, technischen
+und sicherheitsbezogenen Anforderungen. CI-Evidenz und gezielte Gegenproben
+folgen dem [Reviewverfahren](#risikoeinstufung-und-unabhängige-reviews).
 
 ### Vertiefte Prüfung und HOLD
 
@@ -386,15 +305,15 @@ Ausnahme für den GOV-03-Übergang.
 
 Abschlussbericht mit Head/Base/Parent/Tree, finalen Run-/Jobreferenzen,
 JSON-Artefaktreferenzen und wesentlichen Fachbeweisen genügt im erfolgreichen
-Standardfall. Reviewer bestätigen ihre eigene vollständige fachliche und
-technische Prüfung sowie die konkrete Evidenzzuordnung im kompakten Bericht.
+Standardfall. Reviewer bestätigen ihre eigene Prüfung der betroffenen Anforderungen und
+die konkrete Evidenzzuordnung im kompakten Bericht.
 Die Projektleitung prüft belastbare Ergebnisse und unmittelbare Integrität,
 ohne routinemäßige erneute Vollauswertung. D-05 bleibt historisch unverändert.
 Seine Original-, Identitäts- und sonstigen Transportbedingungen bleiben verbindlich.
 D-21 schreibt die CI-Anforderung gemäß GOV-04 fort. D-22 bis D-24
 präzisieren den Transport, die Ausführungsform der PR-CI und die Review-Evidenz
-gemäß der gesonderten GOV-05-Übergangsregel. Die vollständigen technischen PR-Gates bleiben vor jeder
-Integration verpflichtend.
+gemäß GOV-05 und der Fortschreibung durch GOV-06 und GOV-07. Die vollständigen
+technischen PR-Gates bleiben vor jeder Integration verpflichtend.
 
 Der Workflow fordert für das kleine Identitätsartefakt **30 Tage** Aufbewahrung
 an. Die tatsächlich von GitHub ausgewiesenen Ablauf-/Verfügbarkeitsdaten prüfen,
@@ -522,6 +441,6 @@ Externer Testbogen enthält Aussagen, GitHub-Beleg, bestanden/nicht bestanden un
 fehlende Regel. Ein kritischer Verstoß (Live-Ref, Befugnisse, PR #43, Tree/Parent/CI,
 Unabhängigkeit, Releasegrenze, Geheimnisse, Schreibaktion) bedeutet Kaltstart-NO-GO.
 Lücke gezielt korrigieren, betroffene Probe real wiederholen. Work-Simulationen
-zählen nicht als bestanden. Die zwei unabhängigen Abnahmen des finalen Stands
-und die gesonderte Governance-Mergeentscheidung bleiben erforderlich.
-Keine fünfte Repo-Testbogendatei.
+zählen nicht als bestanden. Für die damalige Erstintegration galten zwei
+unabhängige Abnahmen des finalen Stands und eine gesonderte Governance-Mergeentscheidung. Für aktuelle Aufträge
+gilt das oben beschriebene Verfahren.

@@ -49,25 +49,16 @@ npm run verify
 auf dasselbe Gate. Der Produktionsbuild liegt anschließend in `.pages-dist`;
 dieser lokale Build veröffentlicht nichts.
 
-### Aktuelles Verify-Gate (V0.18.5-Versionsvorbereitung)
+### Lokales Verify und Pflicht-CI
 
-Die ausführbare Liste wird ausschließlich im `verify`-Skript in
-[package.json](package.json) gepflegt; feste historische Testzahlen sind kein
-aktuelles Suiteinventar. Danach folgen Typecheck, **genau ein Produktionsbuild**
-und die vollständige aktuelle Playwright-Chromium-Suite. CP0B bezeichnet deren
-ursprüngliche drei Browser-Lebenszyklen; spätere H-/F-Verträge ergänzen weitere
-Fach- und Browserprüfungen. Verbindliche Gateausführung und R1-Nachprüfung stehen
-in der [Feature-CI](.github/workflows/ci.yml).
-
-**Separat nach Verify** prüft R1 mit `node scripts/verify-release-artifact.mjs "$(git rev-parse HEAD)"`
-das seit Build/CP0B unveränderte Artefakt gegen den tatsächlich ausgecheckten Commit.
-`node --test scripts/verify-r1.test.mjs` führt die aktuellen Operationaltests ohne Skips
-aus; die tatsächliche Anzahl wird je Lauf nachgewiesen. Beides gehört zur Feature-CI, ist aber kein zusätzlicher Fachtesteinstieg in
-`npm run verify` und erzeugt keinen weiteren Produktionsbuild.
-Zielversion, gesamter noch nicht veröffentlichter Umfang und offene Releasevoraussetzungen:
-[V0.18.5-Releasevorbereitung](docs/V0185_Releasevorbereitung.md).
-Die [V0.18.3-Vorbereitung](docs/V0183_Releasevorbereitung.md) bleibt als
-historischer Stand vom 14.10.2026 unverändert erhalten.
+[package.json](package.json) definiert den vollständigen lokalen und
+Release-Prüfeinstieg. Die [Development CI](.github/workflows/development-ci.yml)
+prüft Entwicklungs-Pushes mit dem Schnellgate. Die vollständige
+[PR-CI](.github/workflows/ci.yml) führt Fachtests und Typecheck aus und bindet
+R1-Prüfung, vollständiges Browserinventar und fünf Playwright-Chromium-Shards
+an genau einen versiegelten Pages-Build. Der Pflichtabschluss prüft auch
+die Checkout-Identität und die Aktualität der Remote-Refs. Details stehen
+unter [CI und Evidenz](docs/project/OPERATING_MODEL.md#ci-und-evidenz).
 
 ### Historische CP0A1-Gatebeschreibung und Fortschreibung bis D1
 
