@@ -1107,3 +1107,55 @@ test("R90-N7 K01/K07: a legacy draft gap survives a shorter import and needs its
   assert.deepEqual(n5Neutral(publish(createPremiumSession({ rights: allowedChannels, scope: "internal" }), draft), "BEDINGT_KOMBINIERT")?.end,
     { status: "computed", cents: 122500 });
 });
+
+test("R90-N8: only the same person, contract and contribution year can use a posted payment", () => {
+  const zero = { ...n5Plan, capital: { ...n5Plan.capital, monthly: "0" } };
+  const source = n5Import(n5File, null, n5Dated, zero);
+  const assess = (person: typeof n5Person, previous = source, timing = n5Dated) =>
+    n5Import({ ...fundingFile([person]), ownPayments: null }, previous, timing, zero);
+  const matched = assess(n5Person);
+  assert.equal(n5Own(matched, n5Dated, zero).issue, null);
+  assert.deepEqual(n5Own(matched, n5Dated, zero).booked, [n5Booked]);
+  const otherContract = { ...n5Person, contracts: [{ ...n5Person.contracts[0], id: "V2" }],
+    allocations: [allocation("base", "V2", 7500)] };
+  for (const person of [otherContract, { ...n5Person, personId: "Q" },
+    { ...n5Person, year: 2028, ruleVersion: "estg-2028-v1" as const }]) {
+    const disputed = assess(person);
+    assert.equal(n5Own(disputed, n5Dated, zero).issue, "OWN_CONTRACT_YEAR_OPEN");
+    assert.deepEqual(n5Own(disputed, n5Dated, zero).booked, [n5Booked]);
+    const replay = assess(person, disputed, n5Holdings);
+    assert.equal(n5Own(assess(person, replay), n5Dated, zero).issue, "OWN_CONTRACT_YEAR_OPEN");
+  }
+  const ambiguous = n5Import({ ...fundingFile([otherContract]), ownPayments: null }, source, n5Dated,
+    { ...zero, capital: { ...zero.capital, monthly: "12,50" } });
+  assert.equal(ambiguous.boundOwnYearConflicts.has(JSON.stringify(["V2", 2027])), true);
+  const firstInHoldings = assess(otherContract, source, n5Holdings);
+  const omit = n5Import({ ...n5File, ownPayments: [] }, firstInHoldings, n5Dated, zero);
+  assert.equal(n5Own(omit, n5Dated, zero).issue, "OWN_CONTRACT_YEAR_OPEN");
+  assert.throws(() => readFundingEvidence(fundingFile([n5Person, { ...n5Person, personId: "Q" }])), /CONTRACT_OWNER_CONFLICT/);
+  const changedOwner = { ...n5Person, personId: "Q" };
+  assert.throws(() => readFundingEvidence(fundingFile([changedOwner]), source.data), /CONTRACT_OWNER_CONFLICT/);
+  const uncertain = n5Import({ ...n5File, personYears: [{ ...n5Person, contractScope: S }] });
+  const wrongOwner = assess(changedOwner, uncertain);
+  assert.equal(wrongOwner.data.bookedOwnOwners.has(n5Booked.id), false);
+  assert.equal(n5Own(wrongOwner, n5Dated, zero).issue, "OWN_CONTRACT_YEAR_OPEN");
+  assert.equal(n5Own(assess(n5Person, wrongOwner), n5Dated, zero).issue, null);
+});
+
+test("R90-N8: outstanding years compete for an A2 draft, withdrawn pure projections do not", () => {
+  const zero = { ...n5Plan, capital: { ...n5Plan.capital, monthly: "0" } };
+  const monthly = { ...zero, capital: { ...zero.capital, monthly: "12,50" } };
+  const next = personYear({ ...n5Person, contracts: [{ ...n5Person.contracts[0], id: "V2" }],
+    allocations: [allocation("base", "V2", 7500)] });
+  const target = { ...fundingFile([next]), ownPayments: null };
+  const unproved = n5Import({ ...n5File, ownPayments: null }, null, n5Dated, zero);
+  const uncertain = n5Import(target, unproved, n5Dated, monthly);
+  assert.equal(uncertain.boundOwnYearConflicts.size, 2);
+  assert.equal(n5Import({ ...n5File, ownPayments: null }, uncertain, n5Dated, monthly).boundOwnYearConflicts.size, 2);
+  const projected = n5Import({ ...n5File, ownPayments: [{ ...n5Booked, amountEvidence: S }] });
+  const sole = n5Import(target, projected, n5Dated, monthly);
+  const result = n5Own(sole, n5Dated, monthly);
+  assert.equal(result.issue, null);
+  assert.equal(result.planned.reduce((sum, event) => sum + event.cents, 0), 15000);
+  assert.deepEqual(result.booked, []);
+});

@@ -870,3 +870,64 @@ test("R90-N7: nested Alt-Riester child order preserves the fixed report revision
   await expect(view.comparison.getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("1.500,00 €");
   await view.blocked();
 });
+
+for (const replay of [false, true]) {
+  test(`R90-N8: ${replay ? "replaying an open year after a foreign posting" : "importing an unbooked year after a foreign posting"} requires matched evidence`, async ({ page }) => {
+    const view = await enterN7Comparison(page);
+    await enterStep(page, "A4");
+    await openNeutralSettings(page);
+    await retirementInput(page, "Monatsrate in Euro").fill("0");
+    await enterStep(page, "A2");
+    const base = n5Dossier();
+    const person = personYear({ ...base.personYears[0], personId: "Q",
+      contracts: [{ ...base.personYears[0].contracts[0], id: "V2" }],
+      allocations: [{ ...base.personYears[0].allocations[0], contractId: "V2" }] });
+    const next = { ...fundingFile([person]), ownPayments: null, chosenSchedule: {
+      ...base.chosenSchedule, version: "second-contract",
+      events: base.chosenSchedule.events.map(event => ({ ...event, personId: person.personId, contractId: "V2" })) } };
+    const annual = page.getByTestId("customer-annual");
+    if (replay) {
+      await importN4Dossier(page, next);
+      await expect(annual).toContainText("je Vertrag und Förderjahr");
+    }
+    await importN4Dossier(page, base);
+    await importN4Dossier(page, next);
+    await expect(annual).toContainText("je Vertrag und Förderjahr");
+    await importN4Dossier(page, { ...next, chosenSchedule: { ...next.chosenSchedule, version: "new-choice" } });
+    await expect(retirementButton(page, "Förderhypothese der Akte erneut wählen")).toBeDisabled();
+    await enterStep(page, "A4");
+    await expect(view.comparison.getByRole("row", { name: /Nur belegte Zahlungen.*0 %/ })).toContainText("1.150,00 €");
+    await view.blocked();
+    await enterStep(page, "A2");
+    await importN4Dossier(page, { ...next, ownPayments: [{ ...base.ownPayments[0], id: "second-booking", contractId: "V2" }] });
+    await retirementButton(page, "Förderhypothese der Akte erneut wählen").click();
+    await enterStep(page, "A4");
+    await expect(view.combined).toContainText("1.375,00 €");
+    await view.fix.click();
+    await view.documents();
+  });
+}
+
+test("R90-N8: a single contract can use the A2 monthly draft only with a null calendar", async ({ page }) => {
+  const view = await enterN7Comparison(page);
+  await enterStep(page, "A4");
+  await openNeutralSettings(page);
+  await retirementInput(page, "Monatsrate in Euro").fill("25");
+  await enterStep(page, "A2");
+  const base = n5Dossier();
+  const person = personYear({ ...base.personYears[0],
+    contracts: [{ ...base.personYears[0].contracts[0], ownCents: 30000 }],
+    allocations: [{ ...base.personYears[0].allocations[0], cents: 15000 }] });
+  const file = { ...fundingFile([person]), ownPayments: null, chosenSchedule: { ...base.chosenSchedule,
+    events: base.chosenSchedule.events.map(event => ({ ...event, cents: 15000 })) } };
+  await importN4Dossier(page, file);
+  await enterStep(page, "A4");
+  await expect(view.combined).toContainText("1.450,00 €");
+  await view.fix.click();
+  await view.documents();
+  await enterStep(page, "A2");
+  await importN4Dossier(page, { ...file, ownPayments: [] });
+  await expect(page.getByTestId("customer-annual")).toContainText("je Vertrag und Förderjahr");
+  await enterStep(page, "A4");
+  await view.blocked();
+});

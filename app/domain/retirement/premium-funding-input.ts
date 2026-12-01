@@ -191,10 +191,19 @@ export function readFundingEvidence(input: unknown, previous: FundingEvidence | 
     disjointSettlements: unorderedFundingFacts(settlements), bookingAssignments: unorderedFundingFacts(assignments),
     reversalAssignments: unorderedFundingFacts(reversals), claimIssues: unorderedFundingFacts(content.claimIssues) },
     own.ownPayments, own.bookedOwnPayments, unorderedFundingFacts([...own.documentedYears]),
+    ...(own.ownPayments === null ? [unorderedFundingFacts([...own.submittedOwnYears])] : []),
     unorderedFundingFacts([...own.bookedOwnOwners]), unorderedFundingFacts([...own.openOwnYears]),
     [...own.unresolvedOwnIds].sort(), ownOpening, ownOpeningUnknown, hypothesisSupported, unorderedFundingFacts(grantConflicts)]);
   if (previous?.register.registerVersion === registerVersion && previous.register.claims.length === claims.length
-    && previous.ownOpeningVersions.size === ownOpeningVersions.size) return previous;
+    && previous.ownOpeningVersions.size === ownOpeningVersions.size) {
+    // A dated partial upload can preserve the model yet omit proof needed to clear an open year.
+    const sameSubmission = previous.submittedOwnYears.size === own.submittedOwnYears.size
+      && [...own.submittedOwnYears].every(([key, proof]) => {
+        const prior = previous.submittedOwnYears.get(key);
+        return prior?.personId === proof.personId && prior.cents === proof.cents && prior.verified === proof.verified;
+      });
+    return sameSubmission ? previous : { ...previous, submittedOwnYears: own.submittedOwnYears };
+  }
   const register: FundingRegister = { ...content, registerVersion };
   return { ...own, people, register, hypothesisSupported, grantConflicts, ownOpening, ownOpeningUnknown, ownOpeningVersions, selectedSchedules };
 }

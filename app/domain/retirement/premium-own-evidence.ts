@@ -1,3 +1,4 @@
+import { requireAvd } from "./avd-data";
 import { distinctRegister } from "./premium-funding";
 import type { Cashflow } from "./premium-contract";
 import type { PersonYearInput } from "./premium-entitlement";
@@ -37,8 +38,8 @@ export function reconcileOwnPayments(people: readonly PersonYearInput[], incomin
   }
   const documentedYears = new Map(previous?.documentedYears);
   for (const [key, current] of currentYears) {
-    const before = documentedYears.get(key);
-    if (current.verified && (!before || before.personId === current.personId)) {
+    const owner = documentedYears.get(key)?.personId ?? previous?.openOwnYears.get(key)?.personId;
+    if (current.verified && (owner == null || owner === current.personId)) {
       documentedYears.set(key, { personId: current.personId, cents: current.cents, verified: current.verified });
     }
   }
@@ -56,8 +57,12 @@ export function reconcileOwnPayments(people: readonly PersonYearInput[], incomin
     const key = ownPaymentYear(event);
     if (event.cents > 0) bookedMonths.add(JSON.stringify([event.contractId, event.month]));
     const owner = documentedYears.get(key)?.personId;
-    if (owner !== undefined && !bookedOwnOwners.has(event.id)) bookedOwnOwners.set(event.id, owner);
     const current = currentYears.get(key);
+    if (owner !== undefined && !bookedOwnOwners.has(event.id)) {
+      // A new booking must not inherit a historical owner contradicted by its dossier.
+      requireAvd(!current || owner === current.personId, "CONTRACT_OWNER_CONFLICT", key);
+      bookedOwnOwners.set(event.id, owner);
+    }
     if (!bookedOwnOwners.has(event.id) || current && bookedOwnOwners.get(event.id) !== current.personId
       || !current && previous?.unresolvedOwnIds.has(event.id)) {
       unresolvedOwnIds.add(event.id);

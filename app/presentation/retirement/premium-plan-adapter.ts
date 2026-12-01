@@ -132,27 +132,40 @@ function planOutsideTerm(event: Cashflow, term: Timeline["contributions"]) {
     && (event.month < term.first || event.month > term.last);
 }
 
-function legacyOwnYears(data: FundingEvidence, plan: CustomerPlan, term: Extract<Timeline["contributions"], { kind: "regular" }>,
-  payments: Extract<ReturnType<typeof customerPayments>, { status: "valid" }>) {
-  const posted = new Map<number, bigint>();
-  for (const event of data.bookedOwnPayments) if (data.bookedOwnOwners.has(event.id)) {
-    const year = Number(event.month.slice(0, 4));
-    posted.set(year, (posted.get(year) ?? 0n) + BigInt(event.cents));
+/** A2 has no contract allocation. Only a sole relevant contract-year can use its draft. */
+function legacyOwnYears(data: FundingEvidence, plan: CustomerPlan | null, term: Timeline["contributions"] | undefined,
+  payments: ReturnType<typeof customerPayments>, prior: BoundFundingEvidence["boundOwnYearConflicts"]) {
+  const relevant = new Set([...data.submittedOwnYears.keys(), ...data.openOwnYears.keys(), ...prior.keys()]);
+  const posted = new Map<string, bigint>();
+  for (const event of data.bookedOwnPayments) {
+    const key = ownPaymentYear(event);
+    relevant.add(key);
+    const proof = data.submittedOwnYears.get(key);
+    if (proof && data.bookedOwnOwners.get(event.id) === proof.personId && !data.unresolvedOwnIds.has(event.id)) {
+      posted.set(key, (posted.get(key) ?? 0n) + BigInt(event.cents));
+    }
   }
   const scope = new Map<number, number>();
-  for (const { year } of data.submittedOwnYears.values()) scope.set(year, (scope.get(year) ?? 0) + 1);
-  const first = monthIndex(term.first), last = monthIndex(term.last);
-  const remainderYear = Number(payments.remainderMonth.slice(0, 4));
-  const oneOffYear = plan.capital.oneOffEnabled ? Number(plan.capital.oneOffMonth.slice(0, 4)) : null;
-  const oneOff = plan.capital.oneOffEnabled ? parseEuroCents(plan.capital.oneOff)! : 0;
+  for (const key of relevant) {
+    const [, year]: [string, number] = JSON.parse(key);
+    scope.set(year, (scope.get(year) ?? 0) + 1);
+  }
   const assessment = new Map<string, boolean>();
-  for (const [key, { year, cents }] of data.submittedOwnYears) {
-    const months = Math.min(last, year * 12 + 11) - Math.max(first, year * 12) + 1;
-    const actual = posted.get(year);
-    if (months <= 0 && actual === undefined) continue;
-    const planned = BigInt(Math.max(months, 0)) * BigInt(payments.monthly)
-      + BigInt(year === remainderYear ? payments.remainder : 0) + BigInt(year === oneOffYear ? oneOff : 0);
-    assessment.set(key, scope.get(year) === 1 && !(actual && planned > 0n) && (actual ?? 0n) + planned === BigInt(cents));
+  for (const [key, proof] of data.submittedOwnYears) {
+    const { year, cents, personId } = proof;
+    const documented = data.documentedYears.get(key);
+    const actual = posted.get(key) ?? 0n;
+    let planned = 0n;
+    if (term?.kind === "regular" && plan && payments.status === "valid") {
+      const months = Math.min(monthIndex(term.last), year * 12 + 11) - Math.max(monthIndex(term.first), year * 12) + 1;
+      planned = BigInt(Math.max(months, 0)) * BigInt(payments.monthly);
+      if (Number(payments.remainderMonth.slice(0, 4)) === year) planned += BigInt(payments.remainder);
+      if (plan.capital.oneOffEnabled && Number(plan.capital.oneOffMonth.slice(0, 4)) === year) {
+        planned += BigInt(parseEuroCents(plan.capital.oneOff)!);
+      }
+    }
+    const allocated = planned === 0n || (scope.get(year) === 1 && actual === 0n);
+    assessment.set(key, proof.verified && documented?.personId === personId && allocated && actual + planned === BigInt(cents));
   }
   return assessment;
 }
@@ -164,8 +177,7 @@ function reconcileBoundOwnYears(data: FundingEvidence, timeline: Timeline | null
   const regular = (data.ownPayments ?? []).filter(event => event.cents > 0 && event.kind === "regular");
   const regularYears = new Set(regular.map(ownPaymentYear));
   const lateYears = new Set(term ? regular.filter(event => planOutsideTerm(event, term)).map(ownPaymentYear) : []);
-  const legacy = data.ownPayments === null && term?.kind === "regular" && effective && payments.status === "valid"
-    ? legacyOwnYears(data, effective, term, payments) : null;
+  const legacy = data.ownPayments === null ? legacyOwnYears(data, effective, term, payments, conflicts) : null;
   for (const [key, conflict] of conflicts) {
     const proof = data.submittedOwnYears.get(key);
     const consistent = data.ownPayments === null ? !conflict.requiresCalendar && legacy?.get(key) === true
@@ -176,7 +188,7 @@ function reconcileBoundOwnYears(data: FundingEvidence, timeline: Timeline | null
   const record = (key: string, requiresCalendar: boolean) => {
     const before = conflicts.get(key);
     if (before && (before.requiresCalendar || !requiresCalendar)) return;
-    conflicts.set(key, { requiresCalendar, personId: before?.personId ?? data.documentedYears.get(key)?.personId
+    conflicts.set(key, { requiresCalendar, personId: before?.personId ?? data.openOwnYears.get(key)?.personId ?? data.documentedYears.get(key)?.personId
       ?? data.submittedOwnYears.get(key)?.personId ?? null });
   };
   for (const key of lateYears) record(key, true);
@@ -188,9 +200,6 @@ function reconcileBoundOwnYears(data: FundingEvidence, timeline: Timeline | null
 
 export function importBoundFunding(plan: CustomerPlan, timing: TimelineDraft, data: FundingEvidence, previous: BoundFundingEvidence | null) {
   const sameRegister = previous?.data.register.registerVersion === data.register.registerVersion;
-  if (sameRegister && !previous.boundOwnYearConflicts.size) {
-    return previous.data === data ? previous : { ...previous, data };
-  }
   const { timeline, effective, payments } = timedPaymentBasis(plan, timing);
   const boundOwnYearConflicts = reconcileBoundOwnYears(data, timeline, effective, payments, previous?.boundOwnYearConflicts);
   if (sameRegister && boundOwnYearConflicts === previous.boundOwnYearConflicts) {
