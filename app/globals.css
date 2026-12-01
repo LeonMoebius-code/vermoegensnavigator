@@ -8135,6 +8135,7 @@ body[data-print-mode="customer"] .internal-only {
 .avd-a1-field > label span, .avd-a1-field > small, .avd-a1-next > small { color: var(--avd-subtle); }
 .avd-a1-field > label span { font-weight: 400; }
 .avd-a1-field > input, .avd-a1-field > select { min-width: 0; width: 100%; }
+.avd-a1-field > select { white-space: nowrap; overflow-wrap: normal; text-overflow: ellipsis; }
 .avd-a1-followup {
   display: grid;
   gap: 12px;

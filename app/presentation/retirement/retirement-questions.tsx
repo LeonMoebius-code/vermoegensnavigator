@@ -49,7 +49,7 @@ const employmentGroups = [
     ["professional", "Angestellt · Pflichtmitglied im Versorgungswerk"],
     ["farmer", "Landwirtschaft · pflichtversichert"],
     ["minijob", "Minijob · rentenversicherungspflichtig"],
-    ["minijob_exempt", "Minijob · von der Rentenversicherungspflicht befreit"],
+    ["minijob_exempt", "Minijob · von der Rentenpflicht befreit"],
   ]],
   ["Weitere Situationen", [
     ["care", "Kindererziehung oder Pflege · rentenversicherungspflichtig"],
@@ -135,6 +135,7 @@ export function RetirementQuestions({ answers: a, check, plan, change, birth, ne
       {check.rule && (occupational || check.needsHousehold) && <div className="avd-a1-followup">
         {occupational && select("occupationalCondition", occupational, yesNo, a.employment === "care_pending"
           ? "Ja gilt, wenn für das Kind bei Ihnen oder Ihrem Ehepartner Kindergeld festgesetzt ist und der Antrag auf Kindererziehungszeiten noch fehlt oder offen ist. Das Kind muss im Beitragsjahr unter vier Jahre alt sein (bei Geburtstag am 1. Januar unter fünf). Stellen Sie den Antrag spätestens am Tag nach seinem vierten Geburtstag."
+          : a.employment === "disability" ? "Bei einer Dienstunfähigkeitsversorgung muss auch die erforderliche Einwilligung zur Datenübermittlung vorliegen."
           : undefined)}
         {check.needsUnder67 && select("under67", "Sind Sie während der betreffenden Tätigkeit oder Leistung im Beitragsjahr noch unter 67?", yesNo)}
         {check.needsHousehold && select("household", "Leben Sie in einer Ehe oder eingetragenen Partnerschaft und wohnen beide in der EU oder im EWR?", yesNo,
@@ -157,8 +158,9 @@ export function RetirementQuestions({ answers: a, check, plan, change, birth, ne
             onChange={event => change("assignedChildren", event.target.value)} />
           {childError && <small id={id("child-error")} className="retirement-field-error">Bitte geben Sie eine ganze Anzahl von 0 bis 99 ein.</small>}
           <small id={id("child-hint")}>{a.year === "2027"
-            ? "2027 erhält bei zusammenlebenden verheirateten Eltern verschiedenen Geschlechts in der EU oder im EWR die Mutter die Zulage. Ein gemeinsamer Antrag kann sie dem Vater zuordnen. In anderen Fällen zählt grundsätzlich der Kindergeldbescheid."
-            : "Ab 2028 zählt grundsätzlich der Kindergeldbescheid. Zusammenlebende verheiratete Eltern in der EU oder im EWR können die Zulage gemeinsam dem anderen Elternteil zuordnen."}</small>
+            ? "Bei zusammenlebenden verheirateten Eltern verschiedenen Geschlechts in der EU oder im EWR erhält 2027 grundsätzlich die Mutter die Zulage. Sonst zählt der erste Kindergeld-Anspruchszeitraum des Jahres. Bei einem gemeinsamen Antrag kann die Zulage dem anderen Elternteil zugeordnet werden."
+            : "Ab 2028 zählt der letzte Kindergeld-Anspruchszeitraum des Jahres. Zusammenlebende verheiratete Eltern in der EU oder im EWR können die Zulage gemeinsam dem anderen Elternteil zuordnen."}
+            {" Vollständig zurückgefordertes Kindergeld zählt nicht."}</small>
         </div>}
         <label className="retirement-checkbox avd-a1-contract">
           <input type="checkbox" checked={a.otherContract} onChange={event => change("otherContract", event.target.checked)} />
