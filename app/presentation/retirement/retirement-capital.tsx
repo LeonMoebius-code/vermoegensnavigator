@@ -87,7 +87,7 @@ function SyntheticModel({ mode }: { mode: ProductModel }) {
           </table></div>
         </>}
       </details>
-      <details className="retirement-analysis-details"><summary>Fachebene · Katalog, Quelle und Rechenstand</summary>
+      <details className="retirement-analysis-details"><summary>Katalog, Quelle und Rechenstand</summary>
         <p>Freigegebener synthetischer Anzeigekatalog <code>{snapshot.catalog_ref.id}</code> · Revision {snapshot.catalog_ref.revision} · {snapshot.as_of}.</p>
         <p>Produkt-ID <code>{path.product_ref.id}</code> · Tarif-ID <code>{path.tariff_ref.id}</code>.</p>
         <p>Kostenevidenz S · <code>{path.scenario_cost_ref?.id}</code> · Marktquelle <code>ux2-demo-scenarios</code>.</p>
@@ -97,9 +97,9 @@ function SyntheticModel({ mode }: { mode: ProductModel }) {
   </section>;
 }
 
-export function RetirementCapital({ plan, change, result, calculate, stale, view, setView, selected }: {
+export function RetirementCapital({ plan, change, result, calculate, stale, view, setView, selected, blocked }: {
   plan: CustomerPlan; change: ChangeCustomerPlan; result: CapitalRun | null;
-  calculate: () => CapitalRun; stale: string | null; view: CapitalView; setView: (view: CapitalView) => void; selected: readonly ProductId[];
+  calculate: () => CapitalRun; blocked: boolean; stale: string | null; view: CapitalView; setView: (view: CapitalView) => void; selected: readonly ProductId[];
 }) {
   const [demo, setDemo] = useState(false);
   const update: ChangeCapitalDraft = (edit, field) => change(current => {
@@ -119,7 +119,7 @@ export function RetirementCapital({ plan, change, result, calculate, stale, view
     {stale && view === "neutral" && <p className="retirement-notice" role="status">{stale}</p>}
     {view === "neutral" ? <section className="panel retirement-neutral">
       <RetirementProjection draft={plan.capital} change={update} result={result} annualPlan={Boolean(plan.contribution)}
-        calculate={calculate}
+        calculate={calculate} blocked={blocked}
         chart={result?.status === "responses" && <NeutralCharts result={result} />} />
     </section> : <>
       <section className="panel retirement-model-blocked" aria-label="Herstellerrechnung">

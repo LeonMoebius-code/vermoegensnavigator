@@ -59,6 +59,7 @@ export type ContributionHorizon =
   | { readonly kind: "regular"; readonly first: string; readonly last: string }
   | { readonly kind: "holdings_only" };
 export interface Timeline {
+  readonly paymentMode?: "dated" | "end_age" | "holdings_only";
   readonly valuationStart: string;
   readonly valuationEnd: string;
   readonly contributions: ContributionHorizon;

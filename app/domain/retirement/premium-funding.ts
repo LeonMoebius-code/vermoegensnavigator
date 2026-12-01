@@ -90,6 +90,8 @@ export interface FundingRegister {
   readonly registerVersion: string;
   readonly claims: readonly Claim[];
   readonly activeClaimVersions: readonly string[];
+  /** Verified aliases of pre-normalization claim identities for dated assignment proofs. */
+  readonly claimAliases?: readonly (readonly [from: string, to: string])[];
   readonly booked: readonly Booking[];
   readonly hypothesis: {
     readonly version: string;
@@ -248,10 +250,12 @@ export function deriveFunding(input: FundingRegister, window: {
   const history = booked.filter(event => inWindow(event) && allocatedBookings.has(event.id) && !(event.month <= from && openingIds.has(event.id)));
   const positives = booked.filter(event => event.cents > 0);
   const assignmentCandidates = new Map<string, BookingAssignment[]>();
+  const claimAliases = new Map(register.claimAliases);
   for (const assignment of distinctRegister(register.bookingAssignments ?? [], bookingAssignmentReference, "booking assignments")) {
     monthIndex(assignment.effectiveMonth);
     if (assignment.effectiveMonth > through) continue;
-    const key = jsonHash([assignment.bookingId, assignment.claimVersion]);
+    const target = claimAliases.get(assignment.claimVersion) ?? assignment.claimVersion;
+    const key = jsonHash([assignment.bookingId, target]);
     assignmentCandidates.set(key, [...(assignmentCandidates.get(key) ?? []), assignment]);
   }
   const currentPartByBooking = new Map<string, ClaimPart>();
