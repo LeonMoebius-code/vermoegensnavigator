@@ -9,13 +9,11 @@ async function enter(page: Page) {
 
 test("AVD A1/A2: Sonderfragen, gemeinsamer Beitrag und beide Endmonate im Konflikt", async ({ page }) => {
   await enter(page);
-  await retirementButton(page, "Meine Voraussetzungen prüfen").click();
-  await retirementInput(page, "In welchem Jahr sind Sie geboren? (optional)").fill("1980");
-  await retirementButton(page, "Weiter").click();
-  await page.getByRole("radio", { name: "Selbstständig oder freiberuflich" }).check();
-  await expect(page.getByTestId("funding-orientation")).toContainText("Auch Selbstständige");
-  await retirementButton(page, "Weiter").click();
-  await expect(page.getByRole("group", { name: "Welche Versicherungssituation trifft auf Sie zu?" })).toBeVisible();
+  await retirementInput(page, "Geburtsjahr (optional)").fill("1980");
+  await retirementInput(page, "Berufsgruppe im Beitragsjahr").selectOption("self");
+  await expect(page.getByLabel(/Erzielen Sie Einkünfte aus Gewerbe/)).toBeVisible();
+  await page.getByLabel(/Erzielen Sie Einkünfte aus Gewerbe/).selectOption("yes");
+  await expect(page.getByTestId("funding-orientation")).toHaveText("Sie sind unmittelbar zulagenberechtigt");
   await retirementButton(page, "Weiter zum eigenen Sparplan").click();
 
   const rate = retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?");

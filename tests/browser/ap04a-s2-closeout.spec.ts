@@ -1,168 +1,168 @@
 import { test, expect, type Page } from "@playwright/test";
-import { enterStep, runNeutral } from "./ap04b-ux2-helpers";
-import { emptyRetirementAnswers, fundingOrientation, possibleText } from "../../app/presentation/retirement/retirement-questions";
+import { enterStep, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
+import { emptyRetirementAnswers, fundingCheck, modeledFunding } from "../../app/presentation/retirement/funding-check";
 
-const btn = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
-const yearLabel = "Für welches Jahr möchten Sie erstmals einzahlen?";
-const birthLabel = "In welchem Jahr sind Sie geboren? (optional)";
-const employee = "Angestellt und in der deutschen gesetzlichen Rentenversicherung pflichtversichert";
-const marriage = "Sind Sie verheiratet oder in einer eingetragenen Lebenspartnerschaft?";
-const consent = "Haben Sie der erforderlichen Datenübermittlung gegenüber Ihrer zuständigen Stelle zugestimmt?";
-const tri = (p: Page, question: string, answer: string) => p.getByRole("group", { name: question, exact: true }).getByRole("radio", { name: answer, exact: true });
-async function enter(p: Page) {
-  await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click();
-  await btn(p, "Neue Altersvorsorge planen").click(); await btn(p, "Meine Voraussetzungen prüfen").click();
-}
-async function show(p: Page, name: string) {
-  await p.getByRole("navigation", { name: "Abschnitte der Förderfragen", exact: true }).getByRole("button", { name: new RegExp(name + "$") }).click();
-  await expect(p.getByRole("heading", { name, exact: true })).toBeFocused();
+const yearLabel = "Erstes Beitragsjahr";
+const birthLabel = "Geburtsjahr (optional)";
+const status = (page: Page) => page.getByTestId("funding-orientation");
+const job = (page: Page) => retirementInput(page, "Berufsgruppe im Beitragsjahr");
+const next = (page: Page) => retirementButton(page, "Weiter zum eigenen Sparplan");
+
+async function enter(page: Page) {
+  await page.goto("./");
+  await page.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click();
+  await retirementButton(page, "Neue Altersvorsorge planen").click();
 }
 
 for (const [year, start, expected] of [
-  ["2027", "2027", "possible"], ["2028", "2028", "possible"],
-  ["2027", "2028", "conflict"], ["2028", "2027", "conflict"], ["2027", "2029", "conflict"],
-  ["2028", "2026", "conflict"], ["2029", "2027", "Förderregelstand"], ["2026", "2028", "erst ab 2027"],
-  ["", "2027", "Bitte wählen"], ["oops", "2027", "gültiges vierstelliges"], ["0099", "2027", "gültiges vierstelliges"],
+  ["2027", "2027", "direct"], ["2028", "2028", "direct"],
+  ["2027", "2028", "übereinstimmen"], ["2028", "2027", "übereinstimmen"], ["2027", "2029", "übereinstimmen"],
+  ["2028", "2026", "übereinstimmen"], ["2029", "2029", "keine Förderberechnung"], ["2026", "2028", "beginnt 2027"],
+  ["", "2027", "Beitragsjahr ein"], ["oops", "2027", "Beitragsjahr ein"], ["0099", "2027", "Beitragsjahr ein"],
 ]) test(`R71-01: ${year || "open"} / ${start}: ${expected}`, () => {
   const answers = { ...emptyRetirementAnswers(), year, employment: "employee" as const };
-  const original = JSON.stringify(answers), result = fundingOrientation(answers, start);
+  const original = JSON.stringify(answers), result = fundingCheck(answers, "1990", start);
   expect(JSON.stringify(answers)).toBe(original);
-  expect(result.possible).toBe(expected === "possible");
-  if (expected === "possible") expect(result.message).toBe(possibleText);
-  else if (expected === "conflict") {
-    expect(result.message).toContain("stimmt nicht mit dem Beginn Ihres Sparplans überein");
-    expect(result.message).not.toContain("kein geprüfter Förderregelstand");
-    expect(result.next[0]).toBe("Beitragsjahr und Zahlungsstartjahr gemeinsam prüfen und die abweichende Jahresangabe korrigieren.");
-    expect(result.title).toBe("Weitere Angaben erforderlich");
-  } else expect(result.message).toContain(expected);
-});
-
-test("S2 sequential employee route, own summary, keyboard focus and optional answers", async ({ page }) => {
-  await enter(page);
-  await expect(page.getByRole("status")).toHaveText("Abschnitt 1 von 4: Zeitraum und Person");
-  const standard = page.getByRole("region", { name: "Ihre Voraussetzungen" });
-  await expect(standard.getByRole("group", { name: "Wie sind Sie derzeit beruflich tätig und versichert?" })).toBeVisible();
-  await expect(standard.getByRole("group", { name: "Haben Sie bereits einen Riester-Vertrag?" })).toBeVisible();
-  await expect(standard.getByRole("group", { name: "Wird für eines Ihrer Kinder aktuell Kindergeld gezahlt?" })).toBeVisible();
-  await expect(standard.getByRole("group", { name: "Welche Versicherungssituation trifft auf Sie zu?" })).toHaveCount(0);
-  const views = page.getByRole("group", { name: "Beratungsansicht" });
-  await expect(views.getByRole("button")).toHaveCount(2);
-  await expect(views.getByRole("button", { name: "Kundenansicht" })).toHaveAttribute("aria-pressed", "true");
-  await page.getByLabel(yearLabel, { exact: true }).fill("2028"); await page.getByLabel(birthLabel, { exact: true }).fill("1990");
-  await btn(page, "Weiter").focus(); await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Erwerb und Versicherung", exact: true })).toBeFocused();
-  await page.getByRole("radio", { name: employee, exact: true }).check();
-  await page.getByText("Weitere Versicherungs- und Sonderfälle", { exact: true }).click();
-  await page.getByRole("checkbox", { name: "Kindererziehungszeiten", exact: true }).check();
-  await page.getByRole("checkbox", { name: "Ich pflege Angehörige", exact: true }).check();
-  await btn(page, "Weiter").click();
-  await expect(page.getByRole("status")).toHaveText("Abschnitt 3 von 4: Bestehende Vorsorge und Kinder");
-  await tri(page, "Haben Sie bereits einen Riester-Vertrag?", "Nein").check();
-  await tri(page, "Wird für eines Ihrer Kinder aktuell Kindergeld gezahlt?", "Weiß ich nicht / gemeinsam prüfen").check();
-  await btn(page, "Weiter").click();
-  await expect(page.getByRole("status")).toHaveText("Abschnitt 4 von 4: Ihre erste Orientierung");
-  const summary = page.locator(".retirement-answer-summary");
-  for (const value of ["2028", "1990", employee, "Kindererziehungszeiten, Ich pflege Angehörige", "Weiß ich nicht / gemeinsam prüfen"]) await expect(summary).toContainText(value);
-  await expect(page.getByTestId("funding-orientation")).toHaveText(possibleText);
-  await expect(page.getByRole("region", { name: "Vorläufige Förderorientierung" })).toContainText("Zuordnung");
-  await expect(page.getByRole("navigation", { name: "Abschnitte der Förderfragen" }).getByRole("button", { name: "4. Ihre erste Orientierung", exact: true })).toHaveAttribute("aria-current", "step");
-  await btn(page, "Zurück").click(); await btn(page, "Zurück").click(); await btn(page, "Zurück").click();
-  await expect(page.getByLabel(yearLabel, { exact: true })).toHaveValue("2028");
-  await show(page, "Erwerb und Versicherung");
-  await expect(page.getByRole("checkbox", { name: "Kindererziehungszeiten", exact: true })).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: "Ich pflege Angehörige", exact: true })).toBeChecked();
-  await show(page, "Ihre erste Orientierung"); await btn(page, "Weiter zum eigenen Sparplan").click();
-  await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
-  await runNeutral(page); await expect(page.getByTestId("scenario-line")).toHaveCount(3);
-  await enterStep(page, "A1"); await show(page, "Zeitraum und Person");
-  await expect(page.getByLabel(birthLabel, { exact: true })).toHaveValue("1990");
-});
-
-for (const employment of ["Selbstständig oder freiberuflich", "Derzeit nicht erwerbstätig", "Andere Situation / gemeinsam prüfen"]) test(`S2 special insurance and partner answers survive hiding: ${employment}`, async ({ page }) => {
-  await enter(page); await page.getByLabel(yearLabel, { exact: true }).fill("2027"); await btn(page, "Weiter").click();
-  await page.getByRole("radio", { name: employment, exact: true }).check(); await btn(page, "Weiter").click();
-  await expect(page.getByRole("status")).toHaveText("Abschnitt 3 von 5: Besondere Voraussetzungen");
-  await page.getByRole("radio", { name: "Noch unklar", exact: true }).check();
-  await tri(page, marriage, "Ja").check(); await tri(page, "Leben Sie dauerhaft getrennt?", "Nein").check();
-  await tri(page, "Ist Ihr Partner selbst unmittelbar förderberechtigt?", "Weiß ich nicht / gemeinsam prüfen").check();
-  await tri(page, marriage, "Nein").check();
-  await expect(page.getByRole("group", { name: "Leben Sie dauerhaft getrennt?", exact: true })).toHaveCount(0);
-  await tri(page, marriage, "Ja").check(); await expect(tri(page, "Leben Sie dauerhaft getrennt?", "Nein")).toBeChecked();
-  await show(page, "Erwerb und Versicherung"); await page.getByRole("radio", { name: employee, exact: true }).check();
-  await expect(page.getByRole("navigation", { name: "Abschnitte der Förderfragen" })).not.toContainText("Besondere Voraussetzungen");
-  await show(page, "Ihre erste Orientierung"); await expect(page.locator(".retirement-answer-summary")).not.toContainText("Dauerhaft getrennt");
-  await show(page, "Erwerb und Versicherung"); await page.getByRole("radio", { name: employment, exact: true }).check(); await btn(page, "Weiter").click();
-  await expect(page.getByRole("radio", { name: "Noch unklar", exact: true })).toBeChecked();
-  await expect(tri(page, marriage, "Ja")).toBeChecked();
-  await expect(tri(page, "Ist Ihr Partner selbst unmittelbar förderberechtigt?", "Weiß ich nicht / gemeinsam prüfen")).toBeChecked();
-  await expect(page.getByTestId("funding-orientation")).not.toHaveText(possibleText);
-  await show(page, "Ihre erste Orientierung"); await expect(page.locator(".retirement-answer-summary")).toContainText("Noch unklar");
-  await btn(page, "Weiter zum eigenen Sparplan").click(); await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
-});
-
-test("S2 civil consent controls partner visibility, preserves answers and remains provisional", async ({ page }) => {
-  await enter(page); await page.getByLabel(yearLabel, { exact: true }).fill("2027"); await btn(page, "Weiter").click();
-  await page.getByRole("radio", { name: "Verbeamtet", exact: true }).check(); await btn(page, "Weiter").click();
-  await expect(page.getByRole("group", { name: "Welche Versicherungssituation trifft auf Sie zu?", exact: true })).toHaveCount(0);
-  await tri(page, consent, "Nein").check(); await tri(page, marriage, "Ja").check();
-  await tri(page, "Ist Ihr Partner selbst unmittelbar förderberechtigt?", "Ja").check();
-  await tri(page, consent, "Ja").check(); await expect(page.getByRole("group", { name: marriage, exact: true })).toHaveCount(0);
-  await tri(page, consent, "Weiß ich nicht / gemeinsam prüfen").check(); await expect(tri(page, marriage, "Ja")).toBeChecked();
-  await expect(tri(page, "Ist Ihr Partner selbst unmittelbar förderberechtigt?", "Ja")).toBeChecked();
-  await show(page, "Ihre erste Orientierung");
-  await expect(page.getByTestId("funding-orientation")).toContainText("Einwilligung");
-  await expect(page.locator(".retirement-answer-summary")).toContainText("Weiß ich nicht / gemeinsam prüfen");
-});
-
-for (const answer of ["Ja", "Nein", "Weiß ich nicht / gemeinsam prüfen"]) test(`S2 child benefit ${answer} never confirms assignment`, async ({ page }) => {
-  await enter(page); await show(page, "Bestehende Vorsorge und Kinder");
-  await tri(page, "Wird für eines Ihrer Kinder aktuell Kindergeld gezahlt?", answer).check();
-  if (answer === "Ja") await expect(page.getByText(/Kindergeldbezug allein ordnet noch keine Kinderzulage zu/)).toBeVisible();
-  await btn(page, "Weiter").click();
-  await expect(page.locator(".retirement-answer-summary")).toContainText(answer);
-  await btn(page, "Weiter zum eigenen Sparplan").click(); await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
-  await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
-  await expect(page.getByLabel("Gibt es Kinder, für die eine Kinderzulage infrage kommt?", { exact: true })).toHaveValue(answer === "Ja" ? "yes" : answer === "Nein" ? "no" : "unknown");
-  if (answer === "Nein") await expect(page.getByLabel("Für Person und Jahr geprüft: keine einzubeziehenden Kinder")).not.toBeChecked();
-});
-
-test("S2 invalid year and birth focus, required plan year and optional personal answers", async ({ page }) => {
-  await enter(page); await page.getByLabel(yearLabel, { exact: true }).fill("oops"); await btn(page, "Weiter").click();
-  await expect(page.getByLabel(yearLabel, { exact: true })).toBeFocused();
-  await expect(page.getByRole("alert")).toContainText("vierstelliges Beitragsjahr");
-  await page.getByLabel(yearLabel, { exact: true }).fill("2027"); await page.getByLabel(birthLabel, { exact: true }).fill("2028");
-  await page.getByRole("navigation", { name: "Abschnitte der Förderfragen", exact: true }).getByRole("button", { name: /Ihre erste Orientierung$/ }).click(); await expect(page.getByLabel(birthLabel, { exact: true })).toBeFocused();
-  await expect(page.getByLabel(birthLabel, { exact: true })).toHaveAttribute("aria-invalid", "true");
-  await page.getByLabel(birthLabel, { exact: true }).fill(""); await page.getByLabel(yearLabel, { exact: true }).fill("");
-  await btn(page, "Weiter").click();
-  await expect(page.getByLabel(yearLabel, { exact: true })).toBeFocused();
-  await expect(page.getByRole("alert")).toContainText("Beitragsjahr noch nicht vollständig");
-  await page.getByLabel(yearLabel, { exact: true }).fill("2027");
-  await btn(page, "Weiter").click(); await btn(page, "Weiter").click(); await btn(page, "Weiter").click();
-  await expect(page.getByRole("status")).toHaveText("Abschnitt 4 von 4: Ihre erste Orientierung");
-  await expect(page.locator(".retirement-answer-summary")).toContainText("Noch offen");
-  await btn(page, "Weiter zum eigenen Sparplan").click(); await expect(page.getByTestId("customer-retirement")).toBeVisible();
-});
-
-for (const width of [375, 768, 1280]) test(`S2 all sections reflow at ${width}px and 200% CSS zoom, keyboard back and forward`, async ({ page }) => {
-  await page.setViewportSize({ width, height: 1000 }); await enter(page);
-  await page.getByLabel(yearLabel, { exact: true }).fill("2027"); await btn(page, "Weiter").click();
-  await page.getByRole("radio", { name: "Selbstständig oder freiberuflich", exact: true }).check();
-  await show(page, "Zeitraum und Person");
-  for (const name of ["Zeitraum und Person", "Erwerb und Versicherung", "Besondere Voraussetzungen", "Bestehende Vorsorge und Kinder", "Ihre erste Orientierung"]) {
-    await show(page, name);
-    await expect(page.getByRole("heading", { name, exact: true })).toBeFocused();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.evaluate(() => { document.body.style.zoom = "2"; });
-    expect(await page.locator(".retirement-questionnaire").evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
-    for (const control of await page.locator(".retirement-question-actions button").all()) {
-      await expect(control).toBeVisible();
-      expect(await control.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
-    }
-    await page.evaluate(() => { document.body.style.zoom = "1"; });
+  if (expected === "direct") expect(result.status).toBe("direct");
+  else {
+    expect(result.status).toBe("open");
+    expect(result.message).toContain(expected);
+    expect(modeledFunding(result, 120000, null)).toBeNull();
   }
-  await btn(page, "Zurück").focus(); await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Bestehende Vorsorge und Kinder", exact: true })).toBeFocused();
-  await btn(page, "Weiter").focus(); await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Ihre erste Orientierung", exact: true })).toBeFocused();
+});
+
+test("A1 direct to A2: child assignment and one-time bonus update with the real contribution", async ({ page }) => {
+  await enter(page);
+  const a1 = page.getByRole("form", { name: "Fördercheck" });
+  await expect(a1.getByRole("button", { name: /Weiter/ })).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Abschnitte der Förderfragen" })).toHaveCount(0);
+  await expect(job(page)).toHaveValue("");
+  await expect(status(page)).toHaveText("Ihre Zulagenberechtigung ist noch offen");
+  await retirementInput(page, birthLabel).fill("2004");
+  await job(page).selectOption("employee");
+  await expect(status(page)).toHaveText("Sie sind unmittelbar zulagenberechtigt");
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
+  await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("1");
+  await retirementInput(page, "Haben Sie den einmaligen Berufseinsteigerbonus bereits erhalten?").selectOption("no");
+  await expect(a1.getByRole("region", { name: "Ihr Förderergebnis" })).toContainText("200,00 €");
+  await next(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("390,00 €");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 €");
+  await expect(page.getByTestId("a1-bonus")).toHaveText("200,00 €");
+  await expect(page.getByTestId("total-grant")).toHaveText("890,00 €");
+  await expect(page.getByText("Beraterprüfung: Förderung und Sonderfälle")).toHaveCount(0);
+  await expect(page.getByText("Förderbelege und mehrere Verträge")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Förderannahme im Kapitalmodell verwenden" })).toHaveCount(0);
+  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("25");
+  await expect(page.getByTestId("total-grant")).toHaveText("650,00 €");
+  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("9");
+  await expect(page.getByTestId("total-grant")).toHaveText("0,00 €");
+  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("25");
+  await enterStep(page, "A4");
+  await expect(page.locator(".avd-capital-build > dl > div").filter({ hasText: "Zulagen im Modell" })).toContainText("650,00 €");
+  await enterStep(page, "A2");
+  await retirementInput(page, "Ab wann möchten Sie sparen?").fill("2028-01");
+  await expect(page.getByTestId("total-grant")).toHaveCount(0);
+  await enterStep(page, "A1");
+  await expect(retirementInput(page, yearLabel)).toHaveValue("2028");
+  await expect(job(page)).toHaveValue("");
+  await expect(retirementInput(page, birthLabel)).toHaveValue("2004");
+});
+
+test("A1 indirect: actual partner contribution drives both components, old partner plan excludes new grant", async ({ page }) => {
+  await enter(page);
+  await job(page).selectOption("minijob_exempt");
+  const household = page.getByLabel(/Leben Sie in einer Ehe/);
+  const partner = page.getByLabel(/Ist Ihre Partnerin oder Ihr Partner unmittelbar/);
+  await expect(partner).toHaveCount(0);
+  await household.selectOption("yes");
+  await partner.selectOption("new");
+  await expect(status(page)).toHaveText("Sie sind mittelbar zulagenberechtigt");
+  await page.getByLabel(/Förderfähiger Jahresbeitrag Ihrer Partnerin/).fill("360");
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
+  await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("2");
+  await next(page).click();
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("175,00 €");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("600,00 €");
+  await expect(page.getByTestId("total-grant")).toHaveText("775,00 €");
+  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("5");
+  await expect(page.getByTestId("total-grant")).toHaveText("0,00 €");
+  await enterStep(page, "A1");
+  await partner.selectOption("old");
+  await expect(status(page)).toHaveText("Sie sind nicht zulagenberechtigt");
+  await expect(page.getByLabel(/Förderfähiger Jahresbeitrag Ihrer Partnerin/)).toHaveCount(0);
+  await next(page).click();
+  await expect(page.getByTestId("total-grant")).toHaveText("0,00 €");
+});
+
+test("A1 occupational conditions are local and follow the current choice", async ({ page }) => {
+  await enter(page);
+  await job(page).selectOption("civil");
+  const consent = page.getByLabel(/Liegt die Einwilligung/);
+  await expect(consent).toBeVisible();
+  await expect(status(page)).toHaveText("Ihre Zulagenberechtigung ist noch offen");
+  await consent.selectOption("yes");
+  await expect(status(page)).toHaveText("Sie sind unmittelbar zulagenberechtigt");
+  await consent.selectOption("no");
+  await page.getByLabel(/Leben Sie in einer Ehe/).selectOption("no");
+  await expect(status(page)).toHaveText("Sie sind nicht zulagenberechtigt");
+  await job(page).selectOption("self");
+  await expect(consent).toHaveCount(0);
+  await page.getByLabel(/Erzielen Sie Einkünfte aus Gewerbe/).selectOption("yes");
+  await expect(status(page)).toHaveText("Ihre Zulagenberechtigung ist noch offen");
+  await retirementInput(page, birthLabel).fill("2004");
+  await expect(status(page)).toHaveText("Sie sind unmittelbar zulagenberechtigt");
+  await expect(page.getByLabel(/Berufseinsteigerbonus bereits erhalten/)).toHaveCount(0);
+});
+
+for (const child of ["yes", "no", "unknown"]) test(`A1 kindergeld ${child}: incomplete assignment stays open and proof stays unset`, async ({ page }) => {
+  await enter(page);
+  await retirementInput(page, birthLabel).fill("1985");
+  await job(page).selectOption("employee");
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption(child);
+  await expect(retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?")).toHaveCount(child === "yes" ? 1 : 0);
+  await next(page).click();
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("390,00 €");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText(child === "no" ? "0,00 €" : "Offen");
+  await retirementButton(page, "Berateransicht").click();
+  await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
+  await expect(retirementInput(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("unconfirmed");
+  await expect(retirementInput(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?")).toHaveValue(child === "unknown" ? "unknown" : child);
+  if (child === "no") await expect(page.getByLabel("Für Person und Jahr geprüft: keine einzubeziehenden Kinder")).not.toBeChecked();
+});
+
+test("A1 invalid year and birth focus, neutral continuation with unanswered questions", async ({ page }) => {
+  await enter(page);
+  const year = retirementInput(page, yearLabel), birth = retirementInput(page, birthLabel);
+  await year.fill("oops"); await next(page).click();
+  await expect(year).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText("vierstelliges Beitragsjahr");
+  await year.fill("2027"); await birth.fill("2028");
+  await next(page).click();
+  await expect(birth).toBeFocused();
+  await expect(birth).toHaveAttribute("aria-invalid", "true");
+  await birth.fill("");
+  await next(page).click();
+  await expect(page.getByTestId("funding-from-a1")).toContainText("Ihre Zulagen sind noch offen");
+});
+
+for (const width of [375, 768, 1280]) test(`A1 local follow-ups reflow at ${width}px and 200% CSS zoom`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 }); await enter(page);
+  await expect(page.getByRole("heading", { name: "Ihre Situation und Förderung", exact: true })).toBeFocused();
+  await retirementInput(page, yearLabel).focus();
+  await page.keyboard.press("Tab");
+  await expect(retirementInput(page, birthLabel)).toBeFocused();
+  await job(page).selectOption("civil");
+  await page.getByLabel(/Liegt die Einwilligung/).selectOption("no");
+  await page.getByLabel(/Leben Sie in einer Ehe/).selectOption("yes");
+  await page.getByLabel(/Ist Ihre Partnerin oder Ihr Partner unmittelbar/).selectOption("new");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath(`a1-sonderfall-${width}.png`), fullPage: true });
+  await page.evaluate(() => { document.body.style.zoom = "2"; });
+  const a1 = page.getByRole("form", { name: "Fördercheck" });
+  expect(await a1.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await expect(next(page)).toBeVisible();
+  await next(page).click();
+  await expect(page.getByTestId("customer-retirement")).toBeVisible();
 });

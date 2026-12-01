@@ -102,8 +102,8 @@ test("P2 browser: remove confirmed own once, block grant, invalidate capital, re
   await page.goto("./");
   await page.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click();
   await page.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click();
-  await page.getByRole("button", { name: "Meine Voraussetzungen prüfen", exact: true }).click();
   await page.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click();
+  await page.getByRole("button", { name: "Berateransicht", exact: true }).click();
   await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
   await input(page, "Ab wann möchten Sie sparen?").fill("2027-10");
   await input(page, "Bis wann möchten Sie sparen?").fill("2027-12");

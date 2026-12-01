@@ -4,7 +4,7 @@ const label = (p: Page, name: string) => p.getByLabel(name, { exact: true });
 async function enter(p: Page) {
   await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click();
   await p.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click();
-  await p.getByRole("button", { name: "Meine Voraussetzungen prüfen", exact: true }).click();
+  await label(p, "Berufsgruppe im Beitragsjahr").selectOption("employee");
   await p.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click();
 }
 async function october(p: Page) {
@@ -19,13 +19,13 @@ test("UX2 UI October minimum, target sync, manual override and no stale curve", 
   await enter(page); await october(page);
   await expect(page.getByTestId("customer-annual")).toContainText("30,00 €");
   await expect(page.getByTestId("contribution-explanation")).toContainText("fehlen 90,00 €");
-  await expect(page.getByTestId("conditional-base-grant")).toHaveText("0,00 €");
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("0,00 €");
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
   await target(page, "Förder-Mindestbeitrag").focus(); await page.keyboard.press("Enter");
   await expect(target(page, "Förder-Mindestbeitrag")).toHaveAttribute("aria-pressed", "true");
   await expect(label(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveValue("40,00");
   await expect(page.getByTestId("customer-annual")).toContainText("120,00 €");
-  await expect(page.getByTestId("conditional-base-grant")).toHaveText("60,00 €");
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("60,00 €");
   await clearNeutralReturns(page); await runNeutral(page);
   for (const v of await page.getByTestId("customer-end-value").allTextContents()) expect(v).toBe("120,00 €");
   await enterStep(page, "A2");
@@ -48,8 +48,7 @@ test("UX2 UI annual amount and dated one-off reach the exact same model", async 
   await expect(label(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveValue("10,00");
   await expect(page.getByTestId("contribution-explanation")).toContainText("0,01 € Centausgleich im Monat 2027-12");
   await expect(page.getByTestId("customer-annual")).toContainText("120,01 €");
-  await expect(page.getByTestId("conditional-base-grant")).toHaveCount(0);
-  await expect(page.getByTestId("conditional-funding-status")).toContainText("Centbruchteil");
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("Offen");
   await clearNeutralReturns(page); await runNeutral(page);
   for (const v of await page.getByTestId("customer-end-value").allTextContents()) expect(v).toBe("120,01 €");
 });
@@ -61,7 +60,7 @@ test("UX2 UI annual validation focuses field and preserves other entries", async
   await page.getByRole("button", { name: "Weiter zum Produktvergleich", exact: true }).click();
   await expect(page.getByTestId("customer-annual-input")).toBeFocused();
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
-  await expect(page.getByTestId("conditional-base-grant")).toHaveCount(0);
+  await expect(page.getByTestId("a1-base-grant")).toHaveCount(0);
   await expect(label(page, "Ab wann möchten Sie sparen?")).toHaveValue("2027-10");
   await page.getByTestId("customer-annual-input").fill("120");
   await expect(page.getByTestId("customer-annual-input")).toHaveAttribute("aria-invalid", "false");
@@ -74,7 +73,8 @@ test("UX2 UI target and annual intent survive back navigation without confirming
   await expect(target(page, "Erste Grundförderstufe voll")).toHaveAttribute("aria-pressed", "true");
   await expect(label(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveValue("120,00");
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
-  await expect(page.getByTestId("conditional-funding")).toContainText("bedingt");
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("180,00 €");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("Offen");
 });
 
 for (const width of [375, 768, 1280]) test(`UX2 UI ${width}px readable targets, focus and no horizontal overflow`, async ({ page, browser }, info) => {
@@ -120,7 +120,7 @@ test("R81-R1-01: excess one-off distinguishes target, actual contribution and co
     await expect(details).toContainText("Für Ihren tatsächlichen Zahlungsplan · bedingter Standardfall");
     await expect(details).toContainText(`Mögliche Grundzulage · bedingt: ${grantEuro} €`);
     await expect(details).not.toContainText("Orientierungsbeispiel");
-    await expect(page.getByTestId("conditional-base-grant")).toHaveText(`${grantEuro} €`);
+    await expect(page.getByTestId("a1-base-grant")).toHaveText(`${grantEuro} €`);
     await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
   }
   await minimum.click();
@@ -145,7 +145,8 @@ test("R81-R1-01: excess one-off distinguishes target, actual contribution and co
   await enterStep(page, "A2");
   await page.getByText("Eigene Einmalzahlung ergänzen", { exact: true }).click();
   await page.getByText("Grundlage der Förderziele", { exact: true }).click();
-  await expect(page.getByTestId("conditional-funding")).toContainText("Das Kapitalmodell übernimmt dieses bedingte Szenario nicht automatisch.");
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("100,00 €");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("Offen");
 
   // Switching goals updates the active example without altering the own one-off.
   await childGoal.click();

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { PDFDocument } from "pdf-lib";
 import { expect, test, type Page } from "@playwright/test";
-import { enterStep, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
+import { enterStep, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput, useAdvisorView } from "./ap04b-ux2-helpers";
 import { childReversalDossiers, confirmedTransfer, evidenceB, evidenceS, fundingFile, oldRiesterFundingFile, personYear } from "./avd-r88-fixtures";
 
 async function enter(page: Page) {
@@ -32,6 +32,7 @@ test("R88-F01/F02 X01-X02: person total stays separate and A4 automatically incl
   await enter(page);
   await enterStep(page, "A2");
   await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2028-12");
+  await useAdvisorView(page);
   await page.getByText("Förderbelege und mehrere Verträge", { exact: true }).click();
   const person = personYear({ allocations: [
     { component: "base", childId: null, contractId: "V1", cents: 27000, evidence: evidenceB },
@@ -63,23 +64,25 @@ test("R88-F01/F02 X01-X02: person total stays separate and A4 automatically incl
 
 test("R88-F02 FT-07/08/09: A1 orientation, A2 child scope and available targets", async ({ page }) => {
   await enter(page);
-  await retirementButton(page, "Meine Voraussetzungen prüfen").click();
-  await retirementButton(page, "Weiter").click();
-  await page.getByRole("radio", { name: "Angestellt und in der deutschen gesetzlichen Rentenversicherung pflichtversichert" }).check();
-  await expect(page.getByText(/Die endgültige Berechtigung und Förderhöhe müssen noch geprüft werden/)).toBeVisible();
+  await retirementInput(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
+  await expect(page.getByTestId("funding-orientation")).toHaveText("Sie sind unmittelbar zulagenberechtigt");
   await retirementButton(page, "Weiter zum eigenen Sparplan").click();
   const goals = page.getByRole("group", { name: "Beitragsziele" });
   await expect(goals.getByRole("button", { name: /Förder-Mindestbeitrag/ })).toBeVisible();
   await expect(goals.getByRole("button", { name: /Kinderzulage voll/ })).toContainText("Der persönliche Kinderzulagenanspruch ist offen.");
-  await openGrantEvidence(page);
-  await retirementInput(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("yes");
-  await expect(page.getByText(/Kinderzulage prüfen. Förderjahr/)).toBeVisible();
+  await enterStep(page, "A1");
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
+  await retirementButton(page, "Weiter zum eigenen Sparplan").click();
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("Offen");
   await expect(page.getByTestId("premium-child-card")).toHaveCount(0);
   await expect(goals.getByRole("button", { name: /Kinderzulage voll/ })).toHaveCount(0);
   await page.getByText("Fachlicher Gesamtkatalog der Beitragsziele", { exact: true }).click();
   await expect(page.getByText(/300,00 € Jahresziel für eine mögliche volle Kinderzulage/)).toBeVisible();
-  await retirementInput(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
-  await expect(goals.getByRole("button", { name: /Kinderzulage voll/ })).toHaveCount(0);
+  await enterStep(page, "A1");
+  await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("1");
+  await retirementButton(page, "Weiter zum eigenen Sparplan").click();
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 €");
+  await expect(goals.getByRole("button", { name: /Kinderzulage voll/ })).toBeVisible();
   await expect(retirementButton(page, "Weiter zum Produktvergleich")).toBeEnabled();
 });
 
@@ -163,6 +166,7 @@ test("R88-N3: an open pre-window child reversal blocks new A4 documents but pres
   await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2030-12");
   const importDossier = async (data: object) => {
     await enterStep(page, "A2");
+    await useAdvisorView(page);
     const input = page.getByLabel("Förderakte auswählen");
     if (!await input.isVisible()) await page.getByText("Förderbelege und mehrere Verträge", { exact: true }).click();
     await input.setInputFiles({ name: "synthetic-child-ledger.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)) });
@@ -260,6 +264,7 @@ const n4Person = () => personYear({ children: [],
 });
 
 async function importN4Dossier(page: Page, data: object) {
+  await useAdvisorView(page);
   const input = page.getByLabel("Förderakte auswählen");
   if (!await input.isVisible()) await page.getByText("Förderbelege und mehrere Verträge", { exact: true }).click();
   await input.setInputFiles({ name: "synthetic-r90-n4.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)) });
@@ -411,8 +416,7 @@ function n5Dossier() {
 
 async function setN5EquivalentTiming(page: Page) {
   await enterStep(page, "A1");
-  await retirementButton(page, "Meine Voraussetzungen prüfen").click();
-  await retirementInput(page, "In welchem Jahr sind Sie geboren? (optional)").fill("1980");
+  await retirementInput(page, "Geburtsjahr (optional)").fill("1980");
   await enterStep(page, "A2");
   await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2027-12");
   await selectN4PaymentMode(page, "end_age");

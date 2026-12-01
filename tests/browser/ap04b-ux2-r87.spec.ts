@@ -7,7 +7,7 @@ import { calculateM1, calculateM2 } from "../../app/domain/retirement/savings-mo
 import { savingsDemoInputs } from "../../app/presentation/retirement/retirement-model-demo";
 import { enterStep, openNeutralSettings, retirementButton as button, retirementInput as input, runNeutral } from "./ap04b-ux2-helpers";
 
-const yearLabel = "Für welches Jahr möchten Sie erstmals einzahlen?";
+const yearLabel = "Erstes Beitragsjahr";
 const confirmed = "Die sichtbaren neutralen Modellannahmen für diesen aktuellen Snapshot bewusst bestätigt";
 const ownCost = "Vollständigen hypothetischen Kostenpfad bestätigt; keine Herstellerkosten übernommen";
 const referenceCost = "Referenz: vollständigen hypothetischen Kostenpfad bestätigt; keine Herstellerkosten übernommen";
@@ -25,7 +25,6 @@ async function enter(page: Page, isolated = false) {
     await page.locator(".sidebar nav").getByRole("button", { name: "Altersvorsorge", exact: true }).click();
   }
   await button(page, "Neue Altersvorsorge planen").click();
-  await button(page, "Meine Voraussetzungen prüfen").click();
 }
 
 let renderer: string;
@@ -95,9 +94,8 @@ test("R87-01 A1 Orientierung erhält identische neutrale Kurven und Bestätigung
   const result = page.getByTestId("capital-results");
   const before = await result.textContent();
   await enterStep(page, "A1");
-  await button(page, "Weiter").click();
-  await page.getByText("Weitere Versicherungs- und Sonderfälle", { exact: true }).click();
-  await input(page, "Keine weiteren Situationen").check();
+  await input(page, "Berufsgruppe im Beitragsjahr").selectOption("none");
+  await page.getByLabel(/Leben Sie in einer Ehe/).selectOption("no");
   await enterStep(page, "A4");
   await expect(input(page, confirmed)).toBeChecked();
   await expect(result).toHaveText(before!);
@@ -179,7 +177,7 @@ const costRate = "Jährliche modellierte Bestandsminderung in %";
 const oneOffEnabled = "Zusätzliche eigene Einmalzahlung einplanen";
 const oneOffAmount = "Einmalzahlung in Euro";
 const oneOffMonth = "Monat der Einmalzahlung";
-const birth = "In welchem Jahr sind Sie geboren? (optional)";
+const birth = "Geburtsjahr (optional)";
 
 test("R87-05 echte A2-Batch erhält Rate und verschobene Einmalzahlung in A4", async ({ page }) => {
   await enter(page, true);
@@ -304,6 +302,7 @@ test("R87-15 gültiges Geburtsjahr erhält die unabhängige neutrale Vorschau", 
 
 test("R87-16 A1-Kinderkontext widerruft manuelle Zulage und erhält getrennte Kostenpfade", async ({ page }) => {
   await enter(page);
+  await input(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
   await costs(page);
   await populateGrant(page);
   await input(page, ownCost).check();
@@ -312,8 +311,7 @@ test("R87-16 A1-Kinderkontext widerruft manuelle Zulage und erhält getrennte Ko
   await runNeutral(page, { detail: true });
   await expect(page.getByTestId("capital-results")).toBeVisible();
   await enterStep(page, "A1");
-  await page.getByRole("button", { name: /Bestehende Vorsorge und Kinder$/ }).click();
-  await page.getByRole("group", { name: /aktuell Kindergeld/ }).getByRole("radio", { name: "Ja", exact: true }).check();
+  await input(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
   await enterStep(page, "A4");
   await openNeutralSettings(page);
   await expect(input(page, grantConfirmed)).not.toBeChecked();
@@ -582,7 +580,6 @@ test("R87-33 Browser-Back und -Forward stellen keinen Altersvorsorgeentwurf wied
   await retirement.click();
   await expect(button(page, "Neue Altersvorsorge planen")).toBeVisible();
   await button(page, "Neue Altersvorsorge planen").click();
-  await button(page, "Meine Voraussetzungen prüfen").click();
   await expect(input(page, yearLabel)).toHaveValue("2027");
   await enterStep(page, "A4");
   await expect(page.getByTestId("scenario-line")).toHaveCount(0);

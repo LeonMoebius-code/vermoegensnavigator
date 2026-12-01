@@ -11,7 +11,13 @@ export async function openNeutralSettings(page: Page) {
     await page.getByText("Zahlungsplan und Modellannahmen bearbeiten", { exact: true }).click();
 }
 
+export async function useAdvisorView(page: Page) {
+  const view = retirementButton(page, "Berateransicht");
+  if (await view.getAttribute("aria-pressed") !== "true") await view.click();
+}
+
 export async function openGrantEvidence(page: Page) {
+  await useAdvisorView(page);
   if (!await retirementInput(page, "Geprüfte unmittelbare Berechtigung").isVisible())
     await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
 }

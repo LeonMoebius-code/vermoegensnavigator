@@ -8121,44 +8121,53 @@ body[data-print-mode="customer"] .internal-only {
 .avd-workspace .avd-analysis-nav button span { background: #e6edf6; }
 
 .avd-workspace .avd-check-sheet {
-  grid-template-columns: minmax(0, 1.65fr) minmax(250px, 1fr);
-  gap: 0; align-items: stretch; overflow: clip; max-width: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(290px, 1fr);
+  gap: 0;
+  overflow: clip;
+  padding: 0;
+  max-width: 1050px;
 }
-.avd-workspace .avd-check-sheet .retirement-questionnaire { border: 0; padding: 22px 24px; }
-.avd-workspace .avd-check-sheet .retirement-question-progress { padding: 0; margin-top: 10px; background: none; }
-.avd-workspace .avd-check-sheet .retirement-question-progress ol { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; }
-.avd-workspace .avd-check-sheet .retirement-question-progress button { width: auto; min-height: 34px; text-align: left; border: 0; font-size: .87rem; border-radius: 6px; }
-.avd-workspace .avd-check-sheet .retirement-question-progress [aria-current="step"] { color: var(--navy); background: #eaf3fa; border-bottom: 2px solid var(--navy-2); }
-.avd-workspace .avd-check-sheet .retirement-questionnaire h2 { margin-top: 0; }
-.avd-workspace .avd-check-sheet .retirement-questionnaire > .avd-note { margin: 5px 0; }
-.avd-check-sheet .avd-check-result { padding: 23px 22px; background: #edf4fa; border-left: 1px solid #dce7f1; }
-.avd-workspace .avd-check-result .retirement-orientation { border: 0; padding: 0; margin: 9px 0 0; background: none; box-shadow: none; }
-.avd-workspace .avd-check-result .retirement-orientation h2 { font-size: 1.52rem; }
-.avd-check-context { margin: 17px 0 0; border-top: 1px solid #cedcea; }
-.avd-check-context > div { display: flex; justify-content: space-between; gap: 12px; padding-top: 8px; }
-.avd-check-context dt { color: var(--avd-subtle); font-size: .9rem; }
-.avd-check-context dd { text-align: right; margin: 0; font-weight: 700; }
-.avd-a1-person, .avd-a1-family { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.avd-a1-person label { display: block; font-weight: 700; margin-bottom: 5px; }
-.avd-a1-family > :not(fieldset) { grid-column: 1 / -1; }
-.avd-workspace .avd-check-sheet .retirement-answer-group { border: 0; padding: 0; margin: 0; }
-.avd-workspace .avd-check-sheet .retirement-answer-group legend { padding: 0; margin-bottom: 7px; }
-.avd-workspace .avd-check-sheet .retirement-answer { min-height: 40px; margin: 0; padding: 8px 11px; }
-.avd-workspace .avd-check-sheet .retirement-answer input { flex: 0 0 auto; }
-.avd-workspace .avd-check-sheet :is(.avd-employment,.avd-a1-family .retirement-answer-group) {
-  display: flex; flex-wrap: wrap; align-items: start; gap: 5px;
+.avd-a1-inputs, .avd-check-result { min-width: 0; padding: 24px; }
+.avd-a1-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.avd-a1-field { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.avd-a1-field > label { font-weight: 700; }
+.avd-a1-field > label span, .avd-a1-field > small, .avd-a1-next > small { color: var(--avd-subtle); }
+.avd-a1-field > label span { font-weight: 400; }
+.avd-a1-field > input, .avd-a1-field > select { min-width: 0; width: 100%; }
+.avd-a1-followup {
+  display: grid;
+  gap: 12px;
+  margin-top: -6px;
+  padding: 10px 12px;
+  border-left: 2px solid #bfd4e4;
+  background: #f5f8fb;
 }
-.avd-workspace .avd-check-sheet :is(.avd-employment,.avd-a1-family) .retirement-answer {
-  align-items: center; min-height: 38px; padding: 5px 9px; gap: 7px;
+.avd-a1-followup > p { margin: 0; }
+.avd-a1-followup > button { justify-self: start; }
+.avd-a1-contract { font-size: .88rem; }
+.avd-check-result {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  background: #edf4fa;
+  border-left: 1px solid var(--avd-edge);
 }
-.avd-workspace .avd-check-sheet :is(.avd-employment,.avd-a1-family) .retirement-answer input { margin: 0; }
-.avd-workspace .avd-check-sheet .avd-a1-special { margin: 0; }
-.avd-a1-special > p { margin: 0 0 8px; }
-.avd-check-sheet .avd-special-action { align-self: start; }
-.avd-workspace .avd-check-sheet .retirement-question-actions > button { flex: 0 1 auto; }
-.avd-workspace .avd-check-sheet .avd-additional-answers { background: #f4f7fa; border-radius: 7px; padding: 7px 10px; }
-.avd-additional-answers > p { margin: 0 0 4px; color: var(--avd-subtle); font-size: .87rem; }
-.avd-check-sheet .retirement-question-actions { border-top: 1px solid var(--avd-edge); padding-top: 11px; margin-top: 2px; }
+.avd-check-result h2 { margin: 0; font-size: 1.48rem; line-height: 1.25; }
+.avd-check-result p { margin: 10px 0 0; }
+.avd-a1-grants { margin: 16px 0 0; }
+.avd-a1-grants > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid #cedcea;
+  padding: 9px 0;
+}
+.avd-a1-grants dd { margin: 0; font-weight: 750; color: var(--navy); }
+.avd-a1-next { display: grid; justify-items: start; gap: 8px; }
+.avd-a1-next > button { max-width: 100%; white-space: normal; }
 
 .avd-workspace .avd-contribution-sheet { padding: 0; overflow: clip; }
 .avd-year-balance { padding: 17px 22px 19px; background: #edf4fa; border-bottom: 1px solid #dce7f1; }
@@ -8363,8 +8372,9 @@ body[data-print-mode="customer"] .internal-only {
   .avd-workspace .avd-journey-toolbar { grid-template-columns: minmax(0,1fr); }
   .avd-workspace .avd-journey-toolbar .retirement-guided-nav { grid-column: auto; grid-row: auto; }
   .avd-workspace .avd-journey-toolbar .retirement-route-back { justify-self: start; }
-  .avd-workspace .avd-check-sheet .retirement-questionnaire, .avd-workspace .avd-check-result { padding: 14px; }
-  .avd-a1-person, .avd-a1-family { grid-template-columns: minmax(0,1fr); }
+  .avd-a1-inputs, .avd-check-result { padding: 16px; }
+  .avd-a1-grid { gap: 10px; }
+  .avd-a1-next > button { width: 100%; }
   .avd-year-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px 5px; }
   .avd-year-metrics > div:nth-child(odd) { border: 0; padding-left: 0; }
   .avd-workspace .avd-direct-compare .retirement-product-selection { padding-inline: 13px; }

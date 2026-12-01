@@ -5,6 +5,8 @@ import { calculateM1, calculateM2 } from "../../app/domain/retirement/savings-mo
 import type { Catalog } from "../../app/domain/retirement/catalog-contract";
 import { reference, revisionHash } from "../../app/domain/retirement/identity-contract";
 
+import { openGrantEvidence } from "./ap04b-ux2-helpers";
+
 const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
 const input = (p: Page, label: string) => p.getByLabel(label, { exact: true });
 const scenarioNames = ["Defensivere Marktannahme", "Mittlere Marktannahme", "Höhere Marktannahme"];
@@ -34,12 +36,9 @@ for (const width of [375, 768, 1280]) test(`UX01/03/04/06–13/24/26/33/34/37–
   await start.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Ihre Situation und Förderung" })).toBeFocused();
-  await button(page, "Meine Voraussetzungen prüfen").click();
-  await input(page, "Für welches Jahr möchten Sie erstmals einzahlen?").fill("2027");
-  await button(page, "Weiter").click();
-  await expect(page.getByRole("heading", { name: "Erwerb und Versicherung", exact: true })).toBeFocused();
-  await page.getByRole("radio", { name: /Angestellt und in der deutschen/ }).check();
-  await expect(page.getByRole("region", { name: "Vorläufige Förderorientierung" })).toContainText("endgültige Berechtigung und Förderhöhe");
+  await input(page, "Erstes Beitragsjahr").fill("2027");
+  await input(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
+  await expect(page.getByRole("region", { name: "Ihr Förderergebnis" })).toContainText("Sie sind unmittelbar zulagenberechtigt");
   await noOverflow(page);
   await capture(page, info, `02-Foerderstatus-${width}`);
   await button(page, "Weiter zum eigenen Sparplan").click();
@@ -176,7 +175,6 @@ test("UX36: P1 display authorizes only the explicit synthetic snapshot; reject c
 test("UX02/05/19–23/35: navigation preserves a valid preview, changes revoke it, discard can be canceled", async ({ page }) => {
   await entry(page);
   await button(page, "Neue Altersvorsorge planen").click();
-  await button(page, "Meine Voraussetzungen prüfen").click();
   await button(page, "Weiter zum eigenen Sparplan").click();
   await button(page, "A4 Kapitalentwicklung").click();
   await runNeutral(page);
@@ -193,7 +191,7 @@ test("UX02/05/19–23/35: navigation preserves a valid preview, changes revoke i
   await button(page, "A4 Kapitalentwicklung").click();
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
   await button(page, "A1 Fördercheck").click();
-  await input(page, "Für welches Jahr möchten Sie erstmals einzahlen?").fill("2028");
+  await input(page, "Erstes Beitragsjahr").fill("2028");
   await button(page, "A4 Kapitalentwicklung").click();
   await expect(page.getByRole("status").filter({ hasText: "Vorschau ist veraltet" })).toBeVisible();
   await expect(page.getByTestId("customer-end-value")).toHaveCount(0);
@@ -208,13 +206,11 @@ test("UX02/05/19–23/35: navigation preserves a valid preview, changes revoke i
 test("UX05/22: A1 contract and child changes revoke dependent evidence and the preview with a manual grant", async ({ page }) => {
   await entry(page);
   await button(page, "Neue Altersvorsorge planen").click();
-  await button(page, "Meine Voraussetzungen prüfen").click();
-  await page.getByRole("button", { name: /Bestehende Vorsorge und Kinder$/ }).click();
-  const group = (name: RegExp) => page.getByRole("group", { name });
-  await group(/bereits einen Riester-Vertrag/).getByRole("radio", { name: "Nein", exact: true }).check();
-  await group(/aktuell Kindergeld/).getByRole("radio", { name: "Nein", exact: true }).check();
+  await input(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
+  const childBenefit = input(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?");
+  await childBenefit.selectOption("no");
   await button(page, "Weiter zum eigenen Sparplan").click();
-  await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
+  await openGrantEvidence(page);
   await input(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
   await input(page, "Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed");
   await input(page, "Geprüfte Förderregelung").selectOption("new_confirmed");
@@ -232,9 +228,9 @@ test("UX05/22: A1 contract and child changes revoke dependent evidence and the p
   await runNeutral(page);
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
   await button(page, "A1 Fördercheck").click();
-  await group(/aktuell Kindergeld/).getByRole("radio", { name: "Ja", exact: true }).check();
+  await childBenefit.selectOption("yes");
   await button(page, "A2 Sparen & Förderung").click();
-  await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
+  await openGrantEvidence(page);
   await expect(input(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("direct_confirmed");
   await expect(contribution).toBeChecked();
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
@@ -242,9 +238,9 @@ test("UX05/22: A1 contract and child changes revoke dependent evidence and the p
   await expect(page.getByTestId("scenario-line")).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Vorschau ist veraltet" })).toBeVisible();
   await button(page, "A1 Fördercheck").click();
-  await group(/bereits einen Riester-Vertrag/).getByRole("radio", { name: "Ja", exact: true }).check();
+  await page.getByLabel(/Ich plane im selben Jahr Förderung/).check();
   await button(page, "A2 Sparen & Förderung").click();
-  await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
+  await openGrantEvidence(page);
   await expect(input(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("direct_confirmed");
   await expect(input(page, "Geprüfte Vertragszuordnung")).toHaveValue("unconfirmed");
   await expect(contribution).not.toBeChecked();

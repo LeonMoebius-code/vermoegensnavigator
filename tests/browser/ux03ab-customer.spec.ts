@@ -1,9 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import { gzipSync } from "node:zlib";
-import { clearNeutralReturns, enterStep, runNeutral } from "./ap04b-ux2-helpers";
+import { clearNeutralReturns, enterStep, openGrantEvidence, runNeutral } from "./ap04b-ux2-helpers";
 const label = (p: Page, name: string) => p.getByLabel(name, { exact: true });
-async function enter(p: Page) { await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click(); await p.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click(); await p.getByRole("button", { name: "Meine Voraussetzungen prüfen", exact: true }).click(); await p.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click(); }
-async function advisor(p: Page) { if (!await label(p, "Wurde Ihre Förderberechtigung bereits geklärt?").isVisible()) await p.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click(); }
+async function enter(p: Page) { await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click(); await p.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click(); await p.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click(); }
 async function zero(p: Page) {
   await label(p, "Ab wann möchten Sie sparen?").fill("2027-10");
   await label(p, "Bis wann möchten Sie sparen?").fill("2027-12");
@@ -16,11 +15,11 @@ test("UX03 U1: payment questions and annual optimizer after guided entry, no che
   await expect(inputs.locator("input:not([type=range]):visible, select:visible")).toHaveCount(4);
   await expect(inputs.getByRole("slider", { name: "Monatsrate einstellen" })).toBeVisible();
   await expect(page.locator(".retirement-customer input[type=checkbox]:visible")).toHaveCount(0);
-  await expect(page.getByTestId("customer-grant-status")).toHaveText("Gemeinsam prüfen");
+  await expect(page.getByTestId("funding-from-a1")).toContainText("Ihre Zulagen sind noch offen");
   await runNeutral(page);
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
   await expect(page.locator(".retirement-result")).toBeFocused();
-  await enterStep(page, "A2"); await advisor(page); await label(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
+  await enterStep(page, "A2"); await openGrantEvidence(page); await label(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
   await enterStep(page, "A4");
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
@@ -43,19 +42,19 @@ test("UX03 one central rate, October first year, no annualisation or stale resul
 });
 
 test("UX03 U2: two unassigned children do not block independent capital", async ({ page }) => {
-  await enter(page); await advisor(page); await label(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("yes");
-  await advisor(page);
+  await enter(page); await openGrantEvidence(page); await label(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("yes");
+  await openGrantEvidence(page);
   await page.getByRole("button", { name: "Kind zur Prüfung hinzufügen" }).click(); await page.getByRole("button", { name: "Kind zur Prüfung hinzufügen" }).click();
   await runNeutral(page); await expect(page.getByTestId("scenario-line")).toHaveCount(3);
-  await enterStep(page, "A2"); await advisor(page); await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
+  await enterStep(page, "A2"); await openGrantEvidence(page); await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
   await expect(page.getByLabel("Kind 2: Förderfähigkeit und Zuordnung", { exact: true })).toHaveValue("assignment_unconfirmed");
 });
 
 test("UX03 customer Yes never confirms a grant; advisor evidence required and revoked", async ({ page }) => {
-  await enter(page); await advisor(page); await label(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
-  await advisor(page); await label(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
+  await enter(page); await openGrantEvidence(page); await label(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
+  await openGrantEvidence(page); await label(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
-  await advisor(page);
+  await openGrantEvidence(page);
   await label(page, "Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed"); await label(page, "Geprüfte Förderregelung").selectOption("new_confirmed"); await label(page, "Geprüfte Vertragszuordnung").selectOption("single_eligible_confirmed");
   await label(page, "Für Person und Jahr geprüft: keine einzubeziehenden Kinder").check();
   await label(page, "Den geplanten Jahres-Eigenbeitrag für Person, Vertrag und Jahr fachlich als förderfähig geprüft").check();
@@ -70,14 +69,14 @@ test("UX03 customer Yes never confirms a grant; advisor evidence required and re
 
 test("UX03 malformed amount: local error, keyboard focus, other inputs survive", async ({ page }) => {
   await enter(page); await enterStep(page, "A1");
-  await label(page, "In welchem Jahr sind Sie geboren? (optional)").fill("2004");
+  await label(page, "Geburtsjahr (optional)").fill("2004");
   await enterStep(page, "A2");
   await label(page, "Wie viel möchten Sie monatlich einzahlen?").fill("-1");
   await page.getByRole("button", { name: "Weiter zum Produktvergleich", exact: true }).click();
   await expect(label(page, "Wie viel möchten Sie monatlich einzahlen?")).toBeFocused();
   await expect(label(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveAttribute("aria-invalid", "true");
   await enterStep(page, "A1");
-  await expect(label(page, "In welchem Jahr sind Sie geboren? (optional)")).toHaveValue("2004");
+  await expect(label(page, "Geburtsjahr (optional)")).toHaveValue("2004");
 });
 
 test("UX03 manual grant remains an explicit single hypothesis with local confirmation", async ({ page }) => {
