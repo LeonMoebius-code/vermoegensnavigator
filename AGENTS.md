@@ -107,10 +107,12 @@ Für GOV-05 gilt die [Übergangsgrenze](docs/project/OPERATING_MODEL.md#gov-05-�
 Erst nach zwei vollständigen unabhängigen GO zum selben finalen Stand, Leons
 gesonderter Integrationsfreigabe und verifiziertem Merge gelten D-22 bis D-24.
 Dann umfasst der konkret autorisierte Featuretransport gebundene Fast-forward-
-Korrekturen, der PR-Abschluss prüft vier vollständige Browser-Shards und die
+Korrekturen, der PR-Abschluss prüft alle vollständigen Browser-Shards und die
 Reviews können nach HOLD eigene belegbar gültige Teilnachweise übernehmen.
 Für GOV-05 selbst gelten die bisherigen vollständigen Review-Anforderungen.
 [Transport, CI und Abnahme](docs/project/GOV05_TRANSPORT_CI_REVIEW.md).
+[GOV-06](docs/project/GOV06_BROWSER_SHARDS.md) beschreibt die vorgeschlagene
+Laufzeitverteilung und ihre gesonderte Integrationsgrenze.
 
 Optionaler **Audit/Monitoring-Agent** liest ausschließlich; er implementiert,
 priorisiert und autorisiert keine Folgearbeiten. Es gilt der

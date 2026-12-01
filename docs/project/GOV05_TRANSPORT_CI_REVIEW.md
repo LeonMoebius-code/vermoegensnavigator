@@ -31,6 +31,9 @@ gelten die bisherigen vollständigen unabhängigen Doppelreviews.
 
 ## D-23 · Vollständige PR-Prüfung
 
+Die Tabelle beschreibt den GOV-05-Stand. [GOV-06](GOV06_BROWSER_SHARDS.md)
+führt die Browserplanung nach gesonderter Integration fort.
+
 | Job | Verbindliche Prüfung |
 | --- | --- |
 | Build, Browserinventar und R1 | Ein Pages-Build auf dem synthetischen PR-Merge. R1 prüft die versiegelten Buildbytes und führt die vollständigen Operationalregressionen mit Wegwerfkopien aus. Playwright liefert das vollständige Inventar und vier Zuordnungen. Ein Run-/Attempt-Artefakt enthält Build und Plan. |

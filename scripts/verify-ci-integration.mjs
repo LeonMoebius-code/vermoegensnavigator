@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildBinding, prepareBuild, readPlan, shards, useBuild, validateReport } from './ci-browser-shards.mjs';
+import { buildBinding, prepareBuild, readPlan, runShard, shardCases, shards, useBuild, validateReport } from './ci-browser-shards.mjs';
 import { json, site, writeJson } from './release-artifact.mjs';
 import { inspectCheckout, verifyIdentity } from './verify-ci-checkout-identity.mjs';
 
@@ -38,12 +38,18 @@ export const requiredSteps = {
     browser: 'Browser-Shard ausführen',
     build_after: 'Buildbytes nach Browserprüfung bestätigen',
   },
+  integration: {
+    checkout: common.checkout,
+    needs: 'Erfolgreiche Pflichtjobs voraussetzen',
+    download: 'Build dieses PR-Versuchs laden',
+    shard_download: 'Browsernachweise dieses PR-Versuchs laden',
+  },
 };
 const shardUpload = 'Browsernachweis bereitstellen';
 const jobName = {
   build: 'Build, Browserinventar und R1',
   core: 'Fachtests und Typecheck',
-  browser: shard => 'Browser-Shard ' + shard + '/4',
+  browser: shard => 'Browser-Shard ' + shard + '/' + shards.length,
 };
 
 export function assertSteps(role, steps) {
@@ -90,6 +96,8 @@ export function assertJobResults(jobs, identity) {
     ...shards.map(shard => ['browser', jobName.browser(shard)]),
   ];
   assert.ok(Array.isArray(jobs), 'Missing Actions job data');
+  assert.equal(jobs.filter(job => job.name.startsWith('Browser-Shard ')).length,
+    shards.length, 'Wrong number of Actions browser jobs');
   const ids = new Set();
   for (const [role, name] of expected) {
     const matching = jobs.filter(job => job.name === name);
@@ -206,6 +214,7 @@ export async function run(mode, env = process.env, cwd = process.cwd()) {
   }
   if (mode === 'gate') {
     assert.equal(role, 'integration', 'Unexpected job for final gate');
+    assertSteps(role, JSON.parse(env.GOV05_STEP_RESULTS));
     const needs = JSON.parse(env.GOV05_NEEDS);
     assertNeeds(needs);
     assertJobResults(await actionsJobs(identity, env), identity);
@@ -234,7 +243,7 @@ export async function run(mode, env = process.env, cwd = process.cwd()) {
     assert.equal(role, 'build', 'Unexpected job for build preparation');
     return prepareBuild(identity, directory);
   }
-  if (role === 'browser' && ['use-build', 'check-build', 'receipt'].includes(mode)) {
+  if (role === 'browser' && ['use-build', 'browser', 'check-build', 'receipt'].includes(mode)) {
     const buildReceipt = JSON.parse(env.GOV05_BUILD_RECEIPT || 'null');
     const binding = assertBuildReceipt(buildReceipt, identity);
     if (mode === 'use-build') return useBuild(buildDirectory, buildReceipt.identity, binding);
@@ -242,8 +251,9 @@ export async function run(mode, env = process.env, cwd = process.cwd()) {
     if (mode === 'check-build') return plan;
     const shard = Number(env.GOV05_SHARD);
     assert.ok(shards.includes(shard) && env.GOV05_SHARD === String(shard), 'Unexpected shard number');
-    const ids = new Set(plan.inventory.shardIds[shard - 1]);
-    const passed = validateReport(plan.inventory.cases.filter(test => ids.has(test.id)), json(browserReport));
+    const cases = shardCases(plan.inventory, shard);
+    if (mode === 'browser') return runShard(cases, directory, cwd, env);
+    const passed = validateReport(cases, json(browserReport));
     const steps = assertSteps(role, JSON.parse(env.GOV05_STEP_RESULTS));
     checkCurrentRefs(identity, cwd);
     const receipt = { schema: 1, identity, steps, binding, shard, total: shards.length, passed };
