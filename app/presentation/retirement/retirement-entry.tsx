@@ -174,7 +174,11 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     const next = { ...(newYear ? emptyRetirementAnswers() : prior), [key]: value };
     if (key === "employment") {
       next.occupationalCondition = ""; next.under67 = ""; next.household = ""; next.partner = ""; next.partnerContribution = "";
+      if (value === next.additionalEmployment) {
+        next.additionalEmployment = ""; next.additionalCondition = ""; next.additionalUnder67 = "";
+      }
     }
+    if (key === "additionalEmployment") { next.additionalCondition = ""; next.additionalUnder67 = ""; }
     if (key === "household") { next.partner = ""; next.assignedChildren = ""; }
     if (key === "household" || key === "partner") next.partnerContribution = "";
     if (key === "childBenefit") next.assignedChildren = "";
@@ -196,7 +200,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   };
   const changeBirth = (value: string) => {
     if (currentPlan.current.birthYear === value) return;
-    storeAnswers({ ...currentAnswers.current, birthdayAfterJanuaryFirst: "", under67: "" });
+    storeAnswers({ ...currentAnswers.current, birthdayAfterJanuaryFirst: "", under67: "", additionalUnder67: "" });
     updatePlan(p => {
       const validityChanged = validBirthYear(p.birthYear, p.capital.start) !== validBirthYear(value, p.capital.start);
       return changeSituation(p, { ...p, birthYear: value, evidence: changeYear(p.evidence, p.evidence.year) }, validityChanged);

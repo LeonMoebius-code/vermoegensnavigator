@@ -6,6 +6,7 @@ const yearLabel = "Erstes Beitragsjahr";
 const birthLabel = "Geburtsjahr (optional)";
 const status = (page: Page) => page.getByTestId("funding-orientation");
 const job = (page: Page) => retirementInput(page, "Berufsgruppe im Beitragsjahr");
+const additionalJob = (page: Page) => retirementInput(page, "Weitere förderrelevante Situation im Beitragsjahr");
 const next = (page: Page) => retirementButton(page, "Weiter zum eigenen Sparplan");
 
 async function enter(page: Page) {
@@ -41,6 +42,7 @@ test("A1 direct to A2: child assignment and one-time bonus update with the real 
   await retirementInput(page, birthLabel).fill("2004");
   await job(page).selectOption("employee");
   await expect(status(page)).toHaveText("Sie sind unmittelbar zulagenberechtigt");
+  await expect(additionalJob(page)).toHaveCount(0);
   await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
   await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("1");
   await retirementInput(page, "Haben Sie den einmaligen Berufseinsteigerbonus bereits erhalten?").selectOption("no");
@@ -73,6 +75,7 @@ test("A1 direct to A2: child assignment and one-time bonus update with the real 
 test("A1 indirect: actual partner contribution drives both components, old partner plan excludes new grant", async ({ page }) => {
   await enter(page);
   await job(page).selectOption("minijob_exempt");
+  await additionalJob(page).selectOption("none");
   const household = page.getByLabel(/Leben Sie in einer Ehe/);
   const partner = page.getByLabel(/Ist Ihre Partnerin oder Ihr Partner unmittelbar/);
   await expect(partner).toHaveCount(0);
@@ -96,6 +99,43 @@ test("A1 indirect: actual partner contribution drives both components, old partn
   await expect(page.getByTestId("total-grant")).toHaveText("0,00 €");
 });
 
+for (const year of ["2027", "2028"]) test(`A1 ${year}: pension-exempt Minijob and child-rearing take precedence over partner funding`, async ({ page }) => {
+  await enter(page);
+  await retirementInput(page, yearLabel).fill(year);
+  await retirementInput(page, birthLabel).fill("1985");
+  await job(page).selectOption("minijob_exempt");
+  const household = page.getByLabel(/Leben Sie in einer Ehe/);
+  const partner = page.getByLabel(/Ist Ihre Partnerin oder Ihr Partner unmittelbar/);
+  await expect(status(page)).toHaveText("Ihre Zulagenberechtigung ist noch offen");
+  await expect(household).toHaveCount(0);
+  await additionalJob(page).selectOption("none");
+  await household.selectOption("yes");
+  await partner.selectOption("new");
+  await page.getByLabel(/Förderfähiger Jahresbeitrag Ihrer Partnerin/).fill("360");
+  await expect(status(page)).toHaveText("Sie sind mittelbar zulagenberechtigt");
+  await additionalJob(page).selectOption("other");
+  await expect(status(page)).toHaveText("Ihre Zulagenberechtigung ist noch offen");
+  await expect(household).toHaveCount(0);
+  await next(page).click();
+  await expect(page.getByTestId("total-grant")).toHaveCount(0);
+  await enterStep(page, "A1");
+  await additionalJob(page).selectOption("care");
+  await expect(job(page)).toHaveValue("minijob_exempt");
+  await expect(status(page)).toHaveText("Sie sind unmittelbar zulagenberechtigt");
+  await expect(partner).toHaveCount(0);
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
+  await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("1");
+  await next(page).click();
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("390,00 €");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 €");
+  await expect(page.getByTestId("total-grant")).toHaveText("690,00 €");
+  await enterStep(page, "A1");
+  await retirementInput(page, yearLabel).fill(year === "2027" ? "2028" : "2027");
+  await job(page).selectOption("minijob_exempt");
+  await expect(additionalJob(page)).toHaveValue("");
+  await expect(status(page)).toHaveText("Ihre Zulagenberechtigung ist noch offen");
+});
+
 test("A1 occupational conditions are local and follow the current choice", async ({ page }) => {
   await enter(page);
   await job(page).selectOption("civil");
@@ -105,6 +145,10 @@ test("A1 occupational conditions are local and follow the current choice", async
   await consent.selectOption("yes");
   await expect(status(page)).toHaveText("Sie sind unmittelbar zulagenberechtigt");
   await consent.selectOption("no");
+  await additionalJob(page).selectOption("care");
+  await expect(status(page)).toHaveText("Sie sind unmittelbar zulagenberechtigt");
+  await expect(page.getByLabel(/Leben Sie in einer Ehe/)).toHaveCount(0);
+  await additionalJob(page).selectOption("none");
   await page.getByLabel(/Leben Sie in einer Ehe/).selectOption("no");
   await expect(status(page)).toHaveText("Sie sind nicht zulagenberechtigt");
   await job(page).selectOption("self");
@@ -155,6 +199,7 @@ for (const width of [375, 768, 1280]) test(`A1 local follow-ups reflow at ${widt
   await expect(retirementInput(page, birthLabel)).toBeFocused();
   await job(page).selectOption("civil");
   await page.getByLabel(/Liegt die Einwilligung/).selectOption("no");
+  await additionalJob(page).selectOption("none");
   await page.getByLabel(/Leben Sie in einer Ehe/).selectOption("yes");
   await page.getByLabel(/Ist Ihre Partnerin oder Ihr Partner unmittelbar/).selectOption("new");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

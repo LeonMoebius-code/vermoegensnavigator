@@ -30,14 +30,39 @@ test("A1 bonus uses January 1, prior receipt, legal age and the full minimum con
   expect(modeledFunding(eligible, 12001, null)).toEqual({ base: null, child: 0, bonus: 20000, total: null });
   expect(modeledFunding(eligible, 684001, null)).toBeNull();
   expect(fundingCheck({ ...a, priorBonus: "yes" }, "2004", "2027").bonusCents).toBe(0);
-  const foreign = { ...a, employment: "foreign", occupationalCondition: "yes", household: "no" } as const;
+  const foreign = { ...a, employment: "foreign", occupationalCondition: "yes", additionalEmployment: "none", household: "no" } as const;
   expect(fundingCheck(foreign, "1980", "2027").status).toBe("ineligible");
   expect(fundingCheck({ ...foreign, year: "2028" }, "1980", "2028").status).toBe("direct");
-  const self = { ...a, employment: "self", occupationalCondition: "yes" } as const;
+  const self = { ...a, employment: "self", occupationalCondition: "yes", additionalEmployment: "none" } as const;
   expect(fundingCheck(self, "2004", "2027").bonusCents).toBe(0);
   expect(fundingCheck(self, "1960", "2027").status).toBe("open");
   expect(fundingCheck({ ...self, under67: "yes" }, "1960", "2027").status).toBe("direct");
   expect(fundingCheck(self, "1959", "2027").needsHousehold).toBe(true);
+});
+
+test("A1 combines a failed civil basis with an independent insured activity and computes the bonus once", () => {
+  const civil = { ...emptyRetirementAnswers(), year: "2027", employment: "civil", occupationalCondition: "no",
+    childBenefit: "no", priorBonus: "no", household: "yes", partner: "new" } as const;
+  expect(fundingCheck(civil, "2004", "2027")).toMatchObject({ status: "open", needsHousehold: false });
+  expect(fundingCheck({ ...civil, additionalEmployment: "none" }, "2004", "2027").status).toBe("indirect");
+  const insured = { ...civil, additionalEmployment: "care" } as const;
+  expect(fundingCheck(insured, "2004", "2027")).toMatchObject({ status: "direct", needsHousehold: false });
+  const both = fundingCheck({ ...insured, occupationalCondition: "yes" }, "2004", "2027");
+  expect(both).toMatchObject({ status: "direct", needsAdditional: false, bonusCents: 20000 });
+  expect(modeledFunding(both, 12000, 36000)).toEqual({ base: 6000, child: 0, bonus: 20000, total: 26000 });
+});
+
+test("A1 keeps conditional parallel grounds open and uses a qualifying insured basis for the young self-employed", () => {
+  const exempt = { ...emptyRetirementAnswers(), year: "2027", employment: "minijob_exempt",
+    additionalEmployment: "civil", household: "no" } as const;
+  expect(fundingCheck(exempt, "1985", "2027").status).toBe("open");
+  expect(fundingCheck({ ...exempt, additionalCondition: "no" }, "1985", "2027").status).toBe("ineligible");
+  expect(fundingCheck({ ...exempt, additionalCondition: "yes" }, "1985", "2027").status).toBe("direct");
+  const self = { ...emptyRetirementAnswers(), year: "2027", employment: "self", occupationalCondition: "yes", priorBonus: "no" } as const;
+  expect(fundingCheck(self, "2004", "2027")).toMatchObject({ status: "direct", needsAdditional: true, bonusCents: null });
+  expect(fundingCheck({ ...self, additionalEmployment: "none" }, "2004", "2027").bonusCents).toBe(0);
+  expect(fundingCheck({ ...self, additionalEmployment: "employee" }, "2004", "2027").bonusCents).toBe(20000);
+  expect(fundingCheck(self, "1985", "2027")).toMatchObject({ needsAdditional: false, bonusCents: 0 });
 });
 
 for (const key of Object.keys(emptyRetirementAnswers()) as (keyof RetirementAnswers)[]) test(`UX1 invalidation ${key}: revoke only documented dependent evidence`, () => {

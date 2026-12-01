@@ -68,6 +68,20 @@ const partnerChoices = [
   ["none", "Nein"], ["unknown", "Noch offen"],
 ] as const;
 
+const additionalEmploymentOptions = [
+  ["none", "Keine weitere Situation"],
+  ...employmentGroups[1][1].filter(([value]) => value !== "none" && value !== "other"),
+  ...employmentGroups[0][1].filter(([value]) => value !== "minijob_exempt"),
+  ["other", "Noch offen"],
+] as const;
+const under67Question = "Sind Sie während der betreffenden Tätigkeit oder Leistung im Beitragsjahr noch unter 67?";
+
+function occupationalHint(employment: RetirementAnswers["employment"]) {
+  if (employment === "care_pending") return "Ja gilt, wenn für das Kind bei Ihnen oder Ihrem Ehepartner Kindergeld festgesetzt ist und der Antrag auf Kindererziehungszeiten noch fehlt oder offen ist. Das Kind muss im Beitragsjahr unter vier Jahre alt sein (bei Geburtstag am 1. Januar unter fünf). Stellen Sie den Antrag spätestens am Tag nach seinem vierten Geburtstag.";
+  if (employment === "disability") return "Bei einer Dienstunfähigkeitsversorgung muss auch die erforderliche Einwilligung zur Datenübermittlung vorliegen.";
+  return undefined;
+}
+
 export function RetirementQuestions({ answers: a, check, plan, change, birth, next, riester, yearFocus }: {
   answers: RetirementAnswers; check: FundingCheck; plan: CustomerPlan;
   change: <K extends keyof RetirementAnswers>(key: K, value: RetirementAnswers[K]) => void;
@@ -94,7 +108,8 @@ export function RetirementQuestions({ answers: a, check, plan, change, birth, ne
       {hint && <small id={id(key + "-hint")}>{hint}</small>}
     </div>;
   }
-  const occupational = a.employment === "foreign" && a.year === "2027" ? undefined : occupationalQuestion(a.employment);
+  const occupational = occupationalQuestion(a.employment, a.year);
+  const additional = occupationalQuestion(a.additionalEmployment, a.year);
   const partnerError = a.partnerContribution !== "" && parseEuroCents(a.partnerContribution) === null;
   const childError = a.assignedChildren !== "" && !/^\d{1,2}$/.test(a.assignedChildren);
   return <form className="panel avd-check-sheet" aria-label="Fördercheck" noValidate onSubmit={event => {
@@ -132,12 +147,16 @@ export function RetirementQuestions({ answers: a, check, plan, change, birth, ne
           </optgroup>)}
         </select>
       </div>
-      {check.rule && (occupational || check.needsHousehold) && <div className="avd-a1-followup">
-        {occupational && select("occupationalCondition", occupational, yesNo, a.employment === "care_pending"
-          ? "Ja gilt, wenn für das Kind bei Ihnen oder Ihrem Ehepartner Kindergeld festgesetzt ist und der Antrag auf Kindererziehungszeiten noch fehlt oder offen ist. Das Kind muss im Beitragsjahr unter vier Jahre alt sein (bei Geburtstag am 1. Januar unter fünf). Stellen Sie den Antrag spätestens am Tag nach seinem vierten Geburtstag."
-          : a.employment === "disability" ? "Bei einer Dienstunfähigkeitsversorgung muss auch die erforderliche Einwilligung zur Datenübermittlung vorliegen."
-          : undefined)}
-        {check.needsUnder67 && select("under67", "Sind Sie während der betreffenden Tätigkeit oder Leistung im Beitragsjahr noch unter 67?", yesNo)}
+      {check.rule && (occupational || check.needsAdditional || check.needsHousehold) && <div className="avd-a1-followup">
+        {occupational && select("occupationalCondition", occupational, yesNo, occupationalHint(a.employment))}
+        {check.needsUnder67 && select("under67", under67Question, yesNo)}
+        {check.needsAdditional && <>
+          {select("additionalEmployment", "Weitere förderrelevante Situation im Beitragsjahr",
+            additionalEmploymentOptions.filter(([value]) => value !== a.employment && (a.year !== "2027" || value !== "foreign")),
+            "Dazu zählen zum Beispiel anerkannte Kindererziehungszeiten oder rentenversicherungspflichtige Pflege.")}
+          {additional && select("additionalCondition", additional, yesNo, occupationalHint(a.additionalEmployment))}
+          {check.needsAdditionalUnder67 && select("additionalUnder67", "Sind Sie während der zusätzlichen Tätigkeit oder Leistung im Beitragsjahr noch unter 67?", yesNo)}
+        </>}
         {check.needsHousehold && select("household", "Leben Sie in einer Ehe oder eingetragenen Partnerschaft und wohnen beide in der EU oder im EWR?", yesNo,
           "Wählen Sie Ja, wenn Sie nicht dauerhaft getrennt leben. Beim deutschen öffentlichen Dienst im Ausland gilt die Wohnsitzvoraussetzung unter den Bedingungen des § 1 Abs. 2 EStG nicht.")}
         {check.needsPartner && select("partner", "Ist Ihre Partnerin oder Ihr Partner unmittelbar zulagenberechtigt?", partnerChoices)}
