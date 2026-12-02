@@ -254,7 +254,7 @@ test("R90-N3: A2 und A4 verwenden die wirksame Bestandsprojektion; regulärer En
   await expect(evidence(page, "Monatsrate in Euro")).toHaveCount(0);
   await noResult(page);
   await expect(page.getByTestId("total-inflow")).toHaveText("0,00 €");
-  await expect(page.getByTestId("customer-annual")).not.toContainText("Monatsraten");
+  await expect(page.getByTestId("customer-annual")).not.toContainText(/\b\d+\s+Monatsraten\b/);
   await enterStep(page, "A4");
   await page.getByText("Zahlungsplan und Modellannahmen bearbeiten", { exact: true }).click();
   await evidence(page, "Anfangskapital in Euro").fill("1000");

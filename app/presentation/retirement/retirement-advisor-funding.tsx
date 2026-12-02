@@ -101,7 +101,7 @@ export function RetirementAdvisorFunding({ plan, change, fundingSelection = null
     <details className="retirement-customer-details">
       <summary>Beraterprüfung: Förderung und Sonderfälle</summary>
       <div className="retirement-form">
-        <p>Hier dokumentieren Sie die fachliche Prüfung von Berechtigung, Vertrag und Kinderzuordnung für {year}.</p>
+        <p>Beruf, Familienstand und Geburtsjahr ersetzen keine fachliche Prüfung von Berechtigung, Vertrag und Kinderzuordnung für {year}.</p>
         <label htmlFor={id("funding")}>Wurde Ihre Förderberechtigung bereits geklärt?</label>
         <select id={id("funding")} value={plan.funding} onChange={e => updateFunding(e.target.value as CustomerPlan["funding"])}>
           <option value="open">Noch nicht</option><option value="checked">Ja – gesonderte Prüfung erforderlich</option><option value="special">Unklarer Sonderfall</option>
