@@ -67,12 +67,13 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
   const canPlanGoals = !dossier && !holdings && !draftOnly;
   const canOfferFundingTargets = firstCheck?.eligible && !firstCheck.otherContract && isNewContract && canPlanGoals;
   const direct = canOfferFundingTargets && firstCheck?.status === "direct";
+  const reviewedChildren = plan.evidence.children.filter(child => !child.removedFromReview);
   const reviewedChild = canPlanGoals && isNewContract && firstCheck?.status === "open"
     && answers.childBenefit !== "no" && plan.funding === "checked" && plan.children === "yes"
     && plan.evidence.year === Number(year) && plan.evidence.entitlement === "direct_confirmed"
     && plan.evidence.regime === "new_confirmed" && plan.evidence.contract === "single_eligible_confirmed"
-    && plan.evidence.childrenStatus === "assigned_confirmed" && plan.evidence.children.length > 0
-    && plan.evidence.children.every(child => child.status === "eligible_assigned_confirmed");
+    && plan.evidence.childrenStatus === "assigned_confirmed" && reviewedChildren.length > 0
+    && reviewedChildren.every(child => child.status === "eligible_assigned_confirmed");
   const goals = [
     ...(canOfferFundingTargets ? [[minimum, "Mindestbeitrag"]] as const : []),
     ...(!first?.childAssignmentConflict && (direct && first && first.childIds.length > 0 || reviewedChild) ? [[fullChild, "Kinderzulage voll"]] as const : []),

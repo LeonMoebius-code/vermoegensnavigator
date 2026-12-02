@@ -1,17 +1,17 @@
 import { useId, useState } from "react";
 import { directGrantRuleContext } from "../../domain/retirement/direct-grant-rules";
-import { euro, invalidateGrantChildren, invalidateGrantReview, type GrantDraft } from "./direct-grant-adapter";
+import { euro, hasAssignmentConflict, invalidateGrantChildren, invalidateGrantReview, type GrantDraft } from "./direct-grant-adapter";
 import { conditionalBaseGrant, customerGrant, paymentYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { DEFAULT_TIMELINE_DRAFT, type TimelineDraft } from "./premium-timeline";
 import { deriveFunding, claimVersion } from "../../domain/retirement/premium-funding";
 import { boundFundingRegister, currentBoundFunding, type effectiveOwnPayments, type timedPaymentBasis, type BoundFundingEvidence } from "./premium-plan-adapter";
 
 export function RetirementAdvisorFunding({ plan, change, fundingSelection = null, chooseFunding, timing = DEFAULT_TIMELINE_DRAFT,
-  boundFunding = null, basis, own, modeled = false, childAnswerKnown = false }: {
+  boundFunding = null, basis, own, modeled = false, childAnswerKnown = false, modeledChildCount = null }: {
   plan: CustomerPlan; change: ChangeCustomerPlan;
   fundingSelection?: string | null; chooseFunding?: (month: string | null) => boolean;
   timing?: TimelineDraft; boundFunding?: BoundFundingEvidence | null;
-  basis: ReturnType<typeof timedPaymentBasis>; own?: ReturnType<typeof effectiveOwnPayments> | null; modeled?: boolean; childAnswerKnown?: boolean;
+  basis: ReturnType<typeof timedPaymentBasis>; own?: ReturnType<typeof effectiveOwnPayments> | null; modeled?: boolean; childAnswerKnown?: boolean; modeledChildCount?: number | null;
 }) {
   const prefix = useId();
   const [modelBooking, setModelBooking] = useState<string | null>(fundingSelection);
@@ -51,24 +51,38 @@ export function RetirementAdvisorFunding({ plan, change, fundingSelection = null
     && current.evidence.regime === plan.evidence.regime && current.evidence.contract === plan.evidence.contract;
   const updateChild = (id: string, status: GrantDraft["children"][number]["status"]) => change(current => {
     const child = current.evidence.children.find(c => c.id === id);
-    if (current.children !== "yes" || !child || child.status === status) return current;
+    if (current.children !== "yes" || !child || child.removedFromReview || child.status === status) return current;
     if (status === "eligible_assigned_confirmed" && (!sameChildContext(current)
       || child.status !== plan.evidence.children.find(c => c.id === id)?.status)) return current;
     const assignmentConflict = status === "conflicting_assignment"
-      || status !== "eligible_assigned_confirmed" && (child.status === "conflicting_assignment" || child.assignmentConflict);
+      || status !== "eligible_assigned_confirmed" && hasAssignmentConflict(child);
     return { ...current, evidence: { ...current.evidence,
       childrenStatus: current.evidence.childrenStatus === "conflicting" ? "conflicting" : "assigned_confirmed",
       children: current.evidence.children.map(c => c.id === id ? { id, status, ...(assignmentConflict ? { assignmentConflict: true } : {}) } : c) } };
   });
-  const removeChild = (id: string) => change(current => ({ ...current, evidence: {
-    ...current.evidence, children: current.evidence.children.filter(c => c.id !== id),
-  } }));
+  const removeChild = (id: string) => change(current => {
+    const { children } = current.evidence;
+    const position = children.findIndex(child => child.id === id && !child.removedFromReview);
+    if (position === -1) return current;
+    // Keep the affected positions stable until their assignments are resolved.
+    const retainPosition = children.slice(position).some(hasAssignmentConflict);
+    return { ...current, evidence: { ...current.evidence, children: retainPosition
+      ? children.map((child, index) => index === position ? { ...child, removedFromReview: { modeledChildCount } } : child)
+      : children.filter(child => child.id !== id) } };
+  });
   const addChild = () => {
     const id = crypto.randomUUID();
-    change(current => current.children !== "yes" ? current : {
-      ...current, evidence: { ...current.evidence,
-        childrenStatus: current.evidence.childrenStatus === "conflicting" ? "conflicting" : "assigned_confirmed",
-        children: [...current.evidence.children, { id, status: "assignment_unconfirmed" }] },
+    change(current => {
+      if (current.children !== "yes") return current;
+      const children = [...current.evidence.children];
+      const position = children.findIndex(child => child.removedFromReview);
+      const previouslyDisputed = position !== -1 && hasAssignmentConflict(children[position]!);
+      const child: GrantDraft["children"][number] = { id, status: "assignment_unconfirmed",
+        ...(previouslyDisputed ? { assignmentConflict: true } : {}) };
+      if (position === -1) children.push(child);
+      else children[position] = child;
+      return { ...current, evidence: { ...current.evidence, children,
+        childrenStatus: current.evidence.childrenStatus === "conflicting" ? "conflicting" : "assigned_confirmed" } };
     });
   };
   const { timeline, effective, issue } = basis;
@@ -121,7 +135,7 @@ export function RetirementAdvisorFunding({ plan, change, fundingSelection = null
         {legalSelect("contract", "Geprüfte Vertragszuordnung", [["unconfirmed", "Noch zu prüfen"], ["single_eligible_confirmed", "Genau ein zulässiger Vertrag fachlich bestätigt"], ["multiple", "Mehrere Verträge"], ["transition_unconfirmed", "Übergang offen"]])}
         {plan.children === "no" ? <label className="retirement-checkbox"><input type="checkbox" checked={plan.evidence.childrenStatus === "none_confirmed"}
           onChange={e => confirmNoChildren(e.target.checked)} />Für Person und Jahr geprüft: keine einzubeziehenden Kinder</label> : plan.children === "yes" ? <fieldset><legend>Kinder einzeln prüfen</legend>
-          {plan.evidence.children.map((child, i) => <div className="retirement-child" key={child.id}><label htmlFor={id(child.id)}>Kind {i + 1}: Förderfähigkeit und Zuordnung</label>
+          {plan.evidence.children.map((child, i) => !child.removedFromReview && <div className="retirement-child" key={child.id}><label htmlFor={id(child.id)}>Kind {i + 1}: Förderfähigkeit und Zuordnung</label>
             <select id={id(child.id)} value={child.status} onChange={e => updateChild(child.id, e.target.value as typeof child.status)}>
               <option value="assignment_unconfirmed">Noch zu prüfen</option><option value="eligible_assigned_confirmed">Für Person und Jahr fachlich bestätigt</option><option value="conflicting_assignment">Widersprüchliche Zuordnung</option><option value="eligibility_unconfirmed">Förderfähigkeit offen</option>
             </select><button type="button" onClick={() => removeChild(child.id)}>Kind {i + 1} entfernen</button>

@@ -265,3 +265,116 @@ test("A2 Polish HOLD: reviewed ineligibility blocks A1 assumptions across views 
   await enterStep(page, "A4");
   await expect(withFunding(page)).toContainText("1.580,00 €");
 });
+
+test("A2 Polish HOLD: deleting the disputed child keeps its share open until the same assignment is corrected", async ({ page }) => {
+  await directChildCase(page, 2, "2027-12");
+  await openGrantEvidence(page);
+  const add = retirementButton(page, "Kind zur Prüfung hinzufügen");
+  const child = (position: number) => retirementInput(page, `Kind ${position}: Förderfähigkeit und Zuordnung`);
+  const childGoal = goal(page, "Kinderzulage voll");
+  const assertDisputed = async () => {
+    await expect(childGoal).toHaveCount(0);
+    await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 € berechenbar · Rest offen");
+    await expect(page.getByTestId("a1-base-grant")).toHaveText("180,00 €");
+    await expect(page.getByTestId("a1-bonus")).toHaveText("200,00 €");
+    await expect(page.getByTestId("total-grant")).toHaveCount(0);
+  };
+
+  await add.click();
+  await add.click();
+  await child(1).selectOption("conflicting_assignment");
+  await child(2).selectOption("eligible_assigned_confirmed");
+  await retirementButton(page, "Kind 1 entfernen").click();
+  await assertDisputed();
+  await expect(child(1)).toHaveCount(0);
+  await expect(child(2)).toHaveValue("eligible_assigned_confirmed");
+  await retirementButton(page, "Kundenansicht").click();
+  await assertDisputed();
+
+  await enterStep(page, "A4");
+  await totalReturn(page).fill("0");
+  await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
+  await expect(knownCapital(page)).toContainText("1.040,00 €");
+  await expect(retirementButton(page, "Modellvergleich fixieren")).toHaveCount(0);
+
+  await retirementButton(page, "Förderplan in A2 bearbeiten").click();
+  await openGrantEvidence(page);
+  await add.click();
+  await expect(child(1)).toHaveValue("assignment_unconfirmed");
+  await assertDisputed();
+  await child(1).selectOption("eligible_assigned_confirmed");
+  await expect(childGoal).toBeVisible();
+  await retirementButton(page, "Kind 1 entfernen").click();
+  await expect(childGoal).toBeVisible();
+  await expect(page.getByTestId("total-inflow")).toHaveText("1.340,00 €");
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(childGoal).toBeVisible();
+  await enterStep(page, "A4");
+  await expect(withFunding(page).getByRole("cell").last()).toHaveText("1.340,00 €");
+  await expect(knownCapital(page)).toHaveCount(0);
+});
+
+test("A2 Polish HOLD: a deleted dispute follows its modeled child position and clears when it is outside the corrected scope", async ({ page }) => {
+  await directChildCase(page, 2, "2027-12");
+  await openGrantEvidence(page);
+  const add = retirementButton(page, "Kind zur Prüfung hinzufügen");
+  await add.click();
+  await add.click();
+  const second = retirementInput(page, "Kind 2: Förderfähigkeit und Zuordnung");
+  await second.selectOption("conflicting_assignment");
+  await second.selectOption("assignment_unconfirmed");
+  await retirementButton(page, "Kind 2 entfernen").click();
+  const childGoal = goal(page, "Kinderzulage voll");
+  const childGrant = page.getByTestId("a1-child-grant");
+  await expect(childGoal).toHaveCount(0);
+  await expect(childGrant).toHaveText("300,00 € berechenbar · Rest offen");
+  await retirementButton(page, "Kind 1 entfernen").click();
+  await expect(childGrant).toHaveText("300,00 € berechenbar · Rest offen");
+
+  await retirementButton(page, "Kundenansicht").click();
+  const setChildren = async (count: string) => {
+    await enterStep(page, "A1");
+    await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill(count);
+    await enterStep(page, "A2");
+  };
+  await setChildren("1");
+  await expect(childGoal).toBeVisible();
+  await expect(childGrant).toHaveText("300,00 €");
+  await expect(page.getByTestId("total-inflow")).toHaveText("1.040,00 €");
+  await enterStep(page, "A4");
+  await totalReturn(page).fill("0");
+  await expect(withFunding(page).getByRole("cell").last()).toHaveText("1.040,00 €");
+
+  await setChildren("2");
+  await expect(childGoal).toHaveCount(0);
+  await expect(childGrant).toHaveText("300,00 € berechenbar · Rest offen");
+  await setChildren("0");
+  await expect(childGoal).toHaveCount(0);
+  await expect(childGrant).toHaveText("0,00 €");
+  await expect(page.getByTestId("total-inflow")).toHaveText("740,00 €");
+});
+
+test("A2 Polish HOLD: deleting a disputed extra review row keeps the existing scope open", async ({ page }) => {
+  await directChildCase(page, 1, "2027-12");
+  await openGrantEvidence(page);
+  const add = retirementButton(page, "Kind zur Prüfung hinzufügen");
+  await add.click();
+  await add.click();
+  await retirementInput(page, "Kind 2: Förderfähigkeit und Zuordnung").selectOption("conflicting_assignment");
+  await retirementButton(page, "Kind 2 entfernen").click();
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(goal(page, "Kinderzulage voll")).toHaveCount(0);
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 € berechenbar · Rest offen");
+  await enterStep(page, "A4");
+  await totalReturn(page).fill("0");
+  await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
+  await expect(knownCapital(page)).toContainText("1.040,00 €");
+
+  await enterStep(page, "A1");
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("no");
+  await enterStep(page, "A2");
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("0,00 €");
+  await expect(page.getByTestId("total-inflow")).toHaveText("740,00 €");
+  await enterStep(page, "A4");
+  await expect(withFunding(page).getByRole("cell").last()).toHaveText("740,00 €");
+});

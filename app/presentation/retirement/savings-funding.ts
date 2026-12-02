@@ -1,7 +1,7 @@
 import { monthIndex } from "../../domain/retirement/premium-calendar";
 import type { Timeline } from "../../domain/retirement/premium-calendar";
 import type { Cashflow } from "../../domain/retirement/premium-contract";
-import { parseEuroCents, type GrantDraft } from "./direct-grant-adapter";
+import { hasAssignmentConflict, parseEuroCents, type GrantDraft } from "./direct-grant-adapter";
 import { fundingCheck, modeledFunding, type FundingCheck, type RetirementAnswers } from "./funding-check";
 
 export type SavingsFundingYear = ReturnType<typeof savingsFundingYears>[number];
@@ -17,8 +17,8 @@ export function savingsFundingYears(timeline: Timeline, payments: readonly Cashf
   const review = evidence.year === firstYear ? evidence : null;
   const eligibilityDenied = review?.entitlement === "ineligible" || review?.entitlementDenied === true;
   const allAssignmentsDisputed = review?.childrenStatus === "conflicting";
-  const disputedChildren = new Set(review?.children.flatMap((child, index) =>
-    child.status === "conflicting_assignment" || child.assignmentConflict ? [index + 1] : []));
+  const disputedPositions = review?.children.flatMap((child, index) =>
+    hasAssignmentConflict(child) ? [{ position: index + 1, removed: child.removedFromReview }] : []) ?? [];
   const annual = new Map<number, bigint>();
   for (const payment of payments) {
     const year = Math.floor(monthIndex(payment.month) / 12);
@@ -37,6 +37,11 @@ export function savingsFundingYears(timeline: Timeline, payments: readonly Cashf
       ? { ...modeledCheck, eligible: false, status: "ineligible", childCount: null }
       : modeledCheck;
     const childEndErrors = new Map<number, string>();
+    // A deleted review row still affects the model while its assignment remains possible.
+    const disputedChildren = new Set(disputedPositions
+      .filter(({ position, removed }) => !removed || check.childCount === null
+        || check.childCount === removed.modeledChildCount || position <= check.childCount)
+      .map(({ position }) => position));
     const modeledChildren = Array.from({ length: check.childCount ?? 0 }, (_, child) => child + 1);
     const candidates = new Set([...modeledChildren, ...disputedChildren]);
     const activeChildren = [...candidates].filter(child => {

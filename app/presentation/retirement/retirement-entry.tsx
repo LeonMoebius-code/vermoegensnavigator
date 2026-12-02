@@ -436,7 +436,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
           <PremiumTimelinePanel plan={plan} draft={premiumTiming} change={changeTiming} sharedSchedule />
           <RetirementAdvisorFunding plan={plan} change={updatePlan} timing={premiumTiming}
             basis={activePaymentBasis} own={ownBasis} boundFunding={fundingEvidence} modeled={check.status !== "open"}
-            childAnswerKnown={answers.childBenefit === "yes" || answers.childBenefit === "no"}
+            childAnswerKnown={answers.childBenefit === "yes" || answers.childBenefit === "no"} modeledChildCount={check.childCount}
             fundingSelection={activeSelection?.bookingMonth ?? null} chooseFunding={chooseScenarioBooking} />
           {advisor && <FundingEvidencePanel value={fundingEvidence}
             isCurrent={!ownBasis?.issue && currentBoundFunding(plan, activePaymentBasis.timeline, fundingEvidence)}

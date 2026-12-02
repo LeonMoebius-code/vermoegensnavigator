@@ -10,7 +10,7 @@ export interface GrantDraft {
   regime: DirectGrantInput["regime"];
   contract: DirectGrantInput["eligibleContractContext"];
   childrenStatus: "unconfirmed" | "none_confirmed" | "assigned_confirmed" | "conflicting";
-  children: readonly { id: string; status: DirectGrantChild["status"]; assignmentConflict?: true }[];
+  children: readonly { id: string; status: DirectGrantChild["status"]; assignmentConflict?: true; removedFromReview?: { modeledChildCount: number | null } }[];
   mode: "annual" | "monthly";
   annual: string;
   monthly: string;
@@ -67,14 +67,18 @@ export function annualContribution(draft: GrantDraft): Contribution {
 export function changeYear(draft: GrantDraft, year: number): GrantDraft {
   const { entitlementDenied, ...remaining } = draft;
   return { ...remaining, year, entitlement: "unconfirmed", regime: "unconfirmed", contract: "unconfirmed",
-    childrenStatus: "unconfirmed", children: draft.children.map(({ id }) => ({ id, status: "assignment_unconfirmed" })),
+    childrenStatus: "unconfirmed", children: draft.children.filter(child => !child.removedFromReview).map(({ id }) => ({ id, status: "assignment_unconfirmed" })),
     quality: "unconfirmed", contributionConfirmed: false };
 }
+export function hasAssignmentConflict(child: GrantDraft["children"][number]): boolean {
+  return child.status === "conflicting_assignment" || child.assignmentConflict === true;
+}
+
 /** An incomplete edit withdraws confirmations without resolving an explicit conflict. */
 export function invalidateGrantChildren(draft: GrantDraft): Pick<GrantDraft, "childrenStatus" | "children"> {
   return {
     childrenStatus: draft.childrenStatus === "conflicting" ? "conflicting" : "unconfirmed",
-    children: draft.children.map(child => child.status === "conflicting_assignment" || child.assignmentConflict
+    children: draft.children.map(child => hasAssignmentConflict(child)
       ? child : { ...child, status: "assignment_unconfirmed" }),
   };
 }
@@ -101,10 +105,11 @@ export function previewGrant(draft: GrantDraft): Preview {
   if (draft.regime === "unconfirmed") return stop("review_required", "regime", "Neues Förderregime einschließlich eines etwaigen wirksamen Wechsels bestätigen.");
   if (draft.contract === "unconfirmed" || draft.contract === "transition_unconfirmed") return stop("review_required", "contract", "Genau einen zulässigen förderfähigen Vertrag und die Übergangszuordnung bestätigen.");
   if (draft.childrenStatus === "unconfirmed" || draft.childrenStatus === "conflicting") return stop("review_required", "childrenStatus", "Vollständige Kinderzuordnung für diese Person und dieses Beitragsjahr fachlich klären und bestätigen.");
-  if ((draft.childrenStatus === "none_confirmed" && draft.children.length !== 0)
-    || (draft.childrenStatus === "assigned_confirmed" && draft.children.length === 0))
+  const children = draft.children.filter(child => !child.removedFromReview);
+  if ((draft.childrenStatus === "none_confirmed" && children.length !== 0)
+    || (draft.childrenStatus === "assigned_confirmed" && children.length === 0))
     return stop("review_required", "childrenStatus", "Kinderentscheidung und Kinderliste widersprechen sich; bitte korrigieren.");
-  if (draft.children.some(c => c.status !== "eligible_assigned_confirmed")) return stop("review_required", "children", "Förderfähigkeit und Zuordnung jedes Kindes für das gewählte Jahr ausdrücklich bestätigen.");
+  if (draft.children.some(hasAssignmentConflict) || children.some(child => child.status !== "eligible_assigned_confirmed")) return stop("review_required", "children", "Förderfähigkeit und Zuordnung jedes Kindes für das gewählte Jahr ausdrücklich bestätigen.");
   const contribution = annualContribution(draft);
   if (contribution.status !== "valid") return contribution;
   if (contribution.cents > newContractContributionLimits[rule]) return stop("review_required", draft.mode === "annual" ? "annual" : "monthly", "Jahreseigenbeitrag über 6.840 €: außerhalb des geprüften UI-Standards. Rechtliche und Anbietergrenzen gesondert prüfen; keine Kappung oder Förderzahl.");
@@ -113,7 +118,7 @@ export function previewGrant(draft: GrantDraft): Preview {
     ruleContext: rule,
     entitlement: draft.entitlement, regime: draft.regime, eligibleContractContext: draft.contract,
     eligibleOwnContributionCents: contribution.cents,
-    children: draft.children.map(c => ({ ...c, contributionYear: draft.year })), pendingEvidence: ["bonus"] };
+    children: children.map(({ id, status }) => ({ id, status, contributionYear: draft.year })), pendingEvidence: ["bonus"] };
   const result = calculateDirectGrant(input);
   return result.status === "calculated" ? { status: "calculated", result, input, annualCents: contribution.cents }
     : { status: result.status, message: result.issue.message, domain: result };
