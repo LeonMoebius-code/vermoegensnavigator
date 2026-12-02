@@ -383,9 +383,6 @@ test("R87-20 leerer A4-Start blockiert Neuberechnung und hinterlässt keine NaN-
 
 async function cards(page: Page) {
   await enterStep(page, "A3");
-  await button(page, "Weiter").click();
-  await button(page, "Weiter").click();
-  await button(page, "Produkte anzeigen").click();
   return page.locator(".retirement-product-grid").getByRole("checkbox");
 }
 

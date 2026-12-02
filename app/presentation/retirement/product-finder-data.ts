@@ -28,31 +28,31 @@ const sources = {
 export const productQuestions = [
   {
     key: "protection",
-    title: "Welcher Schutz zum vereinbarten Vertragsablauf wird gewünscht?",
+    title: "Welcher Schutz ist Ihnen zum Auszahlbeginn wichtig?",
     options: [
       ["none", "Keine Beitragsgarantie gewünscht"],
       ["atLeast80", "Mindestens 80 % der Beiträge und Zulagen"],
       ["full", "100 % der Beiträge und Zulagen"],
-      ["open", "Unklar / keine Präferenz"],
+      ["open", "Noch offen"],
     ],
   },
   {
     key: "investment",
-    title: "Vorgefertigtes Modell oder eigene ETF-Auswahl?",
+    title: "Möchten Sie Ihre ETFs selbst auswählen?",
     options: [
       ["model", "Vorgefertigtes Modell"],
-      ["etf", "Eigene Auswahl aus dem ETF-Angebot des Tarifs"],
-      ["open", "Unklar / keine Präferenz"],
+      ["etf", "Eigene Auswahl aus dem ETF-Angebot"],
+      ["open", "Noch offen"],
     ],
   },
   {
     key: "payout",
-    title: "Lebenslange Rente, Fondsauszahlplan oder beides prüfen?",
+    title: "Wie möchten Sie sich das Geld auszahlen lassen?",
     options: [
       ["annuity", "Lebenslange Rente"],
       ["plan", "Fondsauszahlplan"],
       ["both", "Beide Auszahlungsarten prüfen"],
-      ["open", "Unklar / keine Präferenz"],
+      ["open", "Noch offen"],
     ],
   },
 ] as const;
@@ -62,10 +62,10 @@ export type ProductAnswers = { [Q in Question as Q["key"]]: Q["options"][number]
 export const emptyProductAnswers: ProductAnswers = { protection: "", investment: "", payout: "" };
 
 export const featureLabels = {
-  supported: "Erfüllt",
-  conditional: "Teilweise / tarifabhängig",
+  supported: "Passt laut Ankündigung",
+  conditional: "Tarifabhängig",
   absent: "Nicht vorgesehen",
-  unknown: "Nicht belegt / noch zu prüfen",
+  unknown: "Noch zu prüfen",
 } as const;
 type FeatureStatus = keyof typeof featureLabels;
 type Protection = { basis: string; date: string; commitment: string } & (
@@ -73,7 +73,7 @@ type Protection = { basis: string; date: string; commitment: string } & (
   | { kind: "guarantee"; level: 80 | 100 }
 );
 type Payout = { status: "public" | "conditional" | "open" | "absent"; description: string };
-export const payoutLabels = { public: "Öffentlich belegt", conditional: "Tarifabhängig", open: "Offen", absent: "Nicht vorgesehen" };
+export const payoutLabels = { public: "Angekündigt", conditional: "Tarifabhängig", open: "Noch offen", absent: "Nicht vorgesehen" };
 
 export type ProductId = "basis" | "pro" | "garantie" | "ruv-standard" | "ruv-individuell" | "ruv-garantie-80";
 type Product = {
@@ -206,7 +206,7 @@ const productEntries: Record<ProductId, Product> = {
   },
 };
 
-export type SharedComparisonFact = "no_announced_contribution_guarantee" | "union_fund_payout_without_annuity";
+export type SharedComparisonFact = "no_announced_contribution_guarantee" | "union_fund_payout_without_annuity" | "ruv_annuity_or_payout_plan";
 
 /** Only explicit, reviewed public facts are comparable. Open text, costs and
  * preference results are not evidence of equivalent tariff conditions. */
@@ -221,6 +221,10 @@ export function sharedComparisonFacts(selected: readonly Product[]): readonly Sh
     && product.plan.status === "public" && product.plan.kind === "fund" && product.plan.description === first.plan.description
     && product.annuity.status === "absent" && product.annuity.description === first.annuity.description))
     facts.push("union_fund_payout_without_annuity");
+  if (selected.every(product => product.provider === "R+V" && product.payoutSource === "ruvOverview"
+    && product.plan.status === "public" && product.plan.kind === "generic" && product.plan.description === first.plan.description
+    && product.annuity.status === "public" && product.annuity.description === first.annuity.description))
+    facts.push("ruv_annuity_or_payout_plan");
   return facts;
 }
 

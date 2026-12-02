@@ -48,33 +48,40 @@ export function PremiumProductPanel({ paths, catalog, values, change, payoutMont
           <Weights label="Zielgewicht" values={value.target} positions={positions} locked={comfort} change={target => update({ target })} />
           <Weights label="Neue Zuflüsse" values={value.inflows} positions={positions} locked={comfort || template.option === "inflow_proxy"}
             change={inflows => update({ inflows })} />
-          {value.changes.map((row, index) => {
-            const replace = (edit: Partial<typeof row>) => update({ changes: value.changes.map((old, i) => i === index ? { ...old, ...edit } : old) });
-            return <fieldset key={index}><legend>Datierte Änderung {index + 1}</legend>
-              <label>Monat<input aria-label={"Monat der Änderung " + (index + 1)} type="month" value={row.month}
-                onChange={event => replace({ month: event.target.value })} /></label>
-              <label>Aktion<select value={row.action} onChange={event => replace({ action: event.target.value as typeof row.action })}>
-                <option value="CASHFLOW_ONLY">Nur neue Zuflüsse</option>
-                {template.option !== "inflow_proxy" && <>
-                  <option value="HOLDINGS_SWITCH">Bestandsumschichtung am Monatsanfang</option>
-                  <option value="END_REBALANCE_ONLY">Rebalancing am Monatsende</option>
-                </>}
-              </select></label>
-              <Weights label={"Gewichte Änderung " + (index + 1)} values={row.weights} positions={positions} locked={template.option === "inflow_proxy"}
-                change={weights => replace({ weights })} />
-              <button type="button" onClick={() => update({ changes: value.changes.filter((_, i) => i !== index) })}>Änderung entfernen</button>
-            </fieldset>;
-          })}
-          {template.option !== "basis_lifecycle" && template.option !== "inflow_proxy" && <button type="button"
-            onClick={() => update({ changes: [...value.changes, { month: "", action: "CASHFLOW_ONLY", weights: value.inflows }] })}>Datierte Modelländerung hinzufügen</button>}
-          <label>Aktienverlust im Stressmonat<input aria-label="Aktienverlust im Stressmonat" inputMode="decimal"
-            value={value.stressLoss} onChange={event => update({ stressLoss: event.target.value })} /></label>
-          <label>Stressmonat<input aria-label="Stressmonat" type="month" value={value.stressMonth}
-            onChange={event => update({ stressMonth: event.target.value })} /></label>
+          <div hidden={showPreference && !advisor}>
+            {value.changes.map((row, index) => {
+              const replace = (edit: Partial<typeof row>) => update({ changes: value.changes.map((old, i) => i === index ? { ...old, ...edit } : old) });
+              return <fieldset key={index}><legend>Datierte Änderung {index + 1}</legend>
+                <label>Monat<input aria-label={"Monat der Änderung " + (index + 1)} type="month" value={row.month}
+                  onChange={event => replace({ month: event.target.value })} /></label>
+                <label>Aktion<select value={row.action} onChange={event => replace({ action: event.target.value as typeof row.action })}>
+                  <option value="CASHFLOW_ONLY">Nur neue Zuflüsse</option>
+                  {template.option !== "inflow_proxy" && <>
+                    <option value="HOLDINGS_SWITCH">Bestandsumschichtung am Monatsanfang</option>
+                    <option value="END_REBALANCE_ONLY">Rebalancing am Monatsende</option>
+                  </>}
+                </select></label>
+                <Weights label={"Gewichte Änderung " + (index + 1)} values={row.weights} positions={positions} locked={template.option === "inflow_proxy"}
+                  change={weights => replace({ weights })} />
+                <button type="button" onClick={() => update({ changes: value.changes.filter((_, i) => i !== index) })}>Änderung entfernen</button>
+              </fieldset>;
+            })}
+            {template.option !== "basis_lifecycle" && template.option !== "inflow_proxy" && <button type="button"
+              onClick={() => update({ changes: [...value.changes, { month: "", action: "CASHFLOW_ONLY", weights: value.inflows }] })}>Datierte Modelländerung hinzufügen</button>}
+            <label>Aktienverlust im Stressmonat<input aria-label="Aktienverlust im Stressmonat" inputMode="decimal"
+              value={value.stressLoss} onChange={event => update({ stressLoss: event.target.value })} /></label>
+            <label>Stressmonat<input aria-label="Stressmonat" type="month" value={value.stressMonth}
+              onChange={event => update({ stressMonth: event.target.value })} /></label>
+          </div>
         </>}
       </details>;
     })}
-    {showPreference && <TariffPreference paths={paths} catalog={catalog} />}
+    {showPreference && <div hidden={!advisor}>
+      <details>
+        <summary>Tarifmerkmal prüfen</summary>
+        <TariffPreference paths={paths} catalog={catalog} />
+      </details>
+    </div>}
   </section>;
 }
 

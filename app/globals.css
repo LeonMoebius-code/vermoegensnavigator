@@ -7296,9 +7296,9 @@ body[data-print-mode="customer"] .internal-only {
 /* AP-04b: qualitative product cards and ephemeral neutral projection only. */
 .retirement-product-grid, .retirement-scenario-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .retirement-product, .retirement-scenario-result { min-width: 0; overflow-wrap: anywhere; }
-.retirement-product dl { display: grid; gap: 8px; line-height: 1.5; }
-.retirement-product dt, .retirement-capital-field label { font-weight: 700; }
-.retirement-product dd { margin: 0 0 12px; }
+.avd-product-detail-body dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 10px 24px; line-height: 1.5; }
+.avd-product-detail-body dt, .retirement-capital-field label { font-weight: 700; }
+.avd-product-detail-body dd { margin: 2px 0 0; }
 .retirement-product a, .retirement-capital code { overflow-wrap: anywhere; word-break: break-word; }
 .retirement-source-status { padding: 8px; border-left: 3px solid #b75a00; background: #fff5e8; font-size: 13px; }
 .retirement-capital-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -7814,28 +7814,15 @@ body[data-print-mode="customer"] .internal-only {
 .avd-product-identity p { color: var(--avd-subtle); font-size: .77rem; font-weight: 750; margin: 0 0 3px; }
 .avd-product-identity h3 { margin: 0; }
 .avd-product-fact { font-size: .88rem; line-height: 1.4; }
-.avd-product-fact > span { display: none; color: var(--avd-subtle); font-weight: 750; }
+.avd-product-fact > span { display: none; color: var(--avd-subtle); font-weight: 700; font-size: .79rem; }
 .avd-workspace .avd-product-pick .retirement-checkbox { min-height: 24px; margin: 0; padding: 0; gap: 5px; font-weight: 700; font-size: .87rem; }
 .avd-workspace .avd-product-pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--navy-2); }
-.avd-product-pick small { color: var(--avd-subtle); }
 .avd-workspace .avd-product-detail { margin: 0; grid-column: 1 / -1; }
 .avd-workspace .avd-product-detail summary { min-height: 30px; font-size: .83rem; padding: 4px 0; }
 .avd-product-detail-body { padding: 10px 14px; background: #f4f8fb; border-radius: 7px; }
-.avd-workspace .avd-product-source {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  margin: 0;
-  gap: 3px 16px;
-  color: var(--avd-subtle);
-  font-size: .78rem;
-}
-.avd-product-source > div { display: flex; flex-wrap: wrap; gap: 4px; }
-.avd-workspace .avd-product-source dd { margin: 0; }
 .avd-direct-compare { padding: 14px 18px; background: white; border: 1px solid var(--avd-edge); border-radius: 10px; }
 .avd-workspace .avd-direct-compare .retirement-product-selection > li { background: var(--navy); border-color: var(--navy); color: white; }
 .avd-workspace .avd-direct-compare .retirement-product-selection button { color: var(--navy); background: white; min-height: 33px; }
-.avd-compare-section { margin: 18px 0 8px; }
 .avd-direct-compare .retirement-product-row { padding: 9px 0 12px; }
 .avd-direct-compare .retirement-product-row h3 { margin: 0 0 6px; }
 .avd-direct-compare .retirement-product-row dl > div { background: var(--avd-quiet); padding: 8px 10px; border-radius: 4px; }
@@ -8075,8 +8062,6 @@ body[data-print-mode="customer"] .internal-only {
 @container retirement-journey (max-width: 620px) {
   .avd-workspace .retirement-journey-header { margin-block: 7px 12px; }
 }
-
-.avd-product-pick .retirement-checkbox::after { content: "Vergleichen"; }
 
 @container retirement-journey (max-width: 540px) {
   .avd-chart-tools { grid-template-columns: minmax(0, 1fr); }
@@ -8347,9 +8332,13 @@ body[data-print-mode="customer"] .internal-only {
   margin: 0; padding: 11px 15px; color: var(--avd-subtle); font-size: .87rem;
 }
 .avd-market-status strong { color: var(--navy); }
-.avd-market-status span { margin-left: auto; }
+.avd-market-status > span { flex: 1 1 310px; }
+.avd-market-status details { margin: 0; }
+.avd-workspace .avd-market-status summary { min-height: 28px; padding: 2px 0; }
+.avd-market-status details[open] { flex-basis: 100%; }
+.avd-market-status .retirement-product-facts { margin-block: 4px; }
 .avd-workspace :is(.avd-product-row,.avd-product-column-headings) {
-  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1.35fr) minmax(0, 1.38fr) minmax(0, .8fr) 121px;
+  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1.23fr) minmax(0, 1.38fr) minmax(0, 1.05fr) 121px;
   column-gap: 13px;
 }
 .avd-workspace .avd-product-column-headings { border-radius: 0; }
@@ -8385,9 +8374,12 @@ body[data-print-mode="customer"] .internal-only {
 .avd-workspace .avd-direct-compare .retirement-product-row dl > div + div { border-left: 1px solid var(--avd-edge); border-radius: 0; }
 .avd-direct-compare .retirement-product-row dd { margin: 0; }
 .avd-direct-compare .retirement-product-row dd > small { display: block; color: var(--avd-subtle); }
-.avd-direct-compare .avd-compare-payout-detail summary { color: var(--navy-2); cursor: pointer; text-decoration: underline; }
-.avd-direct-compare .avd-compare-sources { padding: 8px 13px; }
-.avd-direct-compare .avd-compare-sources details { min-width: 0; margin: 0; }
+.avd-compare-common { padding: 3px 12px; }
+.avd-direct-compare :is(.avd-compare-common, .avd-shared-facts li) small { display: block; color: var(--avd-subtle); }
+.avd-shared-facts li + li { margin-top: 6px; }
+.avd-direct-compare .avd-compare-sources { border-top: 1px solid var(--avd-edge); padding: 8px 13px; }
+.avd-direct-compare .avd-compare-sources > details { min-width: 0; margin: 0; }
+.avd-direct-compare .avd-compare-sources > details[open] { grid-column: 1 / -1; }
 .avd-direct-compare .avd-shared-facts { border-radius: 0; padding: 8px 16px; }
 .avd-direct-compare .avd-shared-facts ul { margin: 5px 0; padding-left: 1.25em; }
 
@@ -8487,6 +8479,12 @@ body[data-print-mode="customer"] .internal-only {
   .avd-workspace .avd-contribution-sheet .retirement-funding-card { border-left: 0; border-top: 1px solid var(--avd-edge); }
   .avd-workspace .avd-product-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .avd-workspace .avd-product-detail:not([open]) { position: static; width: auto; grid-column: auto; }
+  .avd-workspace .avd-product-row .avd-product-identity,
+  .avd-workspace .avd-product-row .avd-product-fact:nth-child(2) { grid-column: 1 / -1; }
+  .avd-workspace .avd-product-row { align-items: start; row-gap: 6px; }
+  .avd-workspace .avd-product-pick { align-self: center; }
+  .avd-workspace .avd-product-pick .retirement-checkbox,
+  .avd-workspace .avd-product-detail summary { min-height: 36px; }
 }
 @container retirement-journey (max-width: 650px) {
   .avd-workspace .avd-journey-toolbar { grid-template-columns: minmax(0,1fr); }
@@ -8503,7 +8501,6 @@ body[data-print-mode="customer"] .internal-only {
   .avd-result-band .avd-capital-build { border-left: 0; padding-left: 0; }
 }
 @container retirement-journey (max-width: 430px) {
-  .avd-workspace .avd-product-row,
   .avd-stress-summary .avd-effect-chain { grid-template-columns: minmax(0,1fr); }
   .avd-result-band .avd-capital-build dl { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .avd-stress-summary .avd-effect-chain > div::before { display: none; }

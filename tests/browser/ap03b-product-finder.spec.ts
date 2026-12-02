@@ -15,7 +15,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const card = (page: Page, id: ProductId) => page.getByTestId(`product-${id}`);
 const select = (page: Page, id: ProductId) => card(page, id).getByRole("checkbox");
 const currentQuestion = (page: Page) => page.locator(".retirement-product-question");
-const comparison = (page: Page) => page.getByRole("region", { name: "Qualitative Detailgegenüberstellung" });
+const comparison = (page: Page) => page.getByRole("region", { name: "Ihre Produkte im Vergleich" });
 const row = (page: Page, title: string) => comparison(page).locator(".retirement-product-row")
   .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
 const cell = (page: Page, title: string, product: ProductId) => row(page, title).locator("dl > div")
@@ -28,7 +28,7 @@ async function openFinder(page: Page) {
   await button(page, "A3 Produktvergleich").click();
 }
 
-async function showCards(page: Page) {
+async function finishWishes(page: Page) {
   await button(page, "Weiter").click();
   await button(page, "Weiter").click();
   await button(page, "Produkte anzeigen").click();
@@ -40,7 +40,6 @@ test("AP03B-01/09/10/12/17/18: six source-dated products, separate bank status, 
     if (!request.url().startsWith("http://127.0.0.1:4173/")) requests.push(request.url());
   });
   await openFinder(page);
-  await showCards(page);
   const grid = page.locator(".retirement-product-grid");
   await expect(grid.getByRole("heading")).toHaveText(Object.values(productNames));
   await expect(grid.getByText("Union Investment", { exact: true })).toHaveCount(3);
@@ -48,14 +47,19 @@ test("AP03B-01/09/10/12/17/18: six source-dated products, separate bank status, 
   await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(0);
   await expect(button(page, "Direktvergleich öffnen")).toBeDisabled();
 
+  const market = page.locator(".avd-market-status");
+  await expect(market.getByText(/Produkte angekündigt.*Verfügbarkeit bei der Bank offen.*Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
+  await expect(market.locator("time")).toHaveAttribute("datetime", "2026-11-19");
+  await market.getByText("Quellen", { exact: true }).click();
+  await expect(market.getByRole("link")).toHaveCount(5);
+  await market.getByText("Quellen", { exact: true }).click();
+  await button(page, "Berateransicht").click();
   for (const id of Object.keys(productNames) as ProductId[]) {
     const product = card(page, id);
     await product.locator("summary").filter({ hasText: /^Details$/ }).click();
-    await expect(product.getByText("Öffentlich angekündigt", { exact: true })).toBeVisible();
-    await expect(product.getByText("Unbestätigt", { exact: true })).toBeVisible();
+    await product.getByText("Fachliche Anlagedetails und Kostenstatus").click();
     await expect(product.getByText("Arbeitswert vorhanden, für öffentliche Anzeige nicht freigegeben.")).toBeVisible();
-    await expect(product.locator("time")).toBeVisible();
-    await expect(product.locator("time")).toHaveAttribute("datetime", "2026-11-19");
+    await expect(product.getByText(/Was ist noch offen/)).toBeVisible();
     await expect(product.getByRole("link")).toHaveCount(3);
     const domain = id.startsWith("ruv-") ? /https:\/\/www\.ruv\.de\// : /https:\/\/www\.union-investment\.de\//;
     for (const link of await product.getByRole("link").all()) await expect(link).toHaveAttribute("href", domain);
@@ -75,6 +79,7 @@ test("AP03B-01/09/10/12/17/18: six source-dated products, separate bank status, 
 
 test("AP03B-02/16: one accessible question at a time, keyboard, back and correction", async ({ page }) => {
   await openFinder(page);
+  await button(page, "Wünsche angeben").click();
   const question = currentQuestion(page);
   const heading = question.getByRole("heading");
   await expect(question.getByRole("group", { name: /Welcher Schutz/ })).toBeVisible();
@@ -84,34 +89,35 @@ test("AP03B-02/16: one accessible question at a time, keyboard, back and correct
   await page.keyboard.press("Tab");
   await expect(button(page, "Weiter")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(heading).toHaveText("Vorgefertigtes Modell oder eigene ETF-Auswahl?");
+  await expect(heading).toHaveText("Möchten Sie Ihre ETFs selbst auswählen?");
   await expect(heading).toBeFocused();
   await expect(question.getByRole("group")).toHaveCount(1);
-  await question.getByRole("radio", { name: "Unklar / keine Präferenz" }).check();
+  await question.getByRole("radio", { name: "Noch offen" }).check();
 
   await button(page, "Zurück").click();
   await expect(heading).toBeFocused();
   await expect(question.getByRole("radio", { name: /Mindestens 80/ })).toBeChecked();
   await question.getByRole("radio", { name: "100 % der Beiträge und Zulagen" }).check();
   await button(page, "Weiter").click();
-  await expect(question.getByRole("radio", { name: "Unklar / keine Präferenz" })).toBeChecked();
+  await expect(question.getByRole("radio", { name: "Noch offen" })).toBeChecked();
   await button(page, "Weiter").click();
-  await expect(question.getByRole("group", { name: /Lebenslange Rente, Fondsauszahlplan/ })).toBeVisible();
+  await expect(question.getByRole("group", { name: /Wie möchten Sie sich das Geld auszahlen lassen/ })).toBeVisible();
   await expect(question.getByRole("heading")).toHaveCount(1);
   await question.getByRole("radio", { name: "Beide Auszahlungsarten prüfen" }).check();
   await button(page, "Produkte anzeigen").click();
-  await expect(page.getByRole("heading", { name: "Sechs Produktalternativen" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Sechs Produkte im Überblick" })).toBeFocused();
   await expect(page.locator(".retirement-product-answers dd")).toHaveText([
-    "100 % der Beiträge und Zulagen", "Unklar / keine Präferenz", "Beide Auszahlungsarten prüfen",
+    "100 % der Beiträge und Zulagen", "Noch offen", "Beide Auszahlungsarten prüfen",
   ]);
-  await button(page, "Orientierung ändern").click();
+  await button(page, "Wünsche ändern").click();
   await expect(question.getByRole("radio", { name: "100 % der Beiträge und Zulagen" })).toBeChecked();
-  await showCards(page);
+  await finishWishes(page);
   await expect(page.locator(".retirement-product-answers dd").last()).toHaveText("Beide Auszahlungsarten prüfen");
 });
 
 test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three columns, fourth refused", async ({ page }) => {
   await openFinder(page);
+  await button(page, "Wünsche angeben").click();
   await page.getByRole("radio", { name: /Mindestens 80/ }).check();
   await button(page, "Weiter").click();
   await page.getByRole("radio", { name: /Eigene Auswahl/ }).check();
@@ -123,7 +129,7 @@ test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three colu
   await expect(card(page, "pro")).toContainText("80 % des Kapitals zu Beginn der Stabilisierungsphase");
   await expect(card(page, "garantie")).toContainText("100 % der eingezahlten Beiträge und Zulagen");
   await expect(card(page, "ruv-garantie-80")).toContainText("80 % der eingezahlten Beiträge und Zulagen");
-  await expect(card(page, "ruv-garantie-80")).toContainText("Stichtag: Beginn der Auszahlphase");
+  await expect(card(page, "ruv-garantie-80")).toContainText("Zeitpunkt: Beginn der Auszahlphase");
   await expect(card(page, "ruv-garantie-80")).toContainText("jederzeitiger 80-%-Depotboden ist nicht zugesagt");
 
   await select(page, "pro").check();
@@ -134,40 +140,40 @@ test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three colu
   await expect(headings()).toHaveText([productNames.pro, productNames["ruv-individuell"]]);
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "pro")).toContainText("Schutz: Nicht vorgesehen");
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "pro")).toContainText("Auszahlung: Nicht vorgesehen");
-  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-individuell")).toContainText("Anlageentscheidung: Erfüllt");
-  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-individuell")).toContainText("Auszahlung: Nicht belegt / noch zu prüfen");
-  await expect(cell(page, "Auszahlungsarten", "pro")).toContainText("Lebenslange Rente: Nicht vorgesehen");
-  await expect(cell(page, "Auszahlungsarten", "ruv-individuell")).toContainText("Auszahlplan: Öffentlich belegt");
+  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-individuell")).toContainText("Anlage: Passt laut Ankündigung");
+  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-individuell")).toContainText("Auszahlung: Noch zu prüfen");
+  await expect(cell(page, "Auszahlungsarten", "pro")).toContainText("keine lebenslange Rente");
+  await expect(cell(page, "Auszahlungsarten", "ruv-individuell")).toContainText("Lebenslange Rente oder Auszahlplan");
 
-  await button(page, "Zurück zu den Produktkarten").click();
+  await button(page, "Zurück zur Produktauswahl").click();
   await select(page, "ruv-garantie-80").check();
   await select(page, "basis").focus();
   await page.keyboard.press("Space");
   await expect(select(page, "basis")).toBeFocused();
   await expect(select(page, "basis")).not.toBeChecked();
-  const status = page.getByRole("status").filter({ hasText: "von höchstens" });
+  const status = page.locator(".avd-product-command").getByRole("status");
   await expect(status).toContainText("UniVorsorge Basis wurde nicht ausgewählt");
   await expect(status).toHaveAttribute("aria-atomic", "true");
   await expect(select(page, "basis")).toHaveAttribute("aria-describedby", await status.getAttribute("id") ?? "");
   await button(page, "Direktvergleich öffnen").click();
   await expect(headings()).toHaveText([productNames.pro, productNames["ruv-individuell"], productNames["ruv-garantie-80"]]);
-  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Schutz: Erfüllt");
-  await expect(cell(page, "Anlage und ETF-Auswahl", "ruv-garantie-80")).toContainText("Teilweise / tarifabhängig");
-  await expect(cell(page, "Tarifgrenzen", "ruv-garantie-80")).toContainText("Tarifzugang sind offen");
+  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Schutz: Passt laut Ankündigung");
+  await expect(cell(page, "Anlage und ETF-Auswahl", "ruv-garantie-80")).toContainText("Tarifabhängig");
+  await expect(cell(page, "Was ist noch offen?", "ruv-garantie-80")).toContainText("Tarifzugang sind offen");
   await comparison(page).getByRole("button", { name: "UniVorsorge Pro abwählen" }).click();
   await expect(comparison(page).getByRole("heading", { level: 2 })).toBeFocused();
   await expect(headings()).toHaveCount(2);
   await comparison(page).getByRole("button", { name: "R+V-AltersvorsorgeGarantie 80 abwählen" }).click();
   await expect(row(page, "Schutz zum Ablauf")).toHaveCount(0);
-  await expect(status).toContainText("1 von höchstens 3");
-  await button(page, "Zurück zu den Produktkarten").click();
+  await expect(status).toContainText("Ein Produkt ausgewählt");
+  await button(page, "Zurück zur Produktauswahl").click();
   await expect(select(page, "ruv-individuell")).toBeChecked();
   await expect(select(page, "ruv-garantie-80")).not.toBeChecked();
   await select(page, "basis").check();
   await expect(button(page, "Direktvergleich öffnen")).toBeEnabled();
 
   await select(page, "ruv-garantie-80").check();
-  await button(page, "Orientierung ändern").click();
+  await button(page, "Wünsche ändern").click();
   await page.getByRole("radio", { name: "100 % der Beiträge und Zulagen" }).check();
   await button(page, "Weiter").click();
   await page.getByRole("radio", { name: "Vorgefertigtes Modell" }).check();
@@ -177,8 +183,8 @@ test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three colu
   await expect(page.locator(".retirement-product-grid").getByRole("heading")).toHaveText(Object.values(productNames));
   await button(page, "Direktvergleich öffnen").click();
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Schutz: Nicht vorgesehen");
-  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Anlageentscheidung: Nicht belegt / noch zu prüfen");
-  await expect(cell(page, "Abgleich mit Ihren Wünschen", "basis")).toContainText("Auszahlung: Erfüllt");
+  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Anlage: Noch zu prüfen");
+  await expect(cell(page, "Abgleich mit Ihren Wünschen", "basis")).toContainText("Auszahlung: Passt laut Ankündigung");
 });
 
 for (const [label, width, columns] of [
@@ -187,7 +193,6 @@ for (const [label, width, columns] of [
   test(`AP03B-15: ${label} cards and responsive comparison`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
     await openFinder(page);
-    await showCards(page);
     await select(page, "ruv-standard").check();
     await select(page, "pro").check();
     await select(page, "ruv-garantie-80").check();
@@ -213,8 +218,9 @@ test("AP03B-19: A/B switch keeps the ephemeral A3 draft, discard clears it witho
     local: Object.entries(localStorage), session: Object.entries(sessionStorage), databases: await indexedDB.databases(),
   }));
   const before = await storage();
+  await button(page, "Wünsche angeben").click();
   await page.getByRole("radio", { name: /Mindestens 80/ }).check();
-  await showCards(page);
+  await finishWishes(page);
   await select(page, "ruv-standard").check();
   await button(page, "A/B-Auswahl").click();
   await button(page, "B – Bestehende Riester-Rente prüfen").click();
@@ -231,8 +237,9 @@ test("AP03B-19: A/B switch keeps the ephemeral A3 draft, discard clears it witho
   await button(page, "Neue Berechnung starten").click();
   await button(page, "Neue Altersvorsorge planen").click();
   await button(page, "A3 Produktvergleich").click();
+  await button(page, "Wünsche angeben").click();
   await expect(currentQuestion(page).getByRole("radio", { checked: true })).toHaveCount(0);
-  await showCards(page);
+  await finishWishes(page);
   await expect(page.locator(".retirement-product-grid").getByRole("checkbox", { checked: true })).toHaveCount(0);
   expect(await storage()).toEqual(before);
 });
@@ -242,11 +249,12 @@ const ruvIds = ["ruv-standard", "ruv-individuell", "ruv-garantie-80"] as const;
 
 for (const [preference, heading, status] of [
   ["Lebenslange Rente", "F01/F02/F03", "Nicht vorgesehen"],
-  ["Fondsauszahlplan", "F04", "Erfüllt"],
+  ["Fondsauszahlplan", "F04", "Passt laut Ankündigung"],
   ["Beide Auszahlungsarten prüfen", "F05", "Nicht vorgesehen"],
 ] as const) {
   test(`R85-N1-${heading}: Union payout matches ${preference} with product-specific evidence`, async ({ page }) => {
     await openFinder(page);
+    await button(page, "Wünsche angeben").click();
     await button(page, "Weiter").click();
     await button(page, "Weiter").click();
     await page.getByRole("radio", { name: preference, exact: true }).check();
@@ -256,43 +264,52 @@ for (const [preference, heading, status] of [
       await select(page, id).check();
     }
     await button(page, "Direktvergleich öffnen").click();
+    const common = row(page, "Auszahlungsarten");
+    await expect(common.getByText("Angekündigt · keine lebenslange Rente")).toHaveCount(1);
+    await expect(common).toContainText("Keine Übertragung an einen Versicherer zum Auszahlbeginn");
     for (const id of unionIds) {
-      const payouts = cell(page, "Auszahlungsarten", id);
+      const payoutDetails = comparison(page).getByText(`Details und Quellen · ${productNames[id]}`, { exact: true });
+      await payoutDetails.click();
+      const payouts = payoutDetails.locator("..");
       await expect(payouts).toContainText("Lebenslange Rente: Nicht vorgesehen");
-      await expect(payouts).toContainText("Fondsauszahlplan: Öffentlich belegt");
+      await expect(payouts).toContainText("Fondsauszahlplan: Angekündigt");
       await expect(payouts).toContainText("auch keine Übertragung an einen Versicherer zum Beginn der Auszahlphase");
-      await payouts.getByText("Auszahlungsdetails und Quelle", { exact: true }).click();
-      await expect(payouts.getByRole("link")).toHaveAttribute("href", /wie-funktioniert-die-auszahlung-aus-dem-altersvorsorgedepot$/);
+      await expect(payouts.getByRole("link", { name: "Herstellerquelle zur Auszahlung" })).toHaveAttribute("href", /wie-funktioniert-die-auszahlung-aus-dem-altersvorsorgedepot$/);
       const match = cell(page, "Abgleich mit Ihren Wünschen", id);
       await expect(match).toContainText(`Auszahlung: ${status}`);
-      if (heading === "F05") await expect(match).toContainText("Die Kombination fehlt. Union bietet hier einen Fondsauszahlplan an.");
+      if (heading === "F05") await expect(match).toContainText("Union sieht hier nur den Fondsauszahlplan vor.");
     }
   });
 }
 
 for (const [preference, status] of [
-  ["Lebenslange Rente", "Erfüllt"],
-  ["Fondsauszahlplan", "Nicht belegt / noch zu prüfen"],
+  ["Lebenslange Rente", "Passt laut Ankündigung"],
+  ["Fondsauszahlplan", "Noch zu prüfen"],
 ] as const) {
   test(`R85-N1-F06/F07/F08: R+V payout evidence and match for ${preference}`, async ({ page }) => {
     await openFinder(page);
+    await button(page, "Wünsche angeben").click();
     await button(page, "Weiter").click();
     await button(page, "Weiter").click();
     await page.getByRole("radio", { name: preference, exact: true }).check();
     await button(page, "Produkte anzeigen").click();
     for (const id of ruvIds) {
-      await expect(card(page, id)).toContainText("Lebenslange Rente: Öffentlich belegt");
-      await expect(card(page, id)).not.toContainText("Fondsauszahlplan: Öffentlich belegt");
+      await expect(card(page, id)).toContainText("Lebenslange Rente: Angekündigt");
+      await expect(card(page, id)).not.toContainText("Fondsauszahlplan: Angekündigt");
       await select(page, id).check();
     }
     await button(page, "Direktvergleich öffnen").click();
+    const common = row(page, "Auszahlungsarten");
+    await expect(common.getByText("Lebenslange Rente oder Auszahlplan", { exact: true })).toHaveCount(1);
+    await expect(common).toContainText("Ein Fondsauszahlplan ist nicht bestätigt");
     for (const id of ruvIds) {
-      const payouts = cell(page, "Auszahlungsarten", id);
-      await expect(payouts).toContainText("Auszahlplan: Öffentlich belegt");
-      await expect(payouts).not.toContainText("Fondsauszahlplan: Öffentlich belegt");
+      const payoutDetails = comparison(page).getByText(`Details und Quellen · ${productNames[id]}`, { exact: true });
+      await payoutDetails.click();
+      const payouts = payoutDetails.locator("..");
+      await expect(payouts).toContainText("Auszahlplan: Angekündigt");
+      await expect(payouts).not.toContainText("Fondsauszahlplan: Angekündigt");
       await expect(payouts).toContainText("Die Fondsmechanik ist öffentlich nicht belegt");
-      await payouts.getByText("Auszahlungsdetails und Quelle", { exact: true }).click();
-      await expect(payouts.getByRole("link")).toHaveAttribute("href", "https://www.ruv.de/altersvorsorge/private-rentenversicherung/altersvorsorgedepot");
+      await expect(payouts.getByRole("link", { name: "Herstellerquelle zur Auszahlung" })).toHaveAttribute("href", "https://www.ruv.de/altersvorsorge/private-rentenversicherung/altersvorsorgedepot");
       await expect(cell(page, "Abgleich mit Ihren Wünschen", id)).toContainText(`Auszahlung: ${status}`);
     }
   });
@@ -348,7 +365,6 @@ test("R85-N1-T05/T06/N05: selection validation rejects whole invalid input and p
 
 test("R85-N1-T06: rapid selection preserves accepted toggles and refuses the fourth", async ({ page }) => {
   await openFinder(page);
-  await showCards(page);
   const inputs = page.locator(".retirement-product-grid input");
   await inputs.evaluateAll(nodes => {
     nodes.slice(0, 4).forEach(node => (node as HTMLInputElement).click());
