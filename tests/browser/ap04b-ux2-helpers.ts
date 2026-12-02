@@ -37,3 +37,18 @@ export async function runNeutral(page: Page, { detail = false, navigate = true }
   if (detail && await page.getByTestId("capital-results").count())
     await page.locator(".retirement-analysis-details").first().evaluate(el => { (el as HTMLDetailsElement).open = true; });
 }
+
+export async function openAnnualTarget(page: Page) {
+  const field = page.getByTestId("customer-annual-input");
+  if (!(await field.isVisible())) await page.getByText("Jahresziel direkt eingeben", { exact: true }).click();
+}
+
+export async function openAdvancedSchedule(page: Page) {
+  if (!(await retirementInput(page, "Kapital bewerten bis Monat").isVisible()))
+    await page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true }).click();
+}
+
+export async function openFundingBooking(page: Page) {
+  if (!(await retirementInput(page, "Angenommener Buchungsmonat der Förderung").isVisible()))
+    await page.getByText("Förderbuchung für die Kapitalentwicklung", { exact: true }).click();
+}

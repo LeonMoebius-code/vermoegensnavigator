@@ -41,8 +41,9 @@ export const matchingFunding = (plan: CustomerPlan, selected: SelectedFunding | 
   selected && selected.basis === fundingBasis(plan) && selected.openingCents === parseEuroCents(plan.capital.initial) && (selected.timing === null || timeline && selected.timing === timingBasis(timeline))
     ? selected : null;
 
-export function selectScenarioFunding(plan: CustomerPlan, caseId: string, bookingMonth: string, timeline?: Timeline): SelectedFunding | null {
-  const trial = customerGrant(plan);
+export function selectScenarioFunding(plan: CustomerPlan, caseId: string, bookingMonth: string, timeline?: Timeline,
+  modeledChildCount: number | null = null): SelectedFunding | null {
+  const trial = customerGrant(plan, modeledChildCount);
   if (trial.status !== "calculated") return null;
   const { result, input } = trial;
   try { monthIndex(bookingMonth); }

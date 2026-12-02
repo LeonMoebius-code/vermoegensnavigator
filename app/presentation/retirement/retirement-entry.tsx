@@ -1,7 +1,7 @@
 import { newPremiumIdentity } from "../../domain/retirement/premium-contract";
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import { directGrantRuleContext } from "../../domain/retirement/direct-grant-rules";
-import { changeYear, euro, parseEuroCents } from "./direct-grant-adapter";
+import { euro, invalidateGrantReview } from "./direct-grant-adapter";
 import { oldRiesterRuleContext } from "../../domain/retirement/old-riester-grant-rules";
 import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId, previewComparison, previewOldGrant,
   type Comparison, type NewScenario, type OldDraft, type OldField, type OldPreview, type NewPreview } from "./old-riester-adapter";
@@ -10,10 +10,10 @@ import { RetirementProducts, type ProductFinderStep } from "./retirement-product
 import { emptyProductAnswers, nextProductAnswers, nextProductSelection, type ProductId } from "./product-finder-data";
 import { RetirementCapital, type CapitalView } from "./retirement-capital";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, runCustomerCapital, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
-import { RetirementCustomer } from "./retirement-customer";
+import { RetirementAdvisorFunding } from "./retirement-advisor-funding";
 import { RetirementSavings } from "./retirement-savings";
 import { invalidateAnswer, RetirementInformation, RetirementQuestions } from "./retirement-questions";
-import { emptyRetirementAnswers, fundingCheck, modeledFunding, type RetirementAnswers } from "./funding-check";
+import { emptyRetirementAnswers, fundingCheck, type RetirementAnswers } from "./funding-check";
 import type { CapitalRun } from "./projection-adapter";
 import { DEFAULT_TIMELINE_DRAFT, resolvePremiumTimeline, type TimelineDraft } from "./premium-timeline";
 import { PremiumModelPanel, createModelController } from "./premium-model-panel";
@@ -161,7 +161,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
       setYearFocus(request => request + 1);
       return;
     }
-    if (target === "a2" && !advisor) initializeSavingsTiming();
+    if (target === "a2") initializeSavingsTiming();
     setStep(target);
   };
   const changeSituation = (current: CustomerPlan, next: CustomerPlan, affectsCalendarOrValidity = false): CustomerPlan => {
@@ -209,7 +209,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     storeAnswers({ ...currentAnswers.current, birthdayAfterJanuaryFirst: "", under67: "", additionalUnder67: "" });
     updatePlan(p => {
       const validityChanged = validBirthYear(p.birthYear, p.capital.start) !== validBirthYear(value, p.capital.start);
-      return changeSituation(p, { ...p, birthYear: value, evidence: changeYear(p.evidence, p.evidence.year) }, validityChanged);
+      return changeSituation(p, { ...p, birthYear: value, evidence: invalidateGrantReview(p.evidence) }, validityChanged);
     });
   };
   const storeProductFinder = (next: typeof productFinder) => {
@@ -322,15 +322,58 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const activeSelection = activePaymentBasis.effective && premiumTiming.mode !== "holdings_only" && !multipleContracts
     ? matchingFunding(activePaymentBasis.effective, premiumFunding, activePaymentBasis.timeline) : null;
   const check = fundingCheck(answers, plan.birthYear, paymentYear(plan.capital.start));
-  const scenario = !fundingEvidence && premiumTiming.mode !== "holdings_only" && payments.status === "valid"
-    ? modeledFunding(check, payments.total, parseEuroCents(answers.partnerContribution)) : null;
   const savingsYears = useMemo(() => !fundingEvidence && activePaymentBasis.timeline && ownBasis?.events
     ? savingsFundingYears(activePaymentBasis.timeline, ownBasis.events, { ...answers, otherContract: multipleContracts },
-      plan.birthYear, premiumTiming.birthMonth, childEndYears)
-    : [], [activePaymentBasis, ownBasis, answers, plan.birthYear, premiumTiming.birthMonth, childEndYears, fundingEvidence, multipleContracts]);
+      plan.birthYear, premiumTiming.birthMonth, childEndYears, plan.evidence)
+    : [], [activePaymentBasis, ownBasis, answers, plan.birthYear, premiumTiming.birthMonth, childEndYears, plan.evidence, fundingEvidence, multipleContracts]);
   const autoSelection = useMemo(() => !activeSelection && activePaymentBasis.effective && activePaymentBasis.timeline
     ? selectSavingsFunding(activePaymentBasis.effective, premiumId, activePaymentBasis.timeline, savingsYears) : null,
   [activeSelection, activePaymentBasis, premiumId, savingsYears]);
+  const chooseScenarioBooking = (month: string | null) => {
+    const timing = currentTiming.current, { manual, dossier } = latestFunding.current;
+    const current = currentPlan.current, liveAnswers = currentAnswers.current;
+    if (dossier || liveAnswers.otherContract) return false;
+    const active = timedPaymentBasis(current, timing);
+    if (month === (manual?.bookingMonth ?? null)) return true;
+    const choice = month === null || !active.effective || !active.timeline || timing.mode === "holdings_only" ? null
+      : selectScenarioFunding(active.effective, premiumId, month, active.timeline,
+        fundingCheck(liveAnswers, current.birthYear, paymentYear(current.capital.start)).childCount);
+    if (month !== null && !choice) return false;
+    premiumController.session.invalidate();
+    paymentInputRevision.current++;
+    updateFundingState({ manual: choice, dossier: null }); setPremiumRevision(newPremiumIdentity()); setDirty(true);
+    return true;
+  };
+  const chooseDossierHypothesis = () => {
+    const { dossier } = latestFunding.current;
+    const plan = currentPlan.current;
+    const choice = hypothesisBinding(plan, timedPaymentBasis(plan, currentTiming.current).timeline, dossier);
+    if (!choice || !dossier || choice === dossier.activation) return;
+    premiumController.session.invalidate();
+    paymentInputRevision.current++;
+    updateFundingState({ manual: null, dossier: { ...dossier, activation: choice } });
+    setPremiumRevision(newPremiumIdentity());
+    setDirty(true);
+  };
+  const bindDossier = () => {
+    const revision = paymentInputRevision.current;
+    return (payload: unknown) => {
+      if (revision !== paymentInputRevision.current) return false;
+      const before = latestFunding.current.dossier;
+      const data = readFundingEvidence(payload, before?.data);
+      const imported = importBoundFunding(currentPlan.current, currentTiming.current, data, before);
+      if (imported === before) return true;
+      paymentInputRevision.current++;
+      updateFundingState({ dossier: imported, manual: null });
+      if (before?.data.register.registerVersion !== imported.data.register.registerVersion
+        || before.boundOwnYearConflicts !== imported.boundOwnYearConflicts) {
+        premiumController.session.invalidate();
+        setPremiumRevision(newPremiumIdentity());
+      }
+      setDirty(true);
+      return true;
+    };
+  };
   const nextSavings = () => {
     if (!yearIsBound() || timedPaymentBasis(currentPlan.current, currentTiming.current).payments.status !== "valid") return false;
     navigateA("a3");
@@ -344,7 +387,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         {steps.map(item => <button key={item.id} aria-current={step === item.id ? "step" : undefined} onClick={() => navigateA(item.id)}>{item.label}</button>)}
       </nav>
       <div className="avd-segment" role="group" aria-label="Beratungsansicht">
-        <button type="button" aria-pressed={!advisor} onClick={() => { if (step === "a2") initializeSavingsTiming(); setAdvisor(false); }}>Kundenansicht</button>
+        <button type="button" aria-pressed={!advisor} onClick={() => setAdvisor(false)}>Kundenansicht</button>
         <button type="button" aria-pressed={advisor} onClick={() => setAdvisor(true)}>Berateransicht</button>
       </div>
     </div> : null}
@@ -379,56 +422,9 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
 
       {step === "a1" ? <RetirementQuestions answers={answers} check={check} plan={plan} change={answer}
         birth={changeBirth} yearFocus={yearFocus} next={() => navigateA("a2")} riester={enterB} />
-      : step === "a2" ? advisor ? <><RetirementCustomer plan={plan} change={updatePlan} back={() => navigateA("a1")}
-        timing={premiumTiming} changeTiming={changeTiming} advisor={advisor}
-        check={check} scenario={scenario}
-        boundFunding={fundingEvidence} fundingSelection={activeSelection?.bookingMonth ?? null} chooseFunding={month => {
-          const timing = currentTiming.current, { manual, dossier } = latestFunding.current;
-          if (dossier || currentAnswers.current.otherContract) return false;
-          const active = timedPaymentBasis(currentPlan.current, timing);
-          if (month === (manual?.bookingMonth ?? null)) return true;
-          const choice = month === null || !active.effective || !active.timeline || timing.mode === "holdings_only" ? null
-            : selectScenarioFunding(active.effective, premiumId, month, active.timeline);
-          if (month !== null && !choice) return false;
-          premiumController.session.invalidate();
-          paymentInputRevision.current++;
-          updateFundingState({ manual: choice, dossier: null }); setPremiumRevision(newPremiumIdentity()); setDirty(true);
-          return true;
-        }} next={nextSavings} /><FundingEvidencePanel value={fundingEvidence}
-        isCurrent={!ownBasis?.issue && currentBoundFunding(plan, activePaymentBasis.timeline, fundingEvidence)}
-        ownIssue={ownBasis?.issue ?? null}
-        hypothesisActive={dossierActive} canChoose={Boolean(dossierChoice)}
-        choose={() => {
-          const { dossier } = latestFunding.current;
-          const plan = currentPlan.current;
-          const choice = hypothesisBinding(plan, timedPaymentBasis(plan, currentTiming.current).timeline, dossier);
-          if (!choice || !dossier || choice === dossier.activation) return;
-          premiumController.session.invalidate();
-          paymentInputRevision.current++;
-          updateFundingState({ manual: null, dossier: { ...dossier, activation: choice } });
-          setPremiumRevision(newPremiumIdentity());
-          setDirty(true);
-        }}
-        bind={() => {
-          const revision = paymentInputRevision.current;
-          return payload => {
-            if (revision !== paymentInputRevision.current) return false;
-            const before = latestFunding.current.dossier;
-            const data = readFundingEvidence(payload, before?.data);
-            const imported = importBoundFunding(currentPlan.current, currentTiming.current, data, before);
-            if (imported === before) return true;
-            paymentInputRevision.current++;
-            updateFundingState({ dossier: imported, manual: null });
-            if (before?.data.register.registerVersion !== imported.data.register.registerVersion
-              || before.boundOwnYearConflicts !== imported.boundOwnYearConflicts) {
-              premiumController.session.invalidate();
-              setPremiumRevision(newPremiumIdentity());
-            }
-            setDirty(true);
-            return true;
-          };
-        }} /></> : <RetirementSavings plan={plan} timing={premiumTiming} basis={activePaymentBasis} own={ownBasis}
-          years={savingsYears} answers={answers} dossier={Boolean(fundingEvidence)} assessed={Boolean(activeSelection)}
+      : step === "a2" ? <>
+        <RetirementSavings plan={plan} timing={premiumTiming} basis={activePaymentBasis} own={ownBasis}
+          years={savingsYears} answers={answers} dossier={Boolean(fundingEvidence)} assessed={activeSelection?.bookingMonth ?? null} advisor={advisor}
           childEndYears={childEndYears} tax={taxRate} change={updatePlan} changeTiming={changeTiming}
           changeStart={changeSavingsStart} changeAnswer={answer}
           changeBirth={value => { changeBirth(value); initializeSavingsTiming(); }}
@@ -438,6 +434,18 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
             premiumController.session.invalidate(); setPremiumRevision(newPremiumIdentity()); setDirty(true);
           }}
           back={() => navigateA("a1")} next={nextSavings} />
+        <div className="retirement-customer avd-savings-advisor" hidden={!advisor}>
+          <PremiumTimelinePanel plan={plan} draft={premiumTiming} change={changeTiming} sharedSchedule />
+          <RetirementAdvisorFunding plan={plan} change={updatePlan} timing={premiumTiming}
+            basis={activePaymentBasis} own={ownBasis} boundFunding={fundingEvidence} modeled={check.status !== "open"}
+            childAnswerKnown={answers.childBenefit === "yes" || answers.childBenefit === "no"} modeledChildCount={check.childCount}
+            fundingSelection={activeSelection?.bookingMonth ?? null} chooseFunding={chooseScenarioBooking} />
+          {advisor && <FundingEvidencePanel value={fundingEvidence}
+            isCurrent={!ownBasis?.issue && currentBoundFunding(plan, activePaymentBasis.timeline, fundingEvidence)}
+            ownIssue={ownBasis?.issue ?? null} hypothesisActive={dossierActive} canChoose={Boolean(dossierChoice)}
+            choose={chooseDossierHypothesis} bind={bindDossier} />}
+        </div>
+      </>
       : step === "a3" ? <>
         <RetirementProducts selected={productFinder.selected} toggleSelection={toggleProduct} answers={productFinder.answers}
           changeAnswers={changeProductAnswers} step={productStep} navigate={setProductStep} next={() => navigateA("a4")} />
@@ -491,7 +499,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         </div>
       </>}
     </>}
-    {step !== "choice" && <button className="secondary retirement-restart" onClick={restart}>Spezialentwurf neu starten</button>}
+    {step !== "choice" && <button className="secondary retirement-restart" onClick={restart}>Neue Berechnung starten</button>}
   </div>;
 });
 

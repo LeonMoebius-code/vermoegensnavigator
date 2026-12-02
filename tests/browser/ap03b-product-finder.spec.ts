@@ -225,10 +225,10 @@ test("AP03B-19: A/B switch keeps the ephemeral A3 draft, discard clears it witho
   await expect(select(page, "ruv-standard")).toBeChecked();
   expect(await storage()).toEqual(before);
   page.once("dialog", dialog => dialog.dismiss());
-  await button(page, "Spezialentwurf neu starten").click();
+  await button(page, "Neue Berechnung starten").click();
   await expect(select(page, "ruv-standard")).toBeChecked();
   page.once("dialog", dialog => dialog.accept());
-  await button(page, "Spezialentwurf neu starten").click();
+  await button(page, "Neue Berechnung starten").click();
   await button(page, "Neue Altersvorsorge planen").click();
   await button(page, "A3 Produktvergleich").click();
   await expect(currentQuestion(page).getByRole("radio", { checked: true })).toHaveCount(0);

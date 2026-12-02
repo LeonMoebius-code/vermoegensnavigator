@@ -1,17 +1,22 @@
 import { monthIndex } from "../../domain/retirement/premium-calendar";
 import type { Timeline } from "../../domain/retirement/premium-calendar";
 import type { Cashflow } from "../../domain/retirement/premium-contract";
-import { parseEuroCents } from "./direct-grant-adapter";
-import { fundingCheck, modeledFunding, type RetirementAnswers } from "./funding-check";
+import { disputedChildPositions, parseEuroCents, type GrantDraft } from "./direct-grant-adapter";
+import { fundingCheck, modeledFunding, type FundingCheck, type RetirementAnswers } from "./funding-check";
 
 export type SavingsFundingYear = ReturnType<typeof savingsFundingYears>[number];
 
 export function savingsFundingYears(timeline: Timeline, payments: readonly Cashflow[], answers: RetirementAnswers,
-  birthYear: string, birthMonth: string, childEndYears: Readonly<Record<number, string>>) {
+  birthYear: string, birthMonth: string, childEndYears: Readonly<Record<number, string>>, evidence: GrantDraft) {
   if (timeline.contributions.kind !== "regular") return [];
   const { first, last } = timeline.contributions;
   const firstYear = Number(first.slice(0, 4));
   const lastYear = Number(last.slice(0, 4));
+  // The projection carries the first year's modeled situation into the following years.
+  // Its reviewed exclusions follow that same situation, within the applicable child periods.
+  const review = evidence.year === firstYear ? evidence : null;
+  const eligibilityDenied = review?.entitlement === "ineligible" || review?.entitlementDenied === true;
+  const allAssignmentsDisputed = review?.childrenStatus === "conflicting";
   const annual = new Map<number, bigint>();
   for (const payment of payments) {
     const year = Math.floor(monthIndex(payment.month) / 12);
@@ -25,9 +30,15 @@ export function savingsFundingYears(timeline: Timeline, payments: readonly Cashf
     const own = Number(annual.get(year) ?? 0n);
     const yearlyAnswers: RetirementAnswers = { ...answers, year: yearText, priorBonus: bonusUsed ? "yes" : answers.priorBonus,
       birthdayAfterJanuaryFirst: answers.birthdayAfterJanuaryFirst || (Number(birthMonth) > 1 ? "yes" : "") };
-    const check = fundingCheck(yearlyAnswers, birthYear, yearText, year > 2028 ? "2028" : yearText);
+    const modeledCheck = fundingCheck(yearlyAnswers, birthYear, yearText, year > 2028 ? "2028" : yearText);
+    const check: FundingCheck = eligibilityDenied
+      ? { ...modeledCheck, eligible: false, status: "ineligible", childCount: null }
+      : modeledCheck;
     const childEndErrors = new Map<number, string>();
-    const childIds = Array.from({ length: check.childCount ?? 0 }, (_, child) => child + 1).filter(child => {
+    const disputedChildren = new Set(review ? disputedChildPositions(review, check.childCount) : []);
+    const modeledChildren = Array.from({ length: check.childCount ?? 0 }, (_, child) => child + 1);
+    const candidates = new Set([...modeledChildren, ...disputedChildren]);
+    const activeChildren = [...candidates].filter(child => {
       const end = childEndYears[child];
       if (!end) return year === firstYear;
       if (!/^\d{4}$/.test(end)) childEndErrors.set(child, "Bitte ein vierstelliges Jahr eingeben oder das Feld leeren.");
@@ -36,15 +47,19 @@ export function savingsFundingYears(timeline: Timeline, payments: readonly Cashf
       else return year <= Number(end);
       return false;
     });
-    const candidateCount = childIds.length + childEndErrors.size;
+    const childAssignmentConflict = Boolean(allAssignmentsDisputed && year === firstYear
+      || [...activeChildren, ...childEndErrors.keys()].some(child => allAssignmentsDisputed || disputedChildren.has(child)));
+    const childIds = activeChildren.filter(child => !allAssignmentsDisputed && !disputedChildren.has(child));
+    const candidateCount = Math.max(activeChildren.length + childEndErrors.size, childAssignmentConflict ? 1 : 0);
     const estimate = Number.isSafeInteger(own)
       ? modeledFunding({ ...check, childCount: check.childCount === null ? null : candidateCount }, own, partner) : null;
-    const amounts = estimate && childEndErrors.size > 0 && estimate.child !== 0 ? { ...estimate, child: null, total: null } : estimate;
-    const knownChildCents = estimate?.child && childEndErrors.size > 0
+    const childOpen = childEndErrors.size > 0 || childAssignmentConflict;
+    const amounts = estimate && childOpen && estimate.child !== 0 ? { ...estimate, child: null, total: null } : estimate;
+    const knownChildCents = estimate?.child && childOpen
       ? estimate.child / candidateCount * childIds.length : estimate?.child ?? null;
     bonusUsed ||= Boolean(amounts?.bonus);
     return { year, month: year === lastYear ? last : `${yearText}-12`, own: Number.isSafeInteger(own) ? own : null,
-      check, childIds, childEndErrors, knownChildCents, amounts };
+      check, eligibilityDenied, childAssignmentConflict, childIds, childEndErrors, knownChildCents, amounts };
   });
 }
 

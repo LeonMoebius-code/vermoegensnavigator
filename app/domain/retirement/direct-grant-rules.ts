@@ -15,3 +15,16 @@ export function directGrantRuleContext(id: DirectGrantRuleId): DirectGrantRuleCo
     ],
   };
 }
+
+/** Annual own contributions in cents for the checked new-contract rule years. */
+export const newContractContributionLimits: Readonly<Record<DirectGrantRuleId, number>> = {
+  "estg-2027-v1": 684000,
+  "estg-2028-v1": 684000,
+};
+
+export const directContributionThresholds = {
+  minimum: 12000,
+  fullChild: 30000,
+  firstBaseTier: 36000,
+  fullBase: 180000,
+} as const;

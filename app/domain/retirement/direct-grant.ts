@@ -1,5 +1,5 @@
 import type { DirectGrantInput, DirectGrantIssueCode, DirectGrantResult, DirectGrantRuleContext } from "./direct-grant-contract";
-import { directGrantRuleContext } from "./direct-grant-rules";
+import { directContributionThresholds, directGrantRuleContext } from "./direct-grant-rules";
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -106,10 +106,12 @@ function checkedDirectGrant(input: unknown): DirectGrantResult {
 /** Amount formula shared by the checked single-contract and person-year boundaries. */
 export function directGrantAmounts(cents: number, childIds: readonly string[]) {
   // Numerator is bounded by 216000. Integer quarter-cents avoid binary rounding.
-  const numerator = cents < 12000 ? 0 : 2 * Math.min(cents, 36000) + Math.min(Math.max(cents - 36000, 0), 144000);
+  const { minimum, firstBaseTier, fullBase, fullChild } = directContributionThresholds;
+  const numerator = cents < minimum ? 0
+    : 2 * Math.min(cents, firstBaseTier) + Math.min(Math.max(cents - firstBaseTier, 0), fullBase - firstBaseTier);
   if (numerator % 4 !== 0) return { numerator };
   const baseGrantCents = numerator / 4;
-  const childCents = cents < 12000 ? 0 : Math.min(cents, 30000);
+  const childCents = cents < minimum ? 0 : Math.min(cents, fullChild);
   const childGrants = childIds.map(childId => ({ childId, grantCents: childCents }));
   const childrenGrantCents = childCents * childGrants.length;
   return { baseGrantCents, childGrants, childrenGrantCents, totalGrantCents: baseGrantCents + childrenGrantCents };

@@ -5,7 +5,7 @@ import { calculateM1, calculateM2 } from "../../app/domain/retirement/savings-mo
 import type { Catalog } from "../../app/domain/retirement/catalog-contract";
 import { reference, revisionHash } from "../../app/domain/retirement/identity-contract";
 
-import { openGrantEvidence, useAdvisorView } from "./ap04b-ux2-helpers";
+import { openAnnualTarget, openGrantEvidence, useAdvisorView } from "./ap04b-ux2-helpers";
 
 const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
 const input = (p: Page, label: string) => p.getByLabel(label, { exact: true });
@@ -42,14 +42,14 @@ for (const width of [375, 768, 1280]) test(`UX01/03/04/06–13/24/26/33/34/37–
   await noOverflow(page);
   await capture(page, info, `02-Foerderstatus-${width}`);
   await useAdvisorView(page);
-  await button(page, "Weiter zum eigenen Sparplan").click();
-  await expect(page.getByRole("group", { name: "Beitragsziele" }).getByRole("button")).toHaveCount(5);
-  await input(page, "Ab wann möchten Sie sparen?").fill("2027-10");
-  await input(page, "Bis wann möchten Sie sparen?").fill("2027-12");
-  await page.getByText("Eigene Einmalzahlung ergänzen", { exact: true }).click();
-  await input(page, "Zusätzliche eigene Einmalzahlung einplanen").check();
+  await button(page, "Weiter zur Beitragsplanung").click();
+  await expect(page.getByRole("group", { name: "Beitragsziele" }).getByRole("button")).toHaveCount(4);
+  await input(page, "Sparbeginn").fill("2027-10");
+  await input(page, "Letzter Sparmonat").fill("2027-12");
+  await page.getByRole("button", { name: "+ Einmalzahlung ergänzen", exact: true }).click();
   await input(page, "Einmalzahlung in Euro").fill("90");
   await input(page, "Monat der Einmalzahlung").fill("2027-12");
+  await openAnnualTarget(page);
   await page.getByTestId("customer-annual-input").fill("120,01");
   await expect(page.getByTestId("contribution-explanation")).toContainText("0,01 € Centausgleich im Monat 2027-12");
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
@@ -176,7 +176,7 @@ test("UX36: P1 display authorizes only the explicit synthetic snapshot; reject c
 test("UX02/05/19–23/35: navigation preserves a valid preview, changes revoke it, discard can be canceled", async ({ page }) => {
   await entry(page);
   await button(page, "Neue Altersvorsorge planen").click();
-  await button(page, "Weiter zum eigenen Sparplan").click();
+  await button(page, "Weiter zur Beitragsplanung").click();
   await button(page, "A4 Kapitalentwicklung").click();
   await runNeutral(page);
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
@@ -210,7 +210,7 @@ test("UX05/22: A1 contract and child changes revoke dependent evidence and the p
   await input(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
   const childBenefit = input(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?");
   await childBenefit.selectOption("no");
-  await button(page, "Weiter zum eigenen Sparplan").click();
+  await button(page, "Weiter zur Beitragsplanung").click();
   await openGrantEvidence(page);
   await input(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
   await input(page, "Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed");
@@ -239,7 +239,7 @@ test("UX05/22: A1 contract and child changes revoke dependent evidence and the p
   await expect(page.getByTestId("scenario-line")).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Vorschau ist veraltet" })).toBeVisible();
   await button(page, "A1 Fördercheck").click();
-  await page.getByLabel(/Ich plane im selben Jahr Förderung/).check();
+  await page.getByLabel(/Weiteren Vertrag im selben Jahr/).check();
   await button(page, "A2 Sparen & Förderung").click();
   await openGrantEvidence(page);
   await expect(input(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("direct_confirmed");

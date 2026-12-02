@@ -7,7 +7,7 @@ const birthLabel = "Geburtsjahr (optional)";
 const status = (page: Page) => page.getByTestId("funding-orientation");
 const job = (page: Page) => retirementInput(page, "Berufsgruppe im Beitragsjahr");
 const additionalJob = (page: Page) => retirementInput(page, "Weitere förderrelevante Situation im Beitragsjahr");
-const next = (page: Page) => retirementButton(page, "Weiter zum eigenen Sparplan");
+const next = (page: Page) => retirementButton(page, "Weiter zur Beitragsplanung");
 
 async function enter(page: Page) {
   await page.goto("./");
@@ -53,7 +53,7 @@ test("A1 direct to A2: child assignment and one-time bonus update with the real 
   await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 €");
   await expect(page.getByTestId("a1-bonus")).toHaveText("200,00 €");
   await expect(page.getByTestId("total-grant")).toHaveText("890,00 €");
-  await expect(page.getByText("Beraterprüfung: Förderung und Sonderfälle")).toHaveCount(0);
+  await expect(page.getByText("Beraterprüfung: Förderung und Sonderfälle")).not.toBeVisible();
   await expect(page.getByText("Förderbelege und mehrere Verträge")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Förderannahme im Kapitalmodell verwenden" })).toHaveCount(0);
   await retirementInput(page, "Monatsrate in Euro").fill("25");
@@ -175,7 +175,10 @@ for (const child of ["yes", "no", "unknown"]) test(`A1 kindergeld ${child}: inco
   await retirementButton(page, "Berateransicht").click();
   await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
   await expect(retirementInput(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("unconfirmed");
-  await expect(retirementInput(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?")).toHaveValue(child === "unknown" ? "unknown" : child);
+  const childReview = retirementInput(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?");
+  if (child === "unknown") await expect(childReview).toHaveValue("unknown");
+  else await expect(childReview).toHaveCount(0);
+  if (child === "yes") await expect(page.getByRole("group", { name: "Kinder einzeln prüfen" })).toBeVisible();
   if (child === "no") await expect(page.getByLabel("Für Person und Jahr geprüft: keine einzubeziehenden Kinder")).not.toBeChecked();
 });
 

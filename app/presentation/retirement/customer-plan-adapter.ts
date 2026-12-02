@@ -25,14 +25,13 @@ export const paymentYear = (start: string) => validMonth(start) ? start.slice(0,
 export const incompleteYearMessage = "Beitragsjahr noch nicht vollständig. Bitte geben Sie ein gültiges vierstelliges Beitragsjahr ein. Bis dahin ist der gemeinsame Sparplan nicht berechenbar.";
 export const validBirthYear = (year: string, start: string) => !year || validContributionYear(year) && year <= start.slice(0, 4);
 
-export const contributionTargets = [
-  { cents: 12000, title: "Förder-Mindestbeitrag", note: "Jahresminimum im direkten Standardfall" },
-  { cents: 30000, title: "Kinderzulage voll", note: "Nur je tatsächlich förderfähigem und zugeordnetem Kind" },
-  { cents: 36000, title: "Erste Grundförderstufe voll", note: "Erste Grundförderstufe ausgeschöpft" },
-  { cents: 180000, title: "Höchste Grundzulage", note: "Darüber wächst die Grundzulage nicht weiter" },
-  { cents: 684000, title: "Höchster neuer Jahresbeitrag", note: "Je einschlägigem Neuvertrag, keine zusätzliche Grundzulage" },
-] as const;
 export const centsInput = (cents: number) => `${BigInt(cents) / 100n},${String(BigInt(cents) % 100n).padStart(2, "0")}`;
+export function spreadAnnualContribution(goal: number, firstOneOff: number, months: number) {
+  const net = BigInt(Math.max(0, goal - firstOneOff));
+  const installments = BigInt(months);
+  return { monthly: Number(net / installments), remainder: Number(net % installments) };
+}
+
 /** Payment arithmetic only, no legal or grant assumptions. Annual targets refer
  * to the first calendar year. Monthly payments continue, the cent remainder does not. */
 export function customerPayments(plan: CustomerPlan) {
@@ -48,9 +47,10 @@ export function customerPayments(plan: CustomerPlan) {
   const firstOneOff = c.oneOffEnabled && c.oneOffMonth.slice(0, 4) === c.start.slice(0, 4) ? oneOff : 0;
   const goal = plan.contribution ? parseEuroCents(plan.contribution.annual) : null;
   if (plan.contribution && goal === null) return { status: "invalid_input" as const, field: "annual" as const, message: "Bitte einen nichtnegativen Jahresbetrag mit höchstens zwei Nachkommastellen eingeben." };
-  const monthly = plan.contribution ? Number(BigInt(Math.max(0, goal! - firstOneOff)) / BigInt(months)) : parseEuroCents(c.monthly);
+  const spread = goal === null ? null : spreadAnnualContribution(goal, firstOneOff, months);
+  const monthly = spread?.monthly ?? parseEuroCents(c.monthly);
   if (monthly === null) return { status: "invalid_input" as const, field: "monthly" as const, message: "Bitte einen nichtnegativen Eurobetrag mit höchstens zwei Nachkommastellen eingeben." };
-  const remainder = plan.contribution ? Math.max(0, goal! - firstOneOff) % months : 0;
+  const remainder = spread?.remainder ?? 0;
   const total = BigInt(monthly) * BigInt(months) + BigInt(firstOneOff) + BigInt(remainder);
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) return { status: "invalid_input" as const, field: "monthly" as const, message: "Jahressumme überschreitet die sichere Ganzzahl-Centgrenze." };
   return { status: "valid" as const, months, monthly, firstOneOff, remainder, remainderMonth: lastMonth, total: Number(total), goal };
@@ -65,7 +65,7 @@ export function conditionalBaseGrant(plan: CustomerPlan): Preview | PlanError {
   if ("status" in d) return d;
   // A separate explicitly conditional standard-case calculation. Never write its
   // assumed evidence back to the plan or use it in a projection.
-  if (d.entitlement === "ineligible" || d.entitlement === "indirect" || d.regime === "old" || d.contract === "multiple"
+  if (d.entitlementDenied || d.entitlement === "ineligible" || d.entitlement === "indirect" || d.regime === "old" || d.contract === "multiple"
     || plan.funding === "special") return { status: "review_required", message: "Diese Konstellation benötigt eine gesonderte Prüfung. Kein direktes Standardszenario." };
   return previewGrant({ ...d, entitlement: "direct_confirmed", regime: "new_confirmed", contract: "single_eligible_confirmed",
     childrenStatus: "none_confirmed", children: [], contributionConfirmed: true });
@@ -90,14 +90,14 @@ export function plannedGrantDraft(plan: CustomerPlan): GrantDraft | PlanError {
     message: "Bitte einen nichtnegativen Eurobetrag mit höchstens zwei Nachkommastellen eingeben." };
   return d;
 }
-export function customerGrant(plan: CustomerPlan): Preview | PlanError {
+export function customerGrant(plan: CustomerPlan, modeledChildCount: number | null = null): Preview | PlanError {
   const d = plannedGrantDraft(plan);
   if ("status" in d) return d;
   if (plan.funding !== "checked") return { status: "review_required", message: "Ob die Förderung in Ihrem Fall möglich ist, prüfen wir gemeinsam." };
   if (plan.children === "unknown" || plan.children === "no" && d.childrenStatus !== "none_confirmed"
     || plan.children === "yes" && d.childrenStatus !== "assigned_confirmed")
     return { status: "review_required", message: "Für die Kinderzulage klären wir noch die Förderfähigkeit und Zuordnung." };
-  return previewGrant(d);
+  return previewGrant(d, modeledChildCount);
 }
 /** Any payment edit invalidates evidence of the contribution; a year/person edit all legal evidence. */
 export function editCustomerCapital(plan: CustomerPlan, capital: CapitalDraft,
