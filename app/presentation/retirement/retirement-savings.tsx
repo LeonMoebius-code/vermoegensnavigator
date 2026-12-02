@@ -75,7 +75,7 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
     && plan.evidence.children.every(child => child.status === "eligible_assigned_confirmed");
   const goals = [
     ...(canOfferFundingTargets ? [[minimum, "Mindestbeitrag"]] as const : []),
-    ...((direct && first && first.childIds.length > 0 || reviewedChild) ? [[fullChild, "Kinderzulage voll"]] as const : []),
+    ...(!first?.childAssignmentConflict && (direct && first && first.childIds.length > 0 || reviewedChild) ? [[fullChild, "Kinderzulage voll"]] as const : []),
     ...(direct ? [[firstBaseTier, "Erste Förderstufe"], [fullBase, "Volle Grundzulage"]] as const : []),
     ...(annualLimit !== null && canPlanGoals ? [[annualLimit, "Höchstbeitrag"]] as const : []),
   ];
@@ -234,6 +234,9 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
           {draftOnly && !own?.issue && <p className="avd-savings-muted">Der Jahresbeitrag folgt den erfassten Vertragszahlungen.</p>}
           {dossier && <p className="avd-savings-muted">Für die Zulagen gelten die Buchungen und Annahmen der Förderakte.</p>}
           {assessed && <p className="avd-savings-muted">Für A4 gilt die gewählte Förderbuchung im Monat {monthLabel(assessed)}.</p>}
+          {usableModel && first?.eligibilityDenied && <p className="avd-savings-muted">Die fachliche Prüfung ergibt keine Förderberechtigung.</p>}
+          {usableModel && !first?.eligibilityDenied && first?.childAssignmentConflict
+            && <p className="avd-savings-muted">Die Kinderzuordnung ist widersprüchlich.</p>}
           {insufficientFundingBasis && (annualLimit === null || (ownCents ?? 0) <= annualLimit) && <p className="avd-savings-muted">{firstCheck?.otherContract
             ? "Die Zulagenzuordnung bei mehreren Verträgen ist offen."
             : Number(year) < 2027 ? "Das neue Altersvorsorgedepot wird ab 2027 gefördert."

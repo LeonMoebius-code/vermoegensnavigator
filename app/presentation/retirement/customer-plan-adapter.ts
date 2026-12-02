@@ -65,7 +65,7 @@ export function conditionalBaseGrant(plan: CustomerPlan): Preview | PlanError {
   if ("status" in d) return d;
   // A separate explicitly conditional standard-case calculation. Never write its
   // assumed evidence back to the plan or use it in a projection.
-  if (d.entitlement === "ineligible" || d.entitlement === "indirect" || d.regime === "old" || d.contract === "multiple"
+  if (d.entitlementDenied || d.entitlement === "ineligible" || d.entitlement === "indirect" || d.regime === "old" || d.contract === "multiple"
     || plan.funding === "special") return { status: "review_required", message: "Diese Konstellation benötigt eine gesonderte Prüfung. Kein direktes Standardszenario." };
   return previewGrant({ ...d, entitlement: "direct_confirmed", regime: "new_confirmed", contract: "single_eligible_confirmed",
     childrenStatus: "none_confirmed", children: [], contributionConfirmed: true });

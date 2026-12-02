@@ -1,17 +1,16 @@
 import { useEffect, useId, useRef } from "react";
 import { incompleteYearMessage, validBirthYear, validContributionYear, type CustomerPlan } from "./customer-plan-adapter";
-import { changeYear, euro, parseEuroCents } from "./direct-grant-adapter";
+import { euro, invalidateGrantChildren, invalidateGrantReview, parseEuroCents } from "./direct-grant-adapter";
 import { occupationalQuestion, type FundingCheck, type RetirementAnswers } from "./funding-check";
 
 export function invalidateAnswer(plan: CustomerPlan, key: keyof RetirementAnswers): CustomerPlan {
   const e = plan.evidence;
-  const children = () => ({ childrenStatus: "unconfirmed" as const, children: e.children.map(c => ({ ...c, status: "assignment_unconfirmed" as const })) });
-  if (key === "year") return { ...plan, evidence: changeYear(e, e.year) };
-  if (key === "childBenefit" || key === "assignedChildren") return { ...plan, evidence: { ...e, ...children() } };
-  if (key === "otherContract") return { ...plan, evidence: { ...e, regime: "unconfirmed", contract: "unconfirmed", contributionConfirmed: false, ...children() } };
+  if (key === "year") return { ...plan, evidence: invalidateGrantReview(e) };
+  if (key === "childBenefit" || key === "assignedChildren") return { ...plan, evidence: { ...e, ...invalidateGrantChildren(e) } };
+  if (key === "otherContract") return { ...plan, evidence: { ...e, regime: "unconfirmed", contract: "unconfirmed", contributionConfirmed: false, ...invalidateGrantChildren(e) } };
   if (key === "priorBonus" || key === "birthdayAfterJanuaryFirst") return plan;
-  return { ...plan, evidence: { ...e, entitlement: "unconfirmed", contributionConfirmed: false,
-    ...(key === "household" || key === "partner" ? children() : {}) } };
+  return { ...plan, evidence: { ...e, entitlement: e.entitlement === "ineligible" ? "ineligible" : "unconfirmed", contributionConfirmed: false,
+    ...(key === "household" || key === "partner" ? invalidateGrantChildren(e) : {}) } };
 }
 
 export function RetirementInformation({ riester = false }: { riester?: boolean }) {

@@ -6,10 +6,11 @@ import type { DirectGrantChild, DirectGrantInput, DirectGrantResult } from "../.
 export interface GrantDraft {
   year: number;
   entitlement: DirectGrantInput["entitlement"];
+  entitlementDenied?: true;
   regime: DirectGrantInput["regime"];
   contract: DirectGrantInput["eligibleContractContext"];
   childrenStatus: "unconfirmed" | "none_confirmed" | "assigned_confirmed" | "conflicting";
-  children: readonly { id: string; status: DirectGrantChild["status"] }[];
+  children: readonly { id: string; status: DirectGrantChild["status"]; assignmentConflict?: true }[];
   mode: "annual" | "monthly";
   annual: string;
   monthly: string;
@@ -64,10 +65,29 @@ export function annualContribution(draft: GrantDraft): Contribution {
   return { status: "valid", cents: Number(total), terms: [monthly, Number(draft.months), oneOff] };
 }
 export function changeYear(draft: GrantDraft, year: number): GrantDraft {
-  return { ...draft, year, entitlement: "unconfirmed", regime: "unconfirmed", contract: "unconfirmed",
-    childrenStatus: "unconfirmed", children: draft.children.map(c => ({ ...c, status: "assignment_unconfirmed" })),
+  const { entitlementDenied, ...remaining } = draft;
+  return { ...remaining, year, entitlement: "unconfirmed", regime: "unconfirmed", contract: "unconfirmed",
+    childrenStatus: "unconfirmed", children: draft.children.map(({ id }) => ({ id, status: "assignment_unconfirmed" })),
     quality: "unconfirmed", contributionConfirmed: false };
 }
+/** An incomplete edit withdraws confirmations without resolving an explicit conflict. */
+export function invalidateGrantChildren(draft: GrantDraft): Pick<GrantDraft, "childrenStatus" | "children"> {
+  return {
+    childrenStatus: draft.childrenStatus === "conflicting" ? "conflicting" : "unconfirmed",
+    children: draft.children.map(child => child.status === "conflicting_assignment" || child.assignmentConflict
+      ? child : { ...child, status: "assignment_unconfirmed" }),
+  };
+}
+
+export function invalidateGrantReview(draft: GrantDraft): GrantDraft {
+  return {
+    ...changeYear(draft, draft.year),
+    ...invalidateGrantChildren(draft),
+    entitlement: draft.entitlement === "ineligible" ? "ineligible" : "unconfirmed",
+    ...(draft.entitlementDenied ? { entitlementDenied: true } : {}),
+  };
+}
+
 export function changeMode(draft: GrantDraft, mode: GrantDraft["mode"]): GrantDraft {
   return { ...draft, mode, annual: "", monthly: "", startMonth: "", months: "", hasOneOff: false,
     oneOff: "", contributionConfirmed: false };

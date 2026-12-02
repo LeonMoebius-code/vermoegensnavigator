@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { enterStep, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
+import { enterStep, openGrantEvidence, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
 
 async function enter(page: Page) {
   await page.goto("./");
@@ -143,4 +143,125 @@ test("A2 Polish: dynamic child goal and identical base plan in both modes", asyn
   await expect(child).toHaveCount(0);
   await expect(page.getByTestId("a1-child-grant")).toHaveText("0,00 €");
   await expect(rate).toHaveValue("25,00");
+});
+
+async function directChildCase(page: Page, children: number, lastMonth: string) {
+  await enter(page);
+  await retirementInput(page, "Geburtsjahr (optional)").fill("2004");
+  await retirementInput(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
+  await retirementInput(page, "Haben Sie den einmaligen Berufseinsteigerbonus bereits erhalten?").selectOption("no");
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
+  await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill(String(children));
+  await retirementButton(page, "Weiter zur Beitragsplanung").click();
+  await retirementButton(page, "Sparmonat direkt festlegen").click();
+  await retirementInput(page, "Letzter Sparmonat").fill(lastMonth);
+  await retirementInput(page, "Monatsrate in Euro").fill("30");
+}
+
+const withFunding = (page: Page) => page.getByTestId("premium-comparison").getByRole("row", { name: /Mit modellierten Zulagen 0 %/ });
+const knownCapital = (page: Page) => page.locator(".avd-headline-result > div")
+  .filter({ has: page.getByText("Berechenbarer Teil", { exact: true }) });
+const totalReturn = (page: Page) => retirementInput(page, "Jährliche Bruttogesamtrendite in %");
+
+for (const children of [1, 2]) test(`A2 Polish HOLD: only disputed child funding stays open with ${children} modeled children`, async ({ page }) => {
+  await directChildCase(page, children, "2027-12");
+  const childGoal = goal(page, "Kinderzulage voll");
+  const own = page.getByTestId("a2-own");
+  const childGrant = page.getByTestId("a1-child-grant");
+  const childReview = retirementInput(page, "Kind 1: Förderfähigkeit und Zuordnung");
+  const grantReview = page.getByLabel(/Den geplanten Jahres-Eigenbeitrag.*fachlich als förderfähig geprüft/);
+  const known = children === 1 ? "740,00 €" : "1.040,00 €";
+  const complete = children === 1 ? "1.040,00 €" : "1.340,00 €";
+  const assertDisputed = async () => {
+    await expect(childGoal).toHaveCount(0);
+    await expect(page.getByTestId("funding-from-a1")).toContainText("Die Kinderzuordnung ist widersprüchlich.");
+    await expect(own).toHaveText("360,00 €");
+    await expect(page.getByTestId("a1-base-grant")).toHaveText("180,00 €");
+    await expect(page.getByTestId("a1-bonus")).toHaveText("200,00 €");
+    await expect(childGrant).toHaveText(children === 1 ? "Offen" : "300,00 € berechenbar · Rest offen");
+    await expect(page.getByTestId("total-grant")).toHaveCount(0);
+    await expect(page.getByTestId("a2-tax")).toHaveText("Offen");
+  };
+
+  await expect(childGoal).toBeVisible();
+  await expect(page.getByTestId("total-inflow")).toHaveText(complete);
+  await openGrantEvidence(page);
+  await retirementButton(page, "Kind zur Prüfung hinzufügen").click();
+  await expect(childReview).toHaveValue("assignment_unconfirmed");
+  await expect(childGoal).toBeVisible();
+  await expect(grantReview).not.toBeChecked();
+  await childReview.selectOption("conflicting_assignment");
+  await assertDisputed();
+  await retirementButton(page, "Kundenansicht").click();
+  await assertDisputed();
+  await enterStep(page, "A4");
+  await totalReturn(page).fill("0");
+  await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
+  await expect(knownCapital(page)).toContainText(known);
+  await expect(retirementButton(page, "Modellvergleich fixieren")).toHaveCount(0);
+
+  await retirementButton(page, "Förderplan in A2 bearbeiten").click();
+  await openGrantEvidence(page);
+  await expect(childReview).toHaveValue("conflicting_assignment");
+  await childReview.selectOption("assignment_unconfirmed");
+  await assertDisputed();
+  await retirementButton(page, "Kundenansicht").click();
+  await assertDisputed();
+
+  await openGrantEvidence(page);
+  await childReview.selectOption("eligible_assigned_confirmed");
+  await expect(grantReview).not.toBeChecked();
+  await expect(childGoal).toHaveAccessibleName(/25 € pro Monat.*Jahresziel 300 €/);
+  await expect(page.getByTestId("total-inflow")).toHaveText(complete);
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(page.getByTestId("total-inflow")).toHaveText(complete);
+  await enterStep(page, "A4");
+  await expect(withFunding(page)).toContainText(complete);
+  await expect(knownCapital(page)).toHaveCount(0);
+});
+
+test("A2 Polish HOLD: reviewed ineligibility blocks A1 assumptions across views until the assessment is corrected", async ({ page }) => {
+  await directChildCase(page, 1, "2028-12");
+  const reviewedEligibility = retirementInput(page, "Geprüfte unmittelbare Berechtigung");
+  const childGoal = goal(page, "Kinderzulage voll");
+  const verifyDenied = async () => {
+    await expect(childGoal).toHaveCount(0);
+    await expect(goal(page, "Volle Grundzulage")).toHaveCount(0);
+    await expect(page.getByTestId("funding-from-a1")).toContainText("Die fachliche Prüfung ergibt keine Förderberechtigung.");
+    await expect(page.getByTestId("a1-base-grant")).toHaveText("0,00 €");
+    await expect(page.getByTestId("a1-child-grant")).toHaveText("0,00 €");
+    await expect(page.getByTestId("a1-bonus")).toHaveCount(0);
+    await expect(page.getByTestId("total-grant")).toHaveText("0,00 €");
+    await expect(page.getByTestId("a2-own")).toHaveText("360,00 €");
+  };
+  await expect(childGoal).toBeVisible();
+  await openGrantEvidence(page);
+  await reviewedEligibility.selectOption("ineligible");
+  await verifyDenied();
+  await retirementButton(page, "Kundenansicht").click();
+  await verifyDenied();
+  await enterStep(page, "A1");
+  await retirementInput(page, "Berufsgruppe im Beitragsjahr").selectOption("minijob");
+  await enterStep(page, "A2");
+  await verifyDenied();
+
+  await enterStep(page, "A4");
+  await totalReturn(page).fill("0");
+  await expect(withFunding(page)).toHaveCount(0);
+  await expect(page.getByTestId("premium-comparison").getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("720,00 €");
+  await expect(knownCapital(page)).toHaveCount(0);
+
+  await enterStep(page, "A2");
+  await openGrantEvidence(page);
+  await expect(reviewedEligibility).toHaveValue("ineligible");
+  await reviewedEligibility.selectOption("unconfirmed");
+  await verifyDenied();
+  await reviewedEligibility.selectOption("direct_confirmed");
+  await expect(page.getByLabel(/Den geplanten Jahres-Eigenbeitrag.*fachlich als förderfähig geprüft/)).not.toBeChecked();
+  await expect(childGoal).toBeVisible();
+  await expect(page.getByTestId("total-grant")).toHaveText("680,00 €");
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(page.getByTestId("total-inflow")).toHaveText("1.040,00 €");
+  await enterStep(page, "A4");
+  await expect(withFunding(page)).toContainText("1.580,00 €");
 });

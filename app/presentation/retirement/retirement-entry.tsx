@@ -1,7 +1,7 @@
 import { newPremiumIdentity } from "../../domain/retirement/premium-contract";
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import { directGrantRuleContext } from "../../domain/retirement/direct-grant-rules";
-import { changeYear, euro } from "./direct-grant-adapter";
+import { euro, invalidateGrantReview } from "./direct-grant-adapter";
 import { oldRiesterRuleContext } from "../../domain/retirement/old-riester-grant-rules";
 import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId, previewComparison, previewOldGrant,
   type Comparison, type NewScenario, type OldDraft, type OldField, type OldPreview, type NewPreview } from "./old-riester-adapter";
@@ -209,7 +209,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     storeAnswers({ ...currentAnswers.current, birthdayAfterJanuaryFirst: "", under67: "", additionalUnder67: "" });
     updatePlan(p => {
       const validityChanged = validBirthYear(p.birthYear, p.capital.start) !== validBirthYear(value, p.capital.start);
-      return changeSituation(p, { ...p, birthYear: value, evidence: changeYear(p.evidence, p.evidence.year) }, validityChanged);
+      return changeSituation(p, { ...p, birthYear: value, evidence: invalidateGrantReview(p.evidence) }, validityChanged);
     });
   };
   const storeProductFinder = (next: typeof productFinder) => {
@@ -324,8 +324,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const check = fundingCheck(answers, plan.birthYear, paymentYear(plan.capital.start));
   const savingsYears = useMemo(() => !fundingEvidence && activePaymentBasis.timeline && ownBasis?.events
     ? savingsFundingYears(activePaymentBasis.timeline, ownBasis.events, { ...answers, otherContract: multipleContracts },
-      plan.birthYear, premiumTiming.birthMonth, childEndYears)
-    : [], [activePaymentBasis, ownBasis, answers, plan.birthYear, premiumTiming.birthMonth, childEndYears, fundingEvidence, multipleContracts]);
+      plan.birthYear, premiumTiming.birthMonth, childEndYears, plan.evidence)
+    : [], [activePaymentBasis, ownBasis, answers, plan.birthYear, premiumTiming.birthMonth, childEndYears, plan.evidence, fundingEvidence, multipleContracts]);
   const autoSelection = useMemo(() => !activeSelection && activePaymentBasis.effective && activePaymentBasis.timeline
     ? selectSavingsFunding(activePaymentBasis.effective, premiumId, activePaymentBasis.timeline, savingsYears) : null,
   [activeSelection, activePaymentBasis, premiumId, savingsYears]);

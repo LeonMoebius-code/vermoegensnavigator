@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { directGrantRuleContext } from "../../domain/retirement/direct-grant-rules";
-import { changeYear, euro, type GrantDraft } from "./direct-grant-adapter";
+import { euro, invalidateGrantChildren, invalidateGrantReview, type GrantDraft } from "./direct-grant-adapter";
 import { conditionalBaseGrant, customerGrant, paymentYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { DEFAULT_TIMELINE_DRAFT, type TimelineDraft } from "./premium-timeline";
 import { deriveFunding, claimVersion } from "../../domain/retirement/premium-funding";
@@ -29,17 +29,17 @@ export function RetirementAdvisorFunding({ plan, change, fundingSelection = null
       && !samePersonYear(current)) return current;
     const next = { ...current.evidence, [key]: value };
     if (key === "entitlement" || key === "regime" || key === "contract") next.contributionConfirmed = false;
-    if (key === "regime" || key === "contract") {
-      next.childrenStatus = "unconfirmed";
-      next.children = next.children.map(c => ({ ...c, status: "assignment_unconfirmed" }));
+    if (key === "entitlement") {
+      if (value === "ineligible" || value === "unconfirmed" && current.evidence.entitlement === "ineligible") next.entitlementDenied = true;
+      else if (value !== "unconfirmed") delete next.entitlementDenied;
     }
+    if (key === "regime" || key === "contract") Object.assign(next, invalidateGrantChildren(current.evidence));
     return { ...current, evidence: next };
   });
   const updateFunding = (funding: CustomerPlan["funding"]) => change(current => funding === current.funding
-    ? current : { ...current, funding, evidence: changeYear(current.evidence, current.evidence.year) });
+    ? current : { ...current, funding, evidence: invalidateGrantReview(current.evidence) });
   const updateChildren = (children: CustomerPlan["children"]) => change(current => children === current.children ? current : {
-    ...current, children, evidence: { ...current.evidence, childrenStatus: "unconfirmed",
-      children: current.evidence.children.map(c => ({ ...c, status: "assignment_unconfirmed" })) },
+    ...current, children, evidence: { ...current.evidence, ...invalidateGrantChildren(current.evidence) },
   });
   const confirmNoChildren = (checked: boolean) => change(current => {
     if (current.children !== "no" || checked && (!samePersonYear(current) || current.evidence !== plan.evidence)) return current;
@@ -54,8 +54,11 @@ export function RetirementAdvisorFunding({ plan, change, fundingSelection = null
     if (current.children !== "yes" || !child || child.status === status) return current;
     if (status === "eligible_assigned_confirmed" && (!sameChildContext(current)
       || child.status !== plan.evidence.children.find(c => c.id === id)?.status)) return current;
-    return { ...current, evidence: { ...current.evidence, childrenStatus: "assigned_confirmed",
-      children: current.evidence.children.map(c => c.id === id ? { ...c, status } : c) } };
+    const assignmentConflict = status === "conflicting_assignment"
+      || status !== "eligible_assigned_confirmed" && (child.status === "conflicting_assignment" || child.assignmentConflict);
+    return { ...current, evidence: { ...current.evidence,
+      childrenStatus: current.evidence.childrenStatus === "conflicting" ? "conflicting" : "assigned_confirmed",
+      children: current.evidence.children.map(c => c.id === id ? { id, status, ...(assignmentConflict ? { assignmentConflict: true } : {}) } : c) } };
   });
   const removeChild = (id: string) => change(current => ({ ...current, evidence: {
     ...current.evidence, children: current.evidence.children.filter(c => c.id !== id),
@@ -63,7 +66,8 @@ export function RetirementAdvisorFunding({ plan, change, fundingSelection = null
   const addChild = () => {
     const id = crypto.randomUUID();
     change(current => current.children !== "yes" ? current : {
-      ...current, evidence: { ...current.evidence, childrenStatus: "assigned_confirmed",
+      ...current, evidence: { ...current.evidence,
+        childrenStatus: current.evidence.childrenStatus === "conflicting" ? "conflicting" : "assigned_confirmed",
         children: [...current.evidence.children, { id, status: "assignment_unconfirmed" }] },
     });
   };
