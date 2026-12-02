@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Locator, type TestInfo } from "@playwright/test";
-import { openNeutralSettings, openGrantEvidence, runNeutral } from "./ap04b-ux2-helpers";
+import { openAnnualTarget, openNeutralSettings, openGrantEvidence, runNeutral } from "./ap04b-ux2-helpers";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -174,6 +174,7 @@ test("A4B-10: the advisor assessment preserves the separate legacy scenario and 
   await entry(page);
   await button(page,"A2 Sparen & Förderung").click();
   await openGrantEvidence(page);
+  await openAnnualTarget(page);
   await input(page,"Jahresziel für das erste Kalenderjahr in Euro").fill("360");
   await input(page,"Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
   await input(page,"Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed");
@@ -182,7 +183,7 @@ test("A4B-10: the advisor assessment preserves the separate legacy scenario and 
   await input(page,"Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
   await input(page,"Für Person und Jahr geprüft: keine einzubeziehenden Kinder").check();
   await input(page,"Den geplanten Jahres-Eigenbeitrag für Person, Vertrag und Jahr fachlich als förderfähig geprüft").check();
-  await expect(page.getByTestId("total-grant")).toHaveText("180,00 €");
+  await expect(page.getByTestId("advisor-total-grant")).toHaveText("180,00 €");
   await button(page,"A4 Kapitalentwicklung").click();
   await openNeutralSettings(page);
   await expect(input(page,"Eigene monatliche Einzahlung in Euro")).toHaveValue("30,00");
@@ -190,6 +191,7 @@ test("A4B-10: the advisor assessment preserves the separate legacy scenario and 
   await expect(metric(model(page),"Separat spezifizierte Zulagen")).toHaveText("0,00 €");
   await expect(metric(model(page),"Eigene Einzahlungen")).toHaveText("10.800,00 €");
   await button(page,"A2 Sparen & Förderung").click();
+  await openAnnualTarget(page);
   await input(page,"Jahresziel für das erste Kalenderjahr in Euro").fill("600");
   await expect(page.getByTestId("grant-result")).toHaveCount(0);
   await button(page,"A4 Kapitalentwicklung").click();
@@ -202,7 +204,7 @@ test("A4B-10: the advisor assessment preserves the separate legacy scenario and 
 });
 for(const destination of ["Übersicht","Ergebnis & Export","Neustart"])test(`A4B-11: existing discard/cancel guard protects A4 at ${destination}`,async({page})=>{
   await a4(page);await zeroForm(page);await calculate(page);const before=await state(page);
-  const action=()=>destination==="Neustart"?button(page,"Spezialentwurf neu starten").click():nav(page,destination).click();
+  const action=()=>destination==="Neustart"?button(page,"Neue Berechnung starten").click():nav(page,destination).click();
   page.once("dialog",d=>d.dismiss());await action();await expect(metric(model(page),"Vollständiger Endwert im gewählten Modell")).toHaveText("300,00 €");expect(await state(page)).toEqual(before);
   page.once("dialog",d=>d.accept());await action();expect(await state(page)).toEqual(before);
   if(destination!=="Neustart")await nav(page,"Altersvorsorge").click();await button(page,"Neue Altersvorsorge planen").click();await button(page,"A4 Kapitalentwicklung").click();await noResult(page);

@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { gzipSync } from "node:zlib";
 import { clearNeutralReturns, enterStep, openGrantEvidence, runNeutral } from "./ap04b-ux2-helpers";
 const label = (p: Page, name: string) => p.getByLabel(name, { exact: true });
-async function enter(p: Page) { await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click(); await p.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click(); await p.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click(); }
+async function enter(p: Page) { await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click(); await p.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click(); await p.getByRole("button", { name: "Weiter zur Beitragsplanung", exact: true }).click(); }
 async function zero(p: Page) {
   await label(p, "Sparbeginn").fill("2027-10");
   await label(p, "Letzter Sparmonat").fill("2027-12");
@@ -59,11 +59,11 @@ test("UX03 customer Yes never confirms a grant; advisor evidence required and re
   await label(page, "Für Person und Jahr geprüft: keine einzubeziehenden Kinder").check();
   await label(page, "Den geplanten Jahres-Eigenbeitrag für Person, Vertrag und Jahr fachlich als förderfähig geprüft").check();
   await expect(page.getByTestId("customer-base-grant")).toHaveText("390,00 €");
-  await label(page, "Wie viel möchten Sie monatlich einzahlen?").fill("150");
+  await label(page, "Monatsrate in Euro").fill("150");
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
   await expect(label(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("direct_confirmed");
   await expect(label(page, "Den geplanten Jahres-Eigenbeitrag für Person, Vertrag und Jahr fachlich als förderfähig geprüft")).not.toBeChecked();
-  await label(page, "Ab wann möchten Sie sparen?").fill("2028-01");
+  await label(page, "Sparbeginn").fill("2028-01");
   await expect(label(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("unconfirmed");
 });
 
@@ -107,7 +107,7 @@ test("UX03 optional ETF comparison uses the same period and own payments", async
 test("UX03 customer draft survives internal navigation; general storage stays byte-identical", async ({ page }) => {
   await enter(page); const before = await page.evaluate(() => ({ local: JSON.stringify(localStorage), session: JSON.stringify(sessionStorage) }));
   await label(page, "Monatsrate in Euro").fill("125");
-  await page.getByRole("button", { name: "A/B-Auswahl", exact: true }).click(); await page.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click(); await page.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click();
+  await page.getByRole("button", { name: "A/B-Auswahl", exact: true }).click(); await page.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click(); await page.getByRole("button", { name: "Weiter zur Beitragsplanung", exact: true }).click();
   await expect(label(page, "Monatsrate in Euro")).toHaveValue("125");
   page.once("dialog", d => d.dismiss()); await page.locator(".sidebar nav").getByRole("button", { name: /Beratungsfälle/ }).click();
   await expect(page.getByTestId("customer-retirement")).toBeVisible();

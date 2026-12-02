@@ -112,24 +112,24 @@ test("A1 neutral model and A/B route retain answers without creating persisted e
   await page.getByLabel(/Leben Sie in einer Ehe/).selectOption("yes");
   const partner = page.getByLabel(/Ist Ihre Partnerin oder Ihr Partner unmittelbar/);
   await partner.selectOption("new");
-  await page.getByLabel(/Ich plane im selben Jahr Förderung/).check();
+  await page.getByLabel(/Weiteren Vertrag im selben Jahr/).check();
   await button(page, "Riester-Bestand prüfen").click();
   await expect(page.getByTestId("old-result")).toHaveCount(0);
   await button(page, "A/B-Auswahl").click();
   await button(page, "Neue Altersvorsorge planen").click();
   await expect(partner).toHaveValue("new");
   await expect(page.getByLabel(yearLabel, { exact: true })).toHaveValue("2028");
-  await button(page, "Weiter zum eigenen Sparplan").click();
+  await button(page, "Weiter zur Beitragsplanung").click();
   await expect(page.getByTestId("funding-from-a1")).toContainText("Die Zulagenzuordnung bei mehreren Verträgen ist offen.");
   await runNeutral(page);
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
   await enterStep(page, "A1");
   expect(await page.evaluate(() => JSON.stringify({ local: localStorage, session: sessionStorage }))).toBe(before);
   page.once("dialog", d => d.dismiss());
-  await button(page, "Spezialentwurf neu starten").click();
+  await button(page, "Neue Berechnung starten").click();
   await expect(page.getByLabel(yearLabel, { exact: true })).toHaveValue("2028");
   page.once("dialog", d => d.accept());
-  await button(page, "Spezialentwurf neu starten").click();
+  await button(page, "Neue Berechnung starten").click();
   await button(page, "Neue Altersvorsorge planen").click();
   await expect(page.getByLabel(yearLabel, { exact: true })).toHaveValue("2027");
   await expect(employment(page)).toHaveValue("");
@@ -137,7 +137,7 @@ test("A1 neutral model and A/B route retain answers without creating persisted e
 
 test("UX1 correction of a previously confirmed personal case blocks stale grant immediately", async ({ page }) => {
   await questions(page); await employment(page).selectOption("employee");
-  await button(page, "Weiter zum eigenen Sparplan").click();
+  await button(page, "Weiter zur Beitragsplanung").click();
   await openGrantEvidence(page);
   await page.getByLabel("Wurde Ihre Förderberechtigung bereits geklärt?", { exact: true }).selectOption("checked");
   await page.getByLabel("Gibt es Kinder, für die eine Kinderzulage infrage kommt?", { exact: true }).selectOption("no");
@@ -154,12 +154,12 @@ test("UX1 correction of a previously confirmed personal case blocks stale grant 
   await page.getByLabel("Den geplanten Jahres-Eigenbeitrag für Person, Vertrag und Jahr fachlich als förderfähig geprüft", { exact: true }).check();
   await expect(page.getByTestId("customer-base-grant")).toHaveText("390,00 €");
   await enterStep(page, "A1");
-  await button(page, "Weiter zum eigenen Sparplan").click();
+  await button(page, "Weiter zur Beitragsplanung").click();
   await expect(page.getByTestId("customer-base-grant")).toHaveText("390,00 €");
   await enterStep(page, "A1");
   await employment(page).selectOption("self");
   await expect(page.getByTestId("funding-orientation")).toHaveText("Ihre Zulagenberechtigung ist noch offen");
-  await button(page, "Weiter zum eigenen Sparplan").click();
+  await button(page, "Weiter zur Beitragsplanung").click();
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
   await openGrantEvidence(page);
   await expect(page.getByLabel("Geprüfte unmittelbare Berechtigung", { exact: true })).toHaveValue("unconfirmed");

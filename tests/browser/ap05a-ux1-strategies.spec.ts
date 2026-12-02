@@ -119,7 +119,7 @@ test("UXB-06: navigation preserves B answers/choices and independent A draft, no
 
 for (const action of ["Neustart", "Verlassen", "Reload"]) test(`UXB-07: ${action} warns for strategy-only changes, cancel retains and accept discards`, async ({ page }) => {
   await enter(page); const before = await storage(page); await btn(page, "Für mich prüfen: Strategie 3").click();
-  const execute = async () => action === "Neustart" ? btn(page, "Spezialentwurf neu starten").click() : action === "Reload" ? page.reload() : page.locator(".sidebar nav").getByRole("button", { name: /Übersicht/ }).click();
+  const execute = async () => action === "Neustart" ? btn(page, "Neue Berechnung starten").click() : action === "Reload" ? page.reload() : page.locator(".sidebar nav").getByRole("button", { name: /Übersicht/ }).click();
   if (action === "Reload") {
     // An aborted reload need not reject with ERR_ABORTED. Observe the actual
     // beforeunload decision and document identity instead of a browser error code.

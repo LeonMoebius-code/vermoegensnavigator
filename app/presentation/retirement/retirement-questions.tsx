@@ -133,10 +133,6 @@ export function RetirementQuestions({ answers: a, check, plan, change, birth, ne
           {birthError && <small className="retirement-field-error" id={id("birth-error")} role="alert">{birthError}</small>}
         </div>
       </div>
-      {(check.needsBonusBirthday || check.needsBonusHistory) && <div className="avd-a1-followup">
-        {check.needsBonusBirthday && select("birthdayAfterJanuaryFirst", "Fällt Ihr 25. Geburtstag nach dem 1. Januar des Beitragsjahres?", yesNo)}
-        {check.needsBonusHistory && select("priorBonus", "Haben Sie den einmaligen Berufseinsteigerbonus bereits erhalten?", yesNo)}
-      </div>}
       <div className="avd-a1-field">
         <label htmlFor={id("employment")}>Berufsgruppe im Beitragsjahr</label>
         <select id={id("employment")} value={a.employment}
@@ -147,6 +143,10 @@ export function RetirementQuestions({ answers: a, check, plan, change, birth, ne
           </optgroup>)}
         </select>
       </div>
+      {(check.needsBonusBirthday || check.needsBonusHistory) && <div className="avd-a1-followup">
+        {check.needsBonusBirthday && select("birthdayAfterJanuaryFirst", "Fällt Ihr 25. Geburtstag nach dem 1. Januar des Beitragsjahres?", yesNo)}
+        {check.needsBonusHistory && select("priorBonus", "Haben Sie den einmaligen Berufseinsteigerbonus bereits erhalten?", yesNo)}
+      </div>}
       {check.rule && (occupational || check.needsAdditional || check.needsHousehold) && <div className="avd-a1-followup">
         {occupational && select("occupationalCondition", occupational, yesNo, occupationalHint(a.employment))}
         {check.needsUnder67 && select("under67", under67Question, yesNo)}
@@ -176,14 +176,17 @@ export function RetirementQuestions({ answers: a, check, plan, change, birth, ne
             aria-invalid={childError} aria-describedby={childError ? id("child-error") : id("child-hint")}
             onChange={event => change("assignedChildren", event.target.value)} />
           {childError && <small id={id("child-error")} className="retirement-field-error">Bitte geben Sie eine ganze Anzahl von 0 bis 99 ein.</small>}
-          <small id={id("child-hint")}>{a.year === "2027"
+          <small id={id("child-hint")}>Pro Kind erhält ein Elternteil die Zulage. Entscheidend ist die Zuordnung im Beitragsjahr.</small>
+          <details className="avd-a1-info"><summary>Wer erhält die Kinderzulage?</summary>
+            <p>{a.year === "2027"
             ? "Bei zusammenlebenden verheirateten Eltern verschiedenen Geschlechts in der EU oder im EWR erhält 2027 grundsätzlich die Mutter die Zulage. Sonst zählt der erste Kindergeld-Anspruchszeitraum des Jahres. Bei einem gemeinsamen Antrag kann die Zulage dem anderen Elternteil zugeordnet werden."
             : "Ab 2028 zählt der letzte Kindergeld-Anspruchszeitraum des Jahres. Zusammenlebende verheiratete Eltern in der EU oder im EWR können die Zulage gemeinsam dem anderen Elternteil zuordnen."}
-            {" Vollständig zurückgefordertes Kindergeld zählt nicht."}</small>
+            {" Vollständig zurückgefordertes Kindergeld zählt nicht."}</p>
+          </details>
         </div>}
         <label className="retirement-checkbox avd-a1-contract">
           <input type="checkbox" checked={a.otherContract} onChange={event => change("otherContract", event.target.checked)} />
-          Ich plane im selben Jahr Förderung für einen weiteren Vertrag
+          Weiteren Vertrag im selben Jahr fördern lassen
         </label>
         {a.otherContract && <div className="avd-a1-followup">
           <p>Für mehrere Verträge bleibt die Verteilung der Zulagen offen.</p>
@@ -206,7 +209,7 @@ export function RetirementQuestions({ answers: a, check, plan, change, birth, ne
         {check.status === "direct" && <p>Die Höhe der Zulagen richtet sich nach Ihrem Jahresbeitrag.</p>}
       </section>
       <div className="avd-a1-next">
-        <button type="submit" className="primary">Weiter zum eigenen Sparplan</button>
+        <button type="submit" className="primary">Weiter zur Beitragsplanung</button>
         <small>Unverbindliche Modellrechnung auf Basis Ihrer Angaben.</small>
       </div>
     </div>

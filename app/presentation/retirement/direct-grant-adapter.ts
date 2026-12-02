@@ -1,4 +1,5 @@
 import { calculateDirectGrant } from "../../domain/retirement/direct-grant";
+import { newContractContributionLimits } from "../../domain/retirement/direct-grant-rules";
 import type { DirectGrantChild, DirectGrantInput, DirectGrantResult } from "../../domain/retirement/direct-grant-contract";
 
 /** Presentation-only, never an AdvisoryCase or a persisted retirement identity. */
@@ -75,6 +76,7 @@ export function changeMode(draft: GrantDraft, mode: GrantDraft["mode"]): GrantDr
 export function previewGrant(draft: GrantDraft): Preview {
   const stop = (status: "review_required" | "unsupported" | "invalid_input", field: DraftField, message: string): Preview => ({ status, field, message });
   if (draft.year !== 2027 && draft.year !== 2028) return stop(draft.year < 2027 ? "unsupported" : "review_required", "year", "Nur 2027 und 2028 besitzen einen geprüften neuen Regelstand.");
+  const rule = draft.year === 2027 ? "estg-2027-v1" : "estg-2028-v1";
   if (draft.entitlement === "unconfirmed") return stop("review_required", "entitlement", "Unmittelbare Berechtigung für diese Person und dieses Beitragsjahr vorgelagert bestätigen.");
   if (draft.regime === "unconfirmed") return stop("review_required", "regime", "Neues Förderregime einschließlich eines etwaigen wirksamen Wechsels bestätigen.");
   if (draft.contract === "unconfirmed" || draft.contract === "transition_unconfirmed") return stop("review_required", "contract", "Genau einen zulässigen förderfähigen Vertrag und die Übergangszuordnung bestätigen.");
@@ -85,10 +87,10 @@ export function previewGrant(draft: GrantDraft): Preview {
   if (draft.children.some(c => c.status !== "eligible_assigned_confirmed")) return stop("review_required", "children", "Förderfähigkeit und Zuordnung jedes Kindes für das gewählte Jahr ausdrücklich bestätigen.");
   const contribution = annualContribution(draft);
   if (contribution.status !== "valid") return contribution;
-  if (contribution.cents > 684000) return stop("review_required", draft.mode === "annual" ? "annual" : "monthly", "Jahreseigenbeitrag über 6.840 €: außerhalb des geprüften UI-Standards. Rechtliche und Anbietergrenzen gesondert prüfen; keine Kappung oder Förderzahl.");
+  if (contribution.cents > newContractContributionLimits[rule]) return stop("review_required", draft.mode === "annual" ? "annual" : "monthly", "Jahreseigenbeitrag über 6.840 €: außerhalb des geprüften UI-Standards. Rechtliche und Anbietergrenzen gesondert prüfen; keine Kappung oder Förderzahl.");
   if (draft.quality === "unconfirmed" || !draft.contributionConfirmed) return stop("review_required", "contributionConfirmed", "Geplanten oder tatsächlich gezahlten förderfähigen Jahres-Eigenbeitrag ausdrücklich bestätigen; keine Zulagen, Erträge oder Überträge einbeziehen.");
   const input: DirectGrantInput = { contributionYear: draft.year,
-    ruleContext: draft.year === 2027 ? "estg-2027-v1" : "estg-2028-v1",
+    ruleContext: rule,
     entitlement: draft.entitlement, regime: draft.regime, eligibleContractContext: draft.contract,
     eligibleOwnContributionCents: contribution.cents,
     children: draft.children.map(c => ({ ...c, contributionYear: draft.year })), pendingEvidence: ["bonus"] };

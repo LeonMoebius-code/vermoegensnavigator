@@ -14,23 +14,22 @@ test("AVD A1/A2: Sonderfragen, gemeinsamer Beitrag und beide Endmonate im Konfli
   await expect(page.getByLabel(/Erzielen Sie Einkünfte aus Gewerbe/)).toBeVisible();
   await page.getByLabel(/Erzielen Sie Einkünfte aus Gewerbe/).selectOption("yes");
   await expect(page.getByTestId("funding-orientation")).toHaveText("Sie sind unmittelbar zulagenberechtigt");
-  await retirementButton(page, "Weiter zum eigenen Sparplan").click();
+  await retirementButton(page, "Weiter zur Beitragsplanung").click();
 
   await retirementInput(page, "Monatsrate in Euro").fill("125,47");
   await retirementButton(page, "Berateransicht").click();
-  await expect(retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveValue("125,47");
+  await expect(retirementInput(page, "Monatsrate in Euro")).toHaveValue("125,47");
   await retirementButton(page, "Kundenansicht").click();
   await expect(page.getByTestId("a2-own")).toHaveText("1.505,64 €");
   await retirementButton(page, "Berateransicht").click();
 
   await page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true }).click();
-  await retirementInput(page, "Art des Zahlungsplans").selectOption("end_age");
-  await retirementInput(page, "Geburtsmonat als Modellannahme").selectOption("4");
+  await retirementInput(page, "Geburtsmonat").selectOption("4");
   await retirementInput(page, "Beitragsende direkt annehmen").fill("2047-01");
   await retirementButton(page, "Diesen Monat übernehmen").click();
   await retirementInput(page, "Spar-Endalter").fill("68");
   await expect(page.getByRole("status").filter({ hasText: "Konflikt:" })).toContainText("gesetzter Monat 2047-01, neu abgeleitet 2048-03");
-  await expect(page.getByTestId("planned-annual-contribution")).toHaveCount(0);
+  await expect(page.getByTestId("a2-own")).toHaveText("Offen");
   await enterStep(page, "A4");
   await expect(page.getByTestId("premium-comparison")).toHaveCount(0);
   await expect(page.getByText(/Endmonatkonflikt in A2/)).toBeVisible();
@@ -49,7 +48,7 @@ async function direct(page: Page, birthYear: string, child: boolean) {
 
 test("A2 Rechner: freie Rate, Regler, Schnellwahl und Günstigerprüfung 2027/2028", async ({ page }) => {
   await direct(page, "1980", false);
-  await retirementButton(page, "Weiter zum eigenen Sparplan").click();
+  await retirementButton(page, "Weiter zur Beitragsplanung").click();
   const rate = retirementInput(page, "Monatsrate in Euro");
   const own = page.getByTestId("a2-own"), grant = page.getByTestId("a1-base-grant"), total = page.getByTestId("total-inflow");
   const tax = retirementInput(page, "Grenzsteuersatz bei Einzelveranlagung in %");
@@ -68,8 +67,8 @@ test("A2 Rechner: freie Rate, Regler, Schnellwahl und Günstigerprüfung 2027/20
   await expect(grant).toHaveText("180,00 €");
   await expect(total).toHaveText("540,00 €");
   await expect(page.getByText("50 %", { exact: true })).toBeVisible();
-  await expect(page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true })).not.toBeVisible();
+  await expect(page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true })).not.toBeVisible();
   await tax.fill("40");
   await expect(page.getByTestId("a2-tax")).toHaveText("ca. 36,00 €");
   await tax.fill("30");
@@ -97,7 +96,7 @@ test("A2 Rechner: freie Rate, Regler, Schnellwahl und Günstigerprüfung 2027/20
 test("A2 Rechner: Teiljahre, Kinderlaufzeit, Einmalzahlung und einziger Bonus werden automatisch in A4 wirksam", async ({ page }) => {
   await direct(page, "2004", true);
   await retirementInput(page, "Haben Sie den einmaligen Berufseinsteigerbonus bereits erhalten?").selectOption("no");
-  await retirementButton(page, "Weiter zum eigenen Sparplan").click();
+  await retirementButton(page, "Weiter zur Beitragsplanung").click();
   await retirementInput(page, "Sparbeginn").fill("2027-07");
   await retirementInput(page, "Spar-Endalter").fill("25");
   await retirementInput(page, "Geburtsmonat").selectOption("4");
@@ -137,7 +136,7 @@ const partialCapital = (page: Page) => page.locator(".avd-headline-result > div"
   .filter({ has: page.getByText("Berechenbarer Teil", { exact: true }) });
 
 async function setDirectTerm(page: Page, end: string) {
-  await retirementButton(page, "Weiter zum eigenen Sparplan").click();
+  await retirementButton(page, "Weiter zur Beitragsplanung").click();
   await retirementButton(page, "Sparmonat direkt festlegen").click();
   await retirementInput(page, "Letzter Sparmonat").fill(end);
 }
@@ -223,7 +222,7 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
   await retirementInput(page, "Ist Ihre Partnerin oder Ihr Partner unmittelbar zulagenberechtigt?").selectOption("new");
   await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("yes");
   await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("1");
-  await retirementButton(page, "Weiter zum eigenen Sparplan").click();
+  await retirementButton(page, "Weiter zur Beitragsplanung").click();
   await retirementInput(page, "Letzter Sparmonat").fill("2027-12");
   await retirementInput(page, "Monatsrate in Euro").fill("10");
   await expect(page.getByTestId("a2-own")).toHaveText("120,00 €");
@@ -264,7 +263,7 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
   await enterStep(page, "A2");
   await expect(page.getByTestId("total-inflow")).toHaveText("295,00 €");
   await enterStep(page, "A1");
-  await page.getByLabel("Ich plane im selben Jahr Förderung für einen weiteren Vertrag").check();
+  await page.getByLabel("Weiteren Vertrag im selben Jahr fördern lassen").check();
   await enterStep(page, "A2");
   await expect(page.getByTestId("a1-base-grant")).toHaveText("Offen");
   await expect(page.getByText("Die Zulagenzuordnung bei mehreren Verträgen ist offen.")).toBeVisible();

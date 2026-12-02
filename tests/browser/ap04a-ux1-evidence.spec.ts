@@ -6,12 +6,15 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { emptyCustomerPlan, customerGrant, type ChangeCustomerPlan, type CustomerPlan } from "../../app/presentation/retirement/customer-plan-adapter";
 
+import { timedPaymentBasis } from "../../app/presentation/retirement/premium-plan-adapter";
+import { DEFAULT_TIMELINE_DRAFT } from "../../app/presentation/retirement/premium-timeline";
+
 type Node = { type?: unknown; props?: Record<string, unknown> };
-let directory: string, component: (props: { plan: CustomerPlan; change: ChangeCustomerPlan; back: () => void }) => Node;
+let directory: string, component: (props: { plan: CustomerPlan; change: ChangeCustomerPlan; basis: ReturnType<typeof timedPaymentBasis> }) => Node;
 test.beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "ux1-evidence-"));
   const output = join(directory, "component.mjs");
-  await build({ stdin: { contents: `export { RetirementCustomer } from ${JSON.stringify(resolve("app/presentation/retirement/retirement-customer.tsx"))};`, resolveDir: process.cwd(), loader: "tsx" },
+  await build({ stdin: { contents: `export { RetirementAdvisorFunding } from ${JSON.stringify(resolve("app/presentation/retirement/retirement-advisor-funding.tsx"))};`, resolveDir: process.cwd(), loader: "tsx" },
     bundle: true, platform: "node", format: "esm", jsx: "automatic", outfile: output,
     plugins: [{ name: "synthetic-hooks", setup(b) {
       b.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, a => ({ path: a.path, namespace: "hooks" }));
@@ -19,7 +22,7 @@ test.beforeAll(async () => {
         ? 'export const useId=()=>"ux1-evidence";export const useRef=()=>({current:null});export const useState=()=>[null,()=>{}];'
         : 'export const Fragment=Symbol("fragment");export const jsx=(type,props)=>({type,props});export const jsxs=jsx;' }));
     } }] });
-  component = (await import(pathToFileURL(output).href)).RetirementCustomer;
+  component = (await import(pathToFileURL(output).href)).RetirementAdvisorFunding;
 });
 test.afterAll(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 function fixture() {
@@ -31,7 +34,7 @@ function fixture() {
 }
 function select(p: CustomerPlan, key: string, value: string): CustomerPlan | null {
   let changed: CustomerPlan | null = null;
-  const root = component({ plan: p, change: edit => { const next = edit(p); if (next !== p) changed = next; }, back: () => {} });
+  const root = component({ plan: p, change: edit => { const next = edit(p); if (next !== p) changed = next; }, basis: timedPaymentBasis(p, DEFAULT_TIMELINE_DRAFT) });
   function find(v: unknown): Node | null {
     if (Array.isArray(v)) { for (const item of v) { const result = find(item); if (result) return result; } return null; }
     if (!v || typeof v !== "object") return null;

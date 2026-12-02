@@ -5,6 +5,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { timedPaymentBasis } from "../../app/presentation/retirement/premium-plan-adapter";
+import { DEFAULT_TIMELINE_DRAFT } from "../../app/presentation/retirement/premium-timeline";
+import { emptyRetirementAnswers } from "../../app/presentation/retirement/funding-check";
 import { annualContribution } from "../../app/presentation/retirement/direct-grant-adapter";
 import { customerGrant, emptyCustomerPlan, plannedGrantDraft, runCustomerCapital, type CustomerPlan } from "../../app/presentation/retirement/customer-plan-adapter";
 
@@ -25,7 +28,7 @@ test.beforeAll(async () => {
   const output = join(directory, "component.mjs");
   // This isolates hooks only, then invokes the REAL component's onChange handler.
   // It is a Node component-integration check, not a claimed browser rendering.
-  await build({ stdin: { contents: `export { RetirementCustomer } from ${JSON.stringify(resolve("app/presentation/retirement/retirement-customer.tsx"))};
+  await build({ stdin: { contents: `export { RetirementSavings } from ${JSON.stringify(resolve("app/presentation/retirement/retirement-savings.tsx"))};
     export { RetirementCapital } from ${JSON.stringify(resolve("app/presentation/retirement/retirement-capital.tsx"))};`,
     resolveDir: process.cwd(), loader: "tsx" }, bundle: true, platform: "node", format: "esm", jsx: "automatic", outfile: output,
     plugins: [{ name: "synthetic-react-hooks", setup(builder) {
@@ -35,25 +38,28 @@ test.beforeAll(async () => {
         : 'export const Fragment=Symbol("fragment"); export const jsx=(type,props)=>({type,props}); export const jsxs=jsx;' }));
     } }] });
   const module = await import(pathToFileURL(output).href);
-  savings = module.RetirementCustomer as Component; model = module.RetirementCapital as Component;
+  savings = module.RetirementSavings as Component; model = module.RetirementCapital as Component;
 });
 test.afterAll(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 
 function checkboxChange(plan: CustomerPlan, key: string, checked: boolean): CustomerPlan {
   let changed: CustomerPlan | null = null;
   const component = key === "oneOffEnabled" ? savings : model;
-  const root = component({ plan, change: (edit: (current: CustomerPlan) => CustomerPlan) => { changed = edit(plan); }, back: () => {}, view: "neutral" });
+  const root = component({ plan, timing: DEFAULT_TIMELINE_DRAFT, basis: timedPaymentBasis(plan, DEFAULT_TIMELINE_DRAFT),
+    years: [], answers: emptyRetirementAnswers(), tax: "", change: (edit: (current: CustomerPlan) => CustomerPlan) => { changed = edit(plan); }, back: () => {}, view: "neutral" });
   function find(value: unknown): Tree | null {
     if (Array.isArray(value)) { for (const child of value) { const hit = find(child); if (hit) return hit; } return null; }
     if (!value || typeof value !== "object") return null;
     const node = value as Tree;
+    if (key === "oneOffEnabled" && node.type === "button" && node.props?.children === "Einmalzahlung entfernen") return node;
     if (node.type === "input" && node.props?.id === `checkbox-regression-${key}`) return node;
     if (typeof node.type === "function" && node.type.name === "RetirementProjection") return find(node.type(node.props));
     return find(node.props?.children);
   }
   const target = find(root);
   expect(target, `real checkbox ${key}`).not.toBeNull();
-  (target!.props!.onChange as (e: { target: { checked: boolean } }) => void)({ target: { checked } });
+  if (key === "oneOffEnabled") (target!.props!.onClick as () => void)();
+  else (target!.props!.onChange as (e: { target: { checked: boolean } }) => void)({ target: { checked } });
   expect(changed).not.toBeNull();
   return changed!;
 }
@@ -102,18 +108,17 @@ test("P2 browser: remove confirmed own once, block grant, invalidate capital, re
   await page.goto("./");
   await page.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click();
   await page.getByRole("button", { name: "Neue Altersvorsorge planen", exact: true }).click();
-  await page.getByRole("button", { name: "Weiter zum eigenen Sparplan", exact: true }).click();
+  await page.getByRole("button", { name: "Weiter zur Beitragsplanung", exact: true }).click();
   await page.getByRole("button", { name: "Berateransicht", exact: true }).click();
   await page.getByText("Beraterprüfung: Förderung und Sonderfälle", { exact: true }).click();
-  await input(page, "Ab wann möchten Sie sparen?").fill("2027-10");
-  await input(page, "Bis wann möchten Sie sparen?").fill("2027-12");
+  await input(page, "Sparbeginn").fill("2027-10");
+  await input(page, "Letzter Sparmonat").fill("2027-12");
   await input(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
   await input(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
   await clearNeutralReturns(page); await enterStep(page, "A2"); await openGrantEvidence(page);
-  const openOnce = () => page.getByText("Eigene Einmalzahlung ergänzen", { exact: true }).click();
-  await openOnce();
-  const once = input(page, "Zusätzliche eigene Einmalzahlung einplanen");
-  await once.check(); await input(page, "Einmalzahlung in Euro").fill("60"); await input(page, "Monat der Einmalzahlung").fill("2027-12");
+  const enableOnce = () => page.getByRole("button", { name: "+ Einmalzahlung ergänzen", exact: true }).click();
+  const removeOnce = () => page.getByRole("button", { name: "Einmalzahlung entfernen", exact: true }).click();
+  await enableOnce(); await input(page, "Einmalzahlung in Euro").fill("60"); await input(page, "Monat der Einmalzahlung").fill("2027-12");
   await input(page, "Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed");
   await input(page, "Geprüfte Förderregelung").selectOption("new_confirmed");
   await input(page, "Geprüfte Vertragszuordnung").selectOption("single_eligible_confirmed");
@@ -125,7 +130,7 @@ test("P2 browser: remove confirmed own once, block grant, invalidate capital, re
   await runNeutral(page); await expect(page.getByTestId("scenario-line")).toHaveCount(3);
   for (const value of await page.getByTestId("customer-end-value").allTextContents()) expect(value).toBe("360,00 €");
 
-  await enterStep(page, "A2"); await openGrantEvidence(page); await openOnce(); await once.uncheck();
+  await enterStep(page, "A2"); await openGrantEvidence(page); await removeOnce();
   await expect(page.getByTestId("customer-annual")).toContainText("300,00 €");
   await expect(contribution).not.toBeChecked();
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
@@ -150,10 +155,10 @@ test("P2 browser: remove confirmed own once, block grant, invalidate capital, re
   await input(page, "Einmaligen Aktienmarkt-Stress aktivieren").check();
   await expect(page.getByTestId("scenario-line")).toHaveCount(0);
   await input(page, "Einmaligen Aktienmarkt-Stress aktivieren").uncheck();
-  await enterStep(page, "A2"); await openGrantEvidence(page); await openOnce();
+  await enterStep(page, "A2"); await openGrantEvidence(page);
   await expect(contribution).toBeChecked();
   await expect(page.getByTestId("customer-base-grant")).toHaveText("150,00 €");
-  await once.check();
+  await enableOnce();
   await expect(page.getByTestId("customer-annual")).toContainText("360,00 €");
   await expect(contribution).not.toBeChecked();
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);

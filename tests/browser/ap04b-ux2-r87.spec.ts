@@ -5,7 +5,7 @@ import { CASE_STORAGE_KEY, RECOVERY_PREFIX } from "../../app/case-storage";
 import { h5aHealthyCase, h5aLegacyCase } from "../../scripts/h5a-fixtures";
 import { calculateM1, calculateM2 } from "../../app/domain/retirement/savings-model";
 import { savingsDemoInputs } from "../../app/presentation/retirement/retirement-model-demo";
-import { enterStep, openNeutralSettings, retirementButton as button, retirementInput as input, runNeutral, useAdvisorView } from "./ap04b-ux2-helpers";
+import { enterStep, openAnnualTarget, openNeutralSettings, retirementButton as button, retirementInput as input, runNeutral, useAdvisorView } from "./ap04b-ux2-helpers";
 
 const yearLabel = "Erstes Beitragsjahr";
 const confirmed = "Die sichtbaren neutralen Modellannahmen für diesen aktuellen Snapshot bewusst bestätigt";
@@ -201,12 +201,12 @@ test("R87-07 echte A2-Batch bindet Jahresziel und Centrest an den geänderten le
   await enter(page, true);
   await useAdvisorView(page);
   await enterStep(page, "A2");
-  await input(page, "Ab wann möchten Sie sparen?").fill("2027-10");
-  await page.getByText("Eigene Einmalzahlung ergänzen", { exact: true }).click();
-  await input(page, "Zusätzliche eigene Einmalzahlung einplanen").check();
+  await input(page, "Sparbeginn").fill("2027-10");
+  await page.getByRole("button", { name: "+ Einmalzahlung ergänzen", exact: true }).click();
   await input(page, oneOffAmount).fill("90");
   await input(page, oneOffMonth).fill("2027-11");
-  await batch(page, [{ control: annual, value: "120,01" }, { control: "Bis wann möchten Sie sparen?", value: "2027-12" }]);
+  await openAnnualTarget(page);
+  await batch(page, [{ control: annual, value: "120,01" }, { control: "Letzter Sparmonat", value: "2027-12" }]);
   await expect(page.getByTestId("contribution-explanation")).toContainText("0,01 € Centausgleich im Monat 2027-12");
   await expect(page.getByTestId("customer-annual")).toContainText("120,01 €");
 });
@@ -351,7 +351,7 @@ test("R87-19 ungültige vierstellige und unvollständige Beitragsjahre sperren a
   await enter(page);
   for (const value of ["0099", "202"]) {
     await input(page, yearLabel).fill(value);
-    await button(page, "Weiter zum eigenen Sparplan").click();
+    await button(page, "Weiter zur Beitragsplanung").click();
     await expect(input(page, yearLabel)).toBeFocused();
     for (const step of ["A2", "A3", "A4"] as const) {
       await enterStep(page, step);

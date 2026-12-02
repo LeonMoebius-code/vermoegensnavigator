@@ -6,7 +6,7 @@ import { CASE_STORAGE_KEY } from "../../app/case-storage";
 import { outputCase, planningCase } from "./fixtures";
 import { calculateDirectGrant } from "../../app/domain/retirement/direct-grant";
 import { euro } from "../../app/presentation/retirement/direct-grant-adapter";
-import { enterStep, openGrantEvidence } from "./ap04b-ux2-helpers";
+import { enterStep, openAdvancedSchedule, openAnnualTarget, openGrantEvidence } from "./ap04b-ux2-helpers";
 const nav = (p: Page, name: string) => p.locator(".sidebar nav").getByRole("button", { name: new RegExp(name) });
 const btn = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
 const state = (p: Page) => p.evaluate(() => ({ local: Object.fromEntries(Object.entries(localStorage)), session: Object.fromEntries(Object.entries(sessionStorage)), cookie: document.cookie, url: location.href }));
@@ -16,7 +16,7 @@ const childrenQuestion = "Gibt es Kinder, für die eine Kinderzulage infrage kom
 const noneConfirmed = "Für Person und Jahr geprüft: keine einzubeziehenden Kinder";
 const annualInput = (p: Page) => p.getByTestId("customer-annual-input");
 const review = (p: Page) => p.getByTestId("grant-review-message");
-async function grantStep(p: Page) { await enterStep(p, "A2"); await openGrantEvidence(p); }
+async function grantStep(p: Page) { await enterStep(p, "A2"); await openGrantEvidence(p); await openAnnualTarget(p); }
 async function entry(p: Page) { await p.goto("./"); await nav(p, "Altersvorsorge").click(); await btn(p, "Neue Altersvorsorge planen").click(); await grantStep(p); }
 async function confirmations(p: Page, children = 0) {
   await evidence(p, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
@@ -34,7 +34,7 @@ async function annual(p: Page, amount = "360") {
   await annualInput(p).fill(amount);
   await evidence(p, ownConfirmed).check();
 }
-async function noResult(p: Page) { await expect(p.getByTestId("grant-result")).toHaveCount(0); await expect(p.getByTestId("customer-base-grant")).toHaveCount(0); await expect(p.getByTestId("total-grant")).toHaveCount(0); }
+async function noResult(p: Page) { await expect(p.getByTestId("grant-result")).toHaveCount(0); await expect(p.getByTestId("customer-base-grant")).toHaveCount(0); await expect(p.getByTestId("advisor-total-grant")).toHaveCount(0); }
 async function picture(p: Page, info: TestInfo, name: string) {
   const bytes = await p.locator(".retirement-view").screenshot({ animations: "disabled" });
   await info.attach(name, { body: bytes, contentType: "image/png" });
@@ -75,14 +75,14 @@ test("A04-03: alle Nachweise initial unbestätigt; Prüfung ohne Förderbeträge
 });
 
 for (const year of [2027, 2028]) for (const count of [0, 1, 2]) test(`A04-04/05/11/14: ${year}, ${count} bestätigte Kinder, unverändertes Domainresultat`, async ({ page }, info) => {
-  await entry(page); await evidence(page, "Ab wann möchten Sie sparen?").fill(`${year}-01`);
+  await entry(page); await evidence(page, "Sparbeginn").fill(`${year}-01`);
   await confirmations(page, count); await annual(page);
   const direct = calculateDirectGrant({ contributionYear: year, ruleContext: `estg-${year}-v1`, entitlement: "direct_confirmed", regime: "new_confirmed", eligibleContractContext: "single_eligible_confirmed", eligibleOwnContributionCents: 36000,
     children: Array.from({ length: count }, (_, i) => ({ id: `synthetic-${i}`, contributionYear: year, status: "eligible_assigned_confirmed" })), pendingEvidence: ["bonus"] });
   expect(direct.status).toBe("calculated"); if (direct.status !== "calculated") throw new Error("domain fixture");
   await expect(page.getByTestId("customer-base-grant")).toHaveText(euro(direct.baseGrantCents));
-  await expect(page.getByTestId("total-grant")).toHaveText(euro(direct.totalGrantCents));
-  await expect(page.getByTestId("total-inflow")).toHaveText(euro(36000 + direct.totalGrantCents));
+  await expect(page.getByTestId("advisor-total-grant")).toHaveText(euro(direct.totalGrantCents));
+  await expect(page.getByTestId("advisor-total-inflow")).toHaveText(euro(36000 + direct.totalGrantCents));
   expect(await page.getByTestId("child-grant").allTextContents()).toEqual(direct.childGrants.map(c => euro(c.grantCents)));
   await expect(page.locator(".retirement-view")).toContainText("enthält keinen Einmalbonus");
   await page.getByText("Regelstand und Quellen", { exact: true }).click();
@@ -100,22 +100,21 @@ for (const [amount, base] of [["0", "0,00 €"], ["119,99", "0,00 €"], ["120",
 
 test("A04-08/15: Oktober, genaue Monatsanzahl, Einmalbeitrag und Wechsel des aktiven Zahlungsplans", async ({ page }) => {
   await entry(page); await confirmations(page);
-  await evidence(page, "Ab wann möchten Sie sparen?").fill("2027-10");
-  await evidence(page, "Bis wann möchten Sie sparen?").fill("2027-12");
-  await evidence(page, "Wie viel möchten Sie monatlich einzahlen?").fill("25");
-  await page.getByText("Eigene Einmalzahlung ergänzen", { exact: true }).click();
-  await evidence(page, "Zusätzliche eigene Einmalzahlung einplanen").check();
+  await evidence(page, "Sparbeginn").fill("2027-10");
+  await evidence(page, "Letzter Sparmonat").fill("2027-12");
+  await evidence(page, "Monatsrate in Euro").fill("25");
+  await page.getByRole("button", { name: "+ Einmalzahlung ergänzen", exact: true }).click();
   await evidence(page, "Einmalzahlung in Euro").fill("45,00");
   await evidence(page, "Monat der Einmalzahlung").fill("2027-11");
   await expect(page.getByTestId("customer-annual")).toContainText("120,00 €");
   await expect(page.getByTestId("customer-annual")).toContainText("3 Monatsraten");
   await evidence(page, ownConfirmed).check();
   await expect(page.getByTestId("customer-base-grant")).toHaveText("60,00 €");
-  await evidence(page, "Bis wann möchten Sie sparen?").fill("2027-11");
+  await evidence(page, "Letzter Sparmonat").fill("2027-11");
   await noResult(page);
   await expect(evidence(page, ownConfirmed)).not.toBeChecked();
   await annualInput(page).fill("80");
-  await expect(evidence(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveValue("17,50");
+  await expect(evidence(page, "Monatsrate in Euro")).toHaveValue("17,50");
   await expect(page.getByTestId("customer-annual")).toContainText("80,00 €");
   await noResult(page);
 });
@@ -142,7 +141,7 @@ test("A04-05/15/16: Navigation erhält Angaben, Jahrwechsel entzieht sämtliche 
   await btn(page, "A/B-Auswahl").click(); await btn(page, "Neue Altersvorsorge planen").click(); await grantStep(page);
   await expect(evidence(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("direct_confirmed");
   await expect(annualInput(page)).toHaveValue("360");
-  await evidence(page, "Ab wann möchten Sie sparen?").fill("2028-01"); await noResult(page);
+  await evidence(page, "Sparbeginn").fill("2028-01"); await noResult(page);
   for (const label of ["Geprüfte unmittelbare Berechtigung", "Geprüfte Förderregelung", "Geprüfte Vertragszuordnung"])
     await expect(evidence(page, label)).toHaveValue("unconfirmed");
   await expect(evidence(page, ownConfirmed)).not.toBeChecked();
@@ -152,7 +151,7 @@ test("A04-05/15/16: Navigation erhält Angaben, Jahrwechsel entzieht sämtliche 
 for (const destination of ["Übersicht", "Beratungsfälle", "Strukturplanung", "Depotcheck", "Ergebnis & Export", "Mehr & Einstellungen", "Neustart"]) test(`A04-17: Verlustschutz und Abbruch bei ${destination}`, async ({ page }) => {
   await entry(page); await confirmations(page); await annual(page, "300");
   const before = await state(page);
-  const action = () => destination === "Neustart" ? btn(page, "Spezialentwurf neu starten").click() : destination === "Mehr & Einstellungen" ? btn(page, destination).click() : nav(page, destination).click();
+  const action = () => destination === "Neustart" ? btn(page, "Neue Berechnung starten").click() : destination === "Mehr & Einstellungen" ? btn(page, destination).click() : nav(page, destination).click();
   page.once("dialog", async dialog => { expect(dialog.message()).toContain("verwerfen"); await dialog.dismiss(); });
   await action(); await expect(page.getByTestId("customer-base-grant")).toHaveText("150,00 €");
   expect(await state(page)).toEqual(before);
@@ -234,7 +233,7 @@ for (const [label, value] of [["Geprüfte unmittelbare Berechtigung", "unconfirm
 });
 for (const year of [2026, 2029]) test(`A04-06: manipuliertes Jahr ${year} erhält keine unterstützte Fördervorschau`, async ({ page }) => {
   await entry(page);
-  await evidence(page, "Ab wann möchten Sie sparen?").fill(`${year}-01`);
+  await evidence(page, "Sparbeginn").fill(`${year}-01`);
   await confirmations(page); await annual(page);
   await noResult(page); await expect(review(page)).toContainText("Nur 2027 und 2028");
 });
@@ -242,32 +241,33 @@ for (const year of [2026, 2029]) test(`A04-06: manipuliertes Jahr ${year} erhäl
 
 test("R90-N3: A2 und A4 verwenden die wirksame Bestandsprojektion; regulärer Entwurf bleibt", async ({ page }) => {
   await entry(page);
-  await evidence(page, "Ab wann möchten Sie sparen?").fill("2027-01");
-  await evidence(page, "Bis wann möchten Sie sparen?").fill("2027-12");
+  await evidence(page, "Sparbeginn").fill("2027-01");
+  await evidence(page, "Letzter Sparmonat").fill("2027-12");
   await confirmations(page);
-  await evidence(page, "Wie viel möchten Sie monatlich einzahlen?").fill("100");
+  await evidence(page, "Monatsrate in Euro").fill("100");
   await evidence(page, ownConfirmed).check();
-  await expect(page.getByTestId("total-grant")).toHaveText("390,00 €");
-  await expect(page.getByTestId("total-inflow")).toHaveText("1.590,00 €");
-  await page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true }).click();
-  await evidence(page, "Art des Zahlungsplans").selectOption("holdings_only");
-  await expect(evidence(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveValue("100");
-  await expect(evidence(page, "Wie viel möchten Sie monatlich einzahlen?")).toBeDisabled();
+  await expect(page.getByTestId("advisor-total-grant")).toHaveText("390,00 €");
+  await expect(page.getByTestId("advisor-total-inflow")).toHaveText("1.590,00 €");
+  await openAdvancedSchedule(page);
+  await evidence(page, "Bestandsprojektion ohne reguläre Beiträge").check();
+  await expect(page.getByTestId("contribution-optimizer")).toContainText("Ihr Beitragsentwurf bleibt erhalten");
+  await expect(evidence(page, "Monatsrate in Euro")).toHaveCount(0);
   await noResult(page);
   await expect(page.getByTestId("total-inflow")).toHaveText("0,00 €");
-  await expect(page.getByTestId("planned-annual-contribution")).toHaveCount(0);
+  await expect(page.getByTestId("customer-annual")).not.toContainText("Monatsraten");
   await enterStep(page, "A4");
   await page.getByText("Zahlungsplan und Modellannahmen bearbeiten", { exact: true }).click();
   await evidence(page, "Anfangskapital in Euro").fill("1000");
   const own = page.locator(".avd-capital-build > dl > div").filter({ has: page.getByText("Eigenbeiträge", { exact: true }) });
   await expect(own.locator("dd")).toHaveText("0,00 €");
   await enterStep(page, "A2");
-  await page.getByText("Sparende und Bewertung getrennt festlegen", { exact: true }).click();
-  await evidence(page, "Art des Zahlungsplans").selectOption("dated");
-  await expect(evidence(page, "Wie viel möchten Sie monatlich einzahlen?")).toHaveValue("100");
-  await expect(evidence(page, "Wie viel möchten Sie monatlich einzahlen?")).toBeEnabled();
-  await expect(page.getByTestId("total-grant")).toHaveText("390,00 €");
-  await expect(page.getByTestId("total-inflow")).toHaveText("1.590,00 €");
+  await openAdvancedSchedule(page);
+  await evidence(page, "Bestandsprojektion ohne reguläre Beiträge").uncheck();
+  await openGrantEvidence(page);
+  await expect(evidence(page, "Monatsrate in Euro")).toHaveValue("100");
+  await expect(evidence(page, "Monatsrate in Euro")).toBeEnabled();
+  await expect(page.getByTestId("advisor-total-grant")).toHaveText("390,00 €");
+  await expect(page.getByTestId("advisor-total-inflow")).toHaveText("1.590,00 €");
   await enterStep(page, "A4");
   await expect(own.locator("dd")).toHaveText("1.200,00 €");
 });

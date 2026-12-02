@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { enterStep, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
+import { enterStep, openFundingBooking, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
 
 async function enter(page: Page) {
   await page.goto("./");
@@ -37,7 +37,7 @@ test("MODEL X01 / X02: the advisor booking remains bound to its inputs", async (
   await enter(page);
   await enterStep(page, "A2");
   await openGrantEvidence(page);
-  await retirementInput(page, "Bis wann möchten Sie sparen?").fill("2028-12");
+  await retirementInput(page, "Letzter Sparmonat").fill("2028-12");
   await retirementInput(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
   await retirementInput(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
   await retirementInput(page, "Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed");
@@ -46,8 +46,14 @@ test("MODEL X01 / X02: the advisor booking remains bound to its inputs", async (
   await page.getByLabel("Für Person und Jahr geprüft: keine einzubeziehenden Kinder").check();
   await page.getByLabel("Den geplanten Jahres-Eigenbeitrag für Person, Vertrag und Jahr fachlich als förderfähig geprüft").check();
   await expect(page.getByTestId("customer-base-grant")).toHaveText("390,00 €");
+  await openFundingBooking(page);
   await expect(retirementInput(page, "Angenommener Buchungsmonat der Förderung")).toHaveValue("2028-06");
   await retirementButton(page, "Förderannahme im Kapitalmodell verwenden").click();
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(page.getByTestId("funding-from-a1")).toContainText("06/2028");
+  await expect(page.getByTestId("a2-own")).toHaveText("1.200,00 €");
+  await retirementButton(page, "Berateransicht").click();
+  await expect(retirementInput(page, "Angenommener Buchungsmonat der Förderung")).toHaveValue("2028-06");
   await enterStep(page, "A4");
   await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
   const compare = page.getByTestId("premium-comparison");
@@ -55,7 +61,7 @@ test("MODEL X01 / X02: the advisor booking remains bound to its inputs", async (
   await page.getByLabel("Vergleich ohne Zulagen", { exact: true }).check();
   await expect(compare).toContainText("2.400,00 €");
   await enterStep(page, "A2");
-  await retirementInput(page, "Wie viel möchten Sie monatlich einzahlen?").fill("150");
+  await retirementInput(page, "Monatsrate in Euro").fill("150");
   await enterStep(page, "A4");
   await expect(compare).toContainText("3.600,00 €");
   await expect(compare).not.toContainText("Mit gewählter Förderannahme");

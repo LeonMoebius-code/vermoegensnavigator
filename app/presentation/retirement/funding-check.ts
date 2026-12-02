@@ -1,4 +1,5 @@
 import { directGrantAmounts } from "../../domain/retirement/direct-grant";
+import { directContributionThresholds, newContractContributionLimits } from "../../domain/retirement/direct-grant-rules";
 import type { DirectGrantRuleId } from "../../domain/retirement/direct-grant-contract";
 
 type Answer = "" | "yes" | "no" | "unknown";
@@ -146,8 +147,9 @@ export type FundingCheck = ReturnType<typeof fundingCheck>;
 
 export function modeledFunding(check: FundingCheck, ownCents: number, partnerCents: number | null) {
   if (check.status === "ineligible") return { base: 0, child: 0, bonus: 0, total: 0 };
-  if (!check.eligible || check.otherContract || ownCents > 684000) return null;
-  if (ownCents < 12000) return { base: 0, child: 0, bonus: 0, total: 0 };
+  if (!check.rule || !check.eligible || check.otherContract || ownCents > newContractContributionLimits[check.rule]) return null;
+  const { minimum, fullChild } = directContributionThresholds;
+  if (ownCents < minimum) return { base: 0, child: 0, bonus: 0, total: 0 };
   const indirect = check.status === "indirect";
   const basis = indirect ? partnerCents : ownCents;
   // The indirect grant uses subsidized partner contributions. Below the
@@ -156,7 +158,7 @@ export function modeledFunding(check: FundingCheck, ownCents: number, partnerCen
   const base = !amounts ? null : amounts.numerator === undefined ? Math.min(amounts.baseGrantCents, indirect ? 17500 : 54000)
     : indirect && amounts.numerator >= 17500 * 4 ? 17500 : null;
   const child = check.childCount === 0 ? 0 : basis === null || check.childCount === null ? null
-    : (basis < 12000 ? 0 : Math.min(basis, 30000)) * check.childCount;
+    : (basis < minimum ? 0 : Math.min(basis, fullChild)) * check.childCount;
   const bonus = check.bonusCents;
   const total = base === null || child === null || bonus === null ? null : base + child + bonus;
   return { base, child, bonus, total };
