@@ -84,6 +84,7 @@ test("AP03B-02/16: one accessible question at a time, keyboard, back and correct
   const heading = question.getByRole("heading");
   await expect(question.getByRole("group", { name: /Welcher Schutz/ })).toBeVisible();
   await expect(question.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(question.getByRole("radio", { name: "Eine Beitragsgarantie ist mir nicht wichtig" })).toBeVisible();
   await question.getByRole("radio", { name: /Mindestens 80/ }).focus();
   await page.keyboard.press("Space");
   await page.keyboard.press("Tab");

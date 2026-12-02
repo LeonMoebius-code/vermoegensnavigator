@@ -30,7 +30,7 @@ export const productQuestions = [
     key: "protection",
     title: "Welcher Schutz ist Ihnen zum Auszahlbeginn wichtig?",
     options: [
-      ["none", "Keine Beitragsgarantie gewünscht"],
+      ["none", "Eine Beitragsgarantie ist mir nicht wichtig"],
       ["atLeast80", "Mindestens 80 % der Beiträge und Zulagen"],
       ["full", "100 % der Beiträge und Zulagen"],
       ["open", "Noch offen"],
