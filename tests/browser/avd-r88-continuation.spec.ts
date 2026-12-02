@@ -103,9 +103,7 @@ test("R88-F02 FT-07/08/09: A1 orientation, A2 child scope and available targets"
 test("R88-F03 X03/X13: A3 and A4 share one profile and stress does not change M1", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A3");
-  await retirementButton(page, "Weiter").click();
-  await retirementButton(page, "Weiter").click();
-  await retirementButton(page, "Produkte anzeigen").click();
+  await useAdvisorView(page);
   await page.getByTestId("product-basis").getByRole("checkbox").check();
   const profileDetails = page.getByText("Artificial product 1 · Artificial tariff 1", { exact: true });
   await profileDetails.click();
@@ -234,7 +232,6 @@ test("R88-N3: an open pre-window child reversal blocks new A4 documents but pres
 test("AVD A4: Crashmarker setzt den gemeinsamen Ereignismonat und hält Nullstress sichtbar", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A3");
-  await retirementButton(page, "Alle Produkte ansehen").click();
   await page.getByTestId("product-basis").getByRole("checkbox").check();
   await page.getByText("Artificial product 1 · Artificial tariff 1", { exact: true }).click();
   await retirementInput(page, "Modellprofil").selectOption("0");
@@ -962,4 +959,36 @@ test("R90-N8: a single contract can use the A2 monthly draft only with a null ca
   await expect(page.getByTestId("customer-annual")).toContainText("je Vertrag und Förderjahr");
   await enterStep(page, "A4");
   await view.blocked();
+});
+
+test("AVD A3: synthetic tariff confirmation stays bound to its date and survives a view switch", async ({ page }) => {
+  await enterProtectedWorkspace(page);
+  await enterStep(page, "A3");
+  const check = page.getByText("Tarifmerkmal prüfen", { exact: true });
+  const selected = page.getByTestId("product-basis").getByRole("checkbox");
+  await useAdvisorView(page);
+  await expect(check).toHaveCount(0);
+  await selected.check();
+  await check.click();
+  const requirement = page.getByRole("group", { name: "Tarifmerkmal verbindlich prüfen" });
+  await requirement.getByLabel("Gewünschte Prüfung").selectOption("exclude_guarantee");
+  const date = requirement.getByLabel("Stichtag für Tarifmerkmal");
+  const confirmation = requirement.getByRole("checkbox");
+  await expect(confirmation).toBeDisabled();
+  await date.fill("2027-01-01");
+  await expect(requirement.getByRole("listitem")).toHaveText("Artificial tariff 1 · Vergleichsinteresse · Bankweg offen");
+  await confirmation.check();
+  await expect(requirement.getByRole("listitem")).toHaveText("Artificial tariff 1 · Belegt erfüllt · Bankweg offen");
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(check).not.toBeVisible();
+  await expect(requirement).toHaveCount(0);
+  await expect(selected).toBeChecked();
+  await useAdvisorView(page);
+  await expect(confirmation).toBeChecked();
+  await expect(date).toHaveValue("2027-01-01");
+  await date.fill("2027-01-02");
+  await expect(confirmation).not.toBeChecked();
+  await confirmation.check();
+  await expect(requirement.getByRole("listitem")).toHaveText("Artificial tariff 1 · Tarifmerkmal offen · Bankweg offen");
+  await expect(page.getByText(/Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
 });

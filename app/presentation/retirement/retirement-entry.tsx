@@ -43,7 +43,7 @@ function Help({ children }: { children: ReactNode }) {
 const steps = [
   { id: "a1", label: "A1 Fördercheck", title: "Ihre Situation und Förderung" },
   { id: "a2", label: "A2 Sparen & Förderung", title: "Ihr Beitrag und Ihre Förderung" },
-  { id: "a3", label: "A3 Produktvergleich", title: "Welche Anlage passt zu Ihren Wünschen?" },
+  { id: "a3", label: "A3 Produktvergleich", title: "Produkte für Ihre Altersvorsorge" },
   { id: "a4", label: "A4 Kapitalentwicklung", title: "Ihre mögliche Kapitalentwicklung" },
 ] as const;
 type AStep = typeof steps[number]["id"];
@@ -101,7 +101,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     setPremiumRevision(newPremiumIdentity());
     setDirty(true);
   };
-  const [productStep, setProductStep] = useState<ProductFinderStep>(0);
+  const [productStep, setProductStep] = useState<ProductFinderStep>("cards");
   const [result, setResult] = useState<CapitalRun | null>(null);
   const [refresh, setRefresh] = useState<"none" | "calculated" | "products" | "inputs">("none");
   const [capitalView, setCapitalView] = useState<CapitalView>("neutral");
@@ -300,7 +300,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     currentTiming.current = DEFAULT_TIMELINE_DRAFT;
     setPremiumId(newPremiumIdentity()); setPremiumController(createModelController(allowedWorkspace)); setConfigurations({}); setPremiumTerms(DEFAULT_PREMIUM_TERMS); setPremiumTiming(DEFAULT_TIMELINE_DRAFT); updateFundingState({ manual: null, dossier: null });
     setBDraft(emptyOldDraft()); setBPreview(null); setBJourney(emptyRiesterJourney());
-    storeProductFinder({ selected: [], answers: emptyProductAnswers }); setProductStep(0);
+    storeProductFinder({ selected: [], answers: emptyProductAnswers }); setProductStep("cards");
     setResult(null); setRefresh("none"); setCapitalView("neutral");
     const fresh = emptyCustomerPlan();
     storePlan(fresh); storeAnswers({ ...emptyRetirementAnswers(), year: paymentYear(fresh.capital.start) });
@@ -446,11 +446,9 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
             choose={chooseDossierHypothesis} bind={bindDossier} />}
         </div>
       </>
-      : step === "a3" ? <>
-        <RetirementProducts selected={productFinder.selected} toggleSelection={toggleProduct} answers={productFinder.answers}
-          changeAnswers={changeProductAnswers} step={productStep} navigate={setProductStep} next={() => navigateA("a4")} />
-        {configureProducts(true)}
-      </> : <>
+      : step === "a3" ? <RetirementProducts selected={productFinder.selected} toggleSelection={toggleProduct} answers={productFinder.answers}
+        changeAnswers={changeProductAnswers} step={productStep} navigate={setProductStep} advisor={advisor}
+        configuration={configureProducts(true)} back={() => navigateA("a2")} next={() => navigateA("a4")} /> : <>
         <PremiumModelPanel headingRef={title} plan={plan} caseId={premiumId} caseRevision={premiumRevision} controller={premiumController}
           timing={premiumTiming} terms={premiumTerms} selection={activeSelection ?? autoSelection} fundingEvidence={fundingEvidence} product={premiumProducts}
           configure={configureProducts(false)} workspace={allowedWorkspace}

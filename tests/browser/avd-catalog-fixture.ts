@@ -4,7 +4,7 @@ import { MODEL_VERSIONS, refKey, reference, revisionHash, type Kind, type Ref } 
 import { sha256 } from "../../app/domain/case/recovery-hash";
 
 /** Artificial identities and values. No manufacturer catalog or tariff is shipped. */
-export function syntheticCatalog():Catalog {
+export function syntheticCatalog(includePropertySource = false):Catalog {
   const records:CatalogRecord[]=[];
   function add<K extends Kind>(kind:K,id:string,data:DataByKind[K],citation?:Ref<"source">):CatalogRecord<K> {
     const r={kind,id,revision:1,hash:"",previous:null,validFrom:"2026-01-01",validTo:null,
@@ -16,6 +16,10 @@ export function syntheticCatalog():Catalog {
     title:"Artificial project decision",documentVersion:"test.v1",documentHash:sha256("artificial-source-v1"),
     issuedOn:"2026-01-01",authority:"project",purpose:"parameter"
   }));
+  if (includePropertySource) add("source", "synthetic-tariff-terms", {
+    title: "Artificial tariff terms", documentVersion: "test.v1", documentHash: sha256("artificial-tariff-terms"),
+    issuedOn: "2026-01-01", authority: "manufacturer_final", purpose: "property",
+  });
   const algorithm=reference(add("source","synthetic-algorithm",{
     title:"Artificial manufacturer algorithm",documentVersion:"test.v1",documentHash:sha256("artificial-algorithm"),
     issuedOn:"2026-01-01",authority:"manufacturer_final",purpose:"algorithm"

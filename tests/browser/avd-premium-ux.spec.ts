@@ -274,7 +274,6 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
 test("AVD A3: gemeinsamer Zwei- und Drei-Produktvergleich, offene Werte bleiben sichtbar", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A3");
-  await retirementButton(page, "Alle Produkte ansehen").click();
   const overview = page.locator(".avd-product-overview");
   await expect(overview.getByRole("checkbox")).toHaveCount(6);
   await overview.getByRole("checkbox", { name: /UniVorsorge Basis/ }).check();
@@ -283,9 +282,9 @@ test("AVD A3: gemeinsamer Zwei- und Drei-Produktvergleich, offene Werte bleiben 
   await expect(page.getByRole("list", { name: "Gewählte Alternativen" }).getByRole("listitem")).toHaveCount(2);
   await page.getByRole("checkbox", { name: "Nur Unterschiede anzeigen" }).check();
   await expect(page.getByRole("heading", { name: "Auszahlungsarten", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Kosten und Datenstand" })).toBeVisible();
-  await expect(page.getByText(/Für alle gewählten Union-Produkte/)).toBeVisible();
-  await retirementButton(page, "Zurück zu den Produktkarten").click();
+  await expect(page.getByText(/Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
+  await expect(page.locator(".avd-shared-facts").getByText("Fondsauszahlplan", { exact: false })).toBeVisible();
+  await retirementButton(page, "Zurück zur Produktauswahl").click();
   await overview.getByRole("checkbox", { name: /AltersvorsorgeDepot standard/ }).check();
   await retirementButton(page, "Direktvergleich öffnen").click();
   await expect(page.getByRole("list", { name: "Gewählte Alternativen" }).getByRole("listitem")).toHaveCount(3);
@@ -335,7 +334,6 @@ test("AVD A4: Szenario, exakte Rendite, negativer Kapitalaufbau, Wertbasis und T
 test("R90-N3: anbieterübergreifender Filter und Rückkehr zur vollständigen Matrix", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A3");
-  await retirementButton(page, "Alle Produkte ansehen").click();
   const overview = page.locator(".avd-product-overview");
   await overview.getByRole("checkbox", { name: /UniVorsorge Basis/ }).check();
   await overview.getByRole("checkbox", { name: /AltersvorsorgeDepot standard/ }).check();
@@ -344,20 +342,63 @@ test("R90-N3: anbieterübergreifender Filter und Rückkehr zur vollständigen Ma
   const rows = page.locator(".retirement-product-row");
   const protection = page.getByRole("heading", { name: "Schutz zum Ablauf", exact: true });
   const assertFilter = async () => {
-    await expect(rows).toHaveCount(7);
+    await expect(rows).toHaveCount(5);
     await toggle.check();
-    await expect(rows).toHaveCount(6);
+    await expect(rows).toHaveCount(4);
     await expect(protection).toHaveCount(0);
-    await expect(page.getByText("Für alle gewählten Produkte ist zum Auszahlbeginn keine Beitragsgarantie angekündigt.")).toBeVisible();
+    await expect(page.locator(".avd-shared-facts").getByText("Keine Beitragsgarantie angekündigt", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Auszahlungsarten", exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Kosten und Datenstand", exact: true })).toBeVisible();
+    await expect(page.getByText(/Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
     await toggle.uncheck();
     await expect(protection).toBeVisible();
-    await expect(rows).toHaveCount(7);
+    await expect(rows).toHaveCount(5);
   };
   await assertFilter();
-  await retirementButton(page, "Zurück zu den Produktkarten").click();
+  await retirementButton(page, "Zurück zur Produktauswahl").click();
   await overview.getByRole("checkbox", { name: /AltersvorsorgeDepot individuell/ }).check();
   await retirementButton(page, "Direktvergleich öffnen").click();
   await assertFilter();
+});
+
+test("AVD A3: shared comparison, adviser details and separate tax estimate across A2 and A4", async ({ page }) => {
+  await direct(page, "1980", false);
+  await retirementButton(page, "Weiter zur Beitragsplanung").click();
+  await retirementInput(page, "Monatsrate in Euro").fill("30");
+  await retirementInput(page, "Grenzsteuersatz bei Einzelveranlagung in %").fill("40");
+  await expect(page.getByTestId("total-inflow")).toHaveText("540,00 €");
+  await expect(page.getByTestId("a2-tax")).toHaveText("ca. 36,00 €");
+  await retirementButton(page, "Weiter zum Produktvergleich").click();
+  const matrix = page.getByRole("region", { name: "Sechs Produkte im Überblick" });
+  await expect(matrix.getByRole("article")).toHaveCount(6);
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  for (const id of ["basis", "pro"]) await matrix.getByTestId(`product-${id}`).getByRole("checkbox").check();
+  await retirementButton(page, "Direktvergleich öffnen").click();
+  const comparison = page.getByRole("region", { name: "Ihre Produkte im Vergleich" });
+  const differences = comparison.getByRole("checkbox", { name: "Nur Unterschiede anzeigen" });
+  await differences.check();
+  const basis = comparison.getByText("Details und Quellen · UniVorsorge Basis", { exact: true });
+  await basis.click();
+  const adviserDetails = comparison.getByText("Fachliche Anlagedetails und Kostenstatus").first();
+  await expect(adviserDetails).not.toBeVisible();
+  await retirementButton(page, "Berateransicht").click();
+  await expect(adviserDetails).toBeVisible();
+  await adviserDetails.click();
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(adviserDetails).not.toBeVisible();
+  await expect(differences).toBeChecked();
+  await expect(comparison.getByText("Das haben die Produkte gemeinsam")).toBeVisible();
+  await expect(comparison.getByRole("list", { name: "Gewählte Alternativen" }).getByRole("listitem")).toHaveCount(2);
+  await expect(basis.locator("..").getByRole("link", { name: "Herstellerquelle zur Auszahlung" })).toBeVisible();
+  await retirementButton(page, "Zurück zur Produktauswahl").click();
+  await retirementButton(page, "Zurück zu Sparen & Förderung").click();
+  await expect(retirementInput(page, "Monatsrate in Euro")).toHaveValue("30");
+  await expect(page.getByTestId("total-inflow")).toHaveText("540,00 €");
+  await expect(page.getByTestId("a2-tax")).toHaveText("ca. 36,00 €");
+  await retirementButton(page, "Weiter zum Produktvergleich").click();
+  await expect(matrix.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await retirementButton(page, "Weiter zur Kapitalentwicklung").click();
+  await expect(retirementInput(page, "Monatsrate in Euro")).toHaveValue("30");
+  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
+  await expect(page.getByText("Produkte im Vergleich · 2 von 3")).toBeVisible();
+  await expect(page.getByText(/keine Tarif- und Kostenwerte/)).toBeVisible();
 });

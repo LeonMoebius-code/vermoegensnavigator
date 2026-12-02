@@ -194,7 +194,13 @@ for (const children of [1, 2]) test(`A2 Polish HOLD: only disputed child funding
   await assertDisputed();
   await retirementButton(page, "Kundenansicht").click();
   await assertDisputed();
-  await enterStep(page, "A4");
+  await enterStep(page, "A3");
+  for (const id of ["basis", "ruv-garantie-80"]) await page.getByTestId(`product-${id}`).getByRole("checkbox").check();
+  await retirementButton(page, "Direktvergleich öffnen").click();
+  await retirementButton(page, "Berateransicht").click();
+  await expect(page.getByRole("list", { name: "Gewählte Alternativen" }).getByRole("listitem")).toHaveCount(2);
+  await retirementButton(page, "Kundenansicht").click();
+  await retirementButton(page, "Weiter zur Kapitalentwicklung").click();
   await totalReturn(page).fill("0");
   await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
   await expect(knownCapital(page)).toContainText(known);

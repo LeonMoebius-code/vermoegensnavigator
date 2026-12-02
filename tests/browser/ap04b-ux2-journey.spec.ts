@@ -56,6 +56,7 @@ for (const width of [375, 768, 1280]) test(`UX01/03/04/06–13/24/26/33/34/37–
   await noOverflow(page);
   await capture(page, info, `03-Beitrag-${width}`);
   await button(page, "Weiter zum Produktvergleich").click();
+  await button(page, "Wünsche angeben").click();
   await expect(page.locator(".retirement-product-question fieldset")).toHaveCount(1);
   await capture(page, info, `04-Produktfrage-${width}`);
   await button(page, "Weiter").click();
@@ -69,7 +70,7 @@ for (const width of [375, 768, 1280]) test(`UX01/03/04/06–13/24/26/33/34/37–
   await button(page, "Direktvergleich öffnen").click();
   await expect(page.locator(".retirement-product-matrix")).toHaveAttribute("data-columns", "2");
   await capture(page, info, `06-Vergleich-zwei-${width}`);
-  await button(page, "Zurück zu den Produktkarten").click();
+  await button(page, "Zurück zur Produktauswahl").click();
   await cards.getByRole("checkbox").nth(2).check();
   await cards.getByRole("checkbox").nth(3).click();
   await expect(cards.getByRole("checkbox").nth(3)).not.toBeChecked();

@@ -101,13 +101,15 @@ export const allowedChannels: ChannelRights = {
   pdf: { allowed: true, version: "pdf-v1" }, json: { allowed: false, version: "json-off" }, print: { allowed: false, version: "print-off" },
 };
 export function syntheticPremiumWorkspace() {
-  const catalog = syntheticCatalog();
+  const catalog = syntheticCatalog(true);
   const product = { product: reference(record(catalog, "synthetic-product-1", "product")),
     tariff: reference(record(catalog, "synthetic-tariff-1", "tariff")) };
   const path: PremiumProductPath = { selection: "basis", product,
     costM1: { mode: "K1", cost: reference(record(catalog, "synthetic-k1-m1-1", "cost")), scenario: null },
     costM2: { mode: "K1", cost: reference(record(catalog, "synthetic-k1-m2-1", "cost")), scenario: null },
     cashflowOrders: [],
+    facts: [{ criterion: "no_contribution_guarantee", established: true, date: "2027-01-01",
+      tariff: product.tariff, source: reference(record(catalog, "synthetic-tariff-terms", "source")) }],
     returns: { version: "return-v1", evidence: evidenceS, monthlyBps: {},
       annualBps: { equity: 1000, bond: 0, cash: 0, commodity: 0, secured_assets: 0 } },
     options: [{ label: "Synthetische freie Aufteilung", profile: { product, model: "synthetic_reference", option: "free", comfort: null,

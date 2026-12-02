@@ -32,10 +32,7 @@ async function picture(p: Page, info: TestInfo, name: string) {
 test("A4B-01: six qualitative products, max three, no hidden product simulation", async ({ page }) => {
   await entry(page);
   await button(page, "A3 Produktvergleich").click();
-  await expect(page.getByRole("heading", { name: "Welche Anlage passt zu Ihren Wünschen?", exact: true })).toBeFocused();
-  await button(page, "Weiter").click();
-  await button(page, "Weiter").click();
-  await button(page, "Produkte anzeigen").click();
+  await expect(page.getByRole("heading", { name: "Produkte für Ihre Altersvorsorge", exact: true })).toBeFocused();
   const cards = page.locator(".retirement-product-grid");
   const select = (name: string) => cards.getByRole("checkbox", { name: `${name} für Detailvergleich auswählen`, exact: true });
   await expect(cards.getByRole("article")).toHaveCount(6);
@@ -49,10 +46,10 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   await expect(cards.getByRole("checkbox", { checked: true })).toHaveCount(3);
   await expect(page.getByRole("status").filter({ hasText: "von höchstens" })).toContainText("wurde nicht ausgewählt");
   await button(page, "Direktvergleich öffnen").click();
-  const comparison = page.getByRole("region", { name: "Qualitative Detailgegenüberstellung" });
-  await expect(comparison).toContainText("Arbeitswert vorhanden, für öffentliche Anzeige nicht freigegeben");
-  await expect(comparison).toContainText("Öffentlich angekündigt");
-  await expect(comparison).toContainText("jederzeitiger 80-%-Depotboden ist nicht zugesagt");
+  const comparison = page.getByRole("region", { name: "Ihre Produkte im Vergleich" });
+  await expect(comparison.getByText(/Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
+  await expect(comparison.getByText(/Produkte angekündigt/)).toBeVisible();
+  await expect(comparison.getByText("Die Garantie gilt erst zum Auszahlbeginn. Der Vertragswert kann vorher schwanken.")).toBeVisible();
   await button(page, "A4 Kapitalentwicklung").click();
   await zeroForm(page);
   await calculate(page);
@@ -60,7 +57,7 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
 
   await button(page, "A3 Produktvergleich").click();
   await page.getByRole("button", { name: "UniVorsorge Pro abwählen" }).click();
-  await button(page, "Zurück zu den Produktkarten").click();
+  await button(page, "Zurück zur Produktauswahl").click();
   await select("UniVorsorge Garantie").check();
   await button(page, "A4 Kapitalentwicklung").click();
   await noResult(page);
@@ -77,7 +74,7 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   await expect(metric(model(page), "Vollständiger Endwert im gewählten Modell")).toHaveText("300,00 €");
 
   await button(page, "A3 Produktvergleich").click();
-  await button(page, "Orientierung ändern").click();
+  await button(page, "Wünsche angeben").click();
   await page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" }).check();
   await button(page, "A4 Kapitalentwicklung").click();
   await noResult(page);
@@ -224,8 +221,7 @@ test("A4B-13: full calendar compacts display, detail stop does not shorten horiz
 });
 for(const width of [390,1440])test(`A4B-14: ${width}px keyboard, field/result focus, source and overflow evidence`,async({page},info)=>{
   await page.setViewportSize({width,height:1000});await page.goto("./");await nav(page,"Altersvorsorge").focus();await page.keyboard.press("Enter");await button(page,"Neue Altersvorsorge planen").focus();await page.keyboard.press("Enter");
-  await button(page,"A3 Produktvergleich").focus();await page.keyboard.press("Enter");await expect(page.getByRole("heading",{name:"Welche Anlage passt zu Ihren Wünschen?",exact:true})).toBeFocused();
-  await button(page,"Weiter").click();await button(page,"Weiter").click();await button(page,"Produkte anzeigen").click();
+  await button(page,"A3 Produktvergleich").focus();await page.keyboard.press("Enter");await expect(page.getByRole("heading",{name:"Produkte für Ihre Altersvorsorge",exact:true})).toBeFocused();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await picture(page,info,`a3-${width}`);
   await button(page,"A4 Kapitalentwicklung").focus();await page.keyboard.press("Enter");await zeroForm(page);await input(page,"Anfangskapital in Euro").fill("1,001");await calculate(page);await expect(input(page,"Anfangskapital in Euro")).toBeFocused();
   await input(page,"Anfangskapital in Euro").fill("0");await calculate(page);await expect(page.locator(".retirement-capital > .retirement-result")).toBeFocused();
@@ -294,11 +290,9 @@ for (const change of ["product", "orientation"] as const) {
     await n1CapitalSetup(page);
     await button(page, "A3 Produktvergleich").click();
     if (change === "orientation") {
+      await button(page, "Wünsche angeben").click();
       await page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" }).check();
     } else {
-      await button(page, "Weiter").click();
-      await button(page, "Weiter").click();
-      await button(page, "Produkte anzeigen").click();
       await page.getByTestId("product-basis").getByRole("checkbox").check();
     }
     await button(page, "A4 Kapitalentwicklung").click();
@@ -325,6 +319,7 @@ for (const change of ["product", "orientation"] as const) {
 test("R85-N1-N05/N08: same orientation preserves A4 until explicitly switching to B", async ({ page }) => {
   await a4(page);
   await button(page, "A3 Produktvergleich").click();
+  await button(page, "Wünsche angeben").click();
   const preferred = page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" });
   await preferred.check();
   await button(page, "A4 Kapitalentwicklung").click();
