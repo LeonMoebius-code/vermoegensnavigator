@@ -57,7 +57,8 @@ type Event = { control: string; value?: string; checked?: boolean; kind?: "submi
 async function batch(page: Page, events: Event[], expectCommit = true) {
   return page.evaluate(async ({ events, expectCommit }) => {
     const elements = events.map(({ control }) => {
-      const label = Array.from(document.querySelectorAll("label")).find(el => el.textContent?.trim() === control);
+      const label = Array.from(document.querySelectorAll("label")).find(el =>
+        el.control?.getAttribute("aria-label") === control || el.textContent?.trim() === control);
       const target = label?.control ?? Array.from(document.querySelectorAll("button")).find(el => el.textContent?.trim() === control);
       if (!target) throw Error("Missing real DOM control: " + control);
       return target;
@@ -529,8 +530,11 @@ test("R87-30 echte A4-Batch verweigert alte Förderbestätigung nach Buchungsmon
 test("R87-31 echte A3-Batch schützt Dreiergrenze bei vier Produktaktionen vor dem Render", async ({ page }) => {
   await enter(page, true);
   const checkboxes = await cards(page);
-  const labels = await page.locator(".retirement-product-grid article label.retirement-checkbox").allTextContents();
-  await batch(page, labels.slice(0, 4).map(label => ({ control: label.trim(), checked: true })));
+  const labels = await checkboxes.evaluateAll(nodes => nodes.slice(0, 4).map(node => node.getAttribute("aria-label")));
+  expect(labels).toHaveLength(4);
+  expect(new Set(labels).size).toBe(4);
+  expect(labels.every(label => label?.endsWith("für Detailvergleich auswählen"))).toBe(true);
+  await batch(page, labels.map(label => ({ control: label!, checked: true })));
   await expect(page.locator(".retirement-product-grid").getByRole("checkbox", { checked: true })).toHaveCount(3);
   await expect(checkboxes.nth(3)).not.toBeChecked();
   await button(page, "Direktvergleich öffnen").click();

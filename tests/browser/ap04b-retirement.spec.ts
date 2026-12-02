@@ -319,6 +319,7 @@ for (const change of ["product", "orientation"] as const) {
 test("R85-N1-N05/N08: same orientation preserves A4 until explicitly switching to B", async ({ page }) => {
   await a4(page);
   await button(page, "A3 Produktvergleich").click();
+  await button(page, "Wünsche angeben").click();
   const preferred = page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" });
   await preferred.check();
   await button(page, "A4 Kapitalentwicklung").click();
