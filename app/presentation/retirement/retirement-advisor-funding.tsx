@@ -43,7 +43,12 @@ export function RetirementAdvisorFunding({ plan, change, fundingSelection = null
   });
   const confirmNoChildren = (checked: boolean) => change(current => {
     if (current.children !== "no" || checked && (!samePersonYear(current) || current.evidence !== plan.evidence)) return current;
-    return { ...current, evidence: { ...current.evidence, childrenStatus: checked ? "none_confirmed" : "unconfirmed", children: [] } };
+    const { children } = current.evidence;
+    // Keep disputed assignments in their original positions so a later inclusion reopens them.
+    const lastDispute = children.reduce((last, child, index) => hasAssignmentConflict(child) ? index : last, -1);
+    const retained = children.slice(0, lastDispute + 1).map(child => hasAssignmentConflict(child) || child.removedFromReview
+      ? child : { ...child, removedFromReview: { modeledChildCount } });
+    return { ...current, evidence: { ...current.evidence, childrenStatus: checked ? "none_confirmed" : "unconfirmed", children: retained } };
   });
   const sameChildContext = (current: CustomerPlan) => current.children === plan.children
     && samePersonYear(current) && current.funding === plan.funding
@@ -88,7 +93,7 @@ export function RetirementAdvisorFunding({ plan, change, fundingSelection = null
   const { timeline, effective, issue } = basis;
   const holdings = timing.mode === "holdings_only";
   const endIssue = { status: "review_required" as const, message: issue ?? "Bestandsprojektion: Keine regulären Beiträge oder daraus abgeleitete Förderannahme aktiv." };
-  const grant = !effective || holdings ? endIssue : customerGrant(effective);
+  const grant = !effective || holdings ? endIssue : customerGrant(effective, modeledChildCount);
   const possible = !effective || holdings ? endIssue : conditionalBaseGrant(effective);
   const year = plan.capital.start.slice(0, 4);
   const importedCurrent = !own?.issue && currentBoundFunding(plan, timeline, boundFunding ?? null);

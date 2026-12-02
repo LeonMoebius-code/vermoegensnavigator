@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { enterStep, openGrantEvidence, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
+import { enterStep, openFundingBooking, openGrantEvidence, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
 
 async function enter(page: Page) {
   await page.goto("./");
@@ -377,4 +377,113 @@ test("A2 Polish HOLD: deleting a disputed extra review row keeps the existing sc
   await expect(page.getByTestId("total-inflow")).toHaveText("740,00 €");
   await enterStep(page, "A4");
   await expect(withFunding(page).getByRole("cell").last()).toHaveText("740,00 €");
+});
+
+async function confirmAdvisorFunding(page: Page) {
+  await openGrantEvidence(page);
+  await retirementInput(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
+  await retirementInput(page, "Geprüfte unmittelbare Berechtigung").selectOption("direct_confirmed");
+  await retirementInput(page, "Geprüfte Förderregelung").selectOption("new_confirmed");
+  await retirementInput(page, "Geprüfte Vertragszuordnung").selectOption("single_eligible_confirmed");
+  await retirementInput(page, "Den geplanten Jahres-Eigenbeitrag für Person, Vertrag und Jahr fachlich als förderfähig geprüft").check();
+}
+
+const useReviewedFunding = (page: Page) => retirementButton(page, "Förderannahme im Kapitalmodell verwenden");
+
+async function expectReviewedCapital(page: Page, amount: string) {
+  await openFundingBooking(page);
+  await retirementInput(page, "Angenommener Buchungsmonat der Förderung").fill("2027-12");
+  await useReviewedFunding(page).click();
+  await retirementButton(page, "Kundenansicht").click();
+  await enterStep(page, "A4");
+  await totalReturn(page).fill("0");
+  await expect(page.getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ }).getByRole("cell").last()).toHaveText(amount);
+}
+
+async function setModeledChildren(page: Page, count: number) {
+  await enterStep(page, "A1");
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption(count ? "yes" : "no");
+  if (count) await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill(String(count));
+  await enterStep(page, "A2");
+}
+
+test("A2 Polish HOLD: confirmed exclusion is reversible for visible and deleted child disputes", async ({ page }) => {
+  await directChildCase(page, 2, "2027-12");
+  await confirmAdvisorFunding(page);
+  const add = retirementButton(page, "Kind zur Prüfung hinzufügen");
+  const child = (position: number) => retirementInput(page, `Kind ${position}: Förderfähigkeit und Zuordnung`);
+  const childGoal = goal(page, "Kinderzulage voll");
+  await add.click();
+  await add.click();
+  await child(1).selectOption("conflicting_assignment");
+  await child(2).selectOption("conflicting_assignment");
+  await retirementButton(page, "Kind 2 entfernen").click();
+  await expect(childGoal).toHaveCount(0);
+  await expect(useReviewedFunding(page)).toHaveCount(0);
+
+  await setModeledChildren(page, 0);
+  await openGrantEvidence(page);
+  await retirementInput(page, "Für Person und Jahr geprüft: keine einzubeziehenden Kinder").check();
+  await expect(page.getByTestId("total-inflow")).toHaveText("740,00 €");
+  await expect(page.getByTestId("advisor-total-grant")).toHaveText("180,00 €");
+  await expectReviewedCapital(page, "540,00 €");
+
+  await setModeledChildren(page, 2);
+  await expect(childGoal).toHaveCount(0);
+  await expect(page.getByTestId("total-grant")).toHaveCount(0);
+  await expect(page.getByTestId("a1-base-grant")).toHaveText("180,00 €");
+  await expect(page.getByTestId("a1-bonus")).toHaveText("200,00 €");
+  await openGrantEvidence(page);
+  await expect(child(1)).toHaveValue("conflicting_assignment");
+  await add.click();
+  await expect(child(2)).toHaveValue("assignment_unconfirmed");
+  await child(1).selectOption("eligible_assigned_confirmed");
+  await expect(childGoal).toHaveCount(0);
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 € berechenbar · Rest offen");
+  await expect(useReviewedFunding(page)).toHaveCount(0);
+  await child(2).selectOption("eligible_assigned_confirmed");
+  await expect(childGoal).toBeVisible();
+  await expect(page.getByTestId("total-inflow")).toHaveText("1.340,00 €");
+  await expect(page.getByTestId("advisor-total-grant")).toHaveText("780,00 €");
+  await expectReviewedCapital(page, "1.140,00 €");
+});
+
+test("A2 Polish HOLD: corrected child scope allows review and booking until the disputed child returns", async ({ page }) => {
+  await directChildCase(page, 2, "2027-12");
+  await confirmAdvisorFunding(page);
+  const add = retirementButton(page, "Kind zur Prüfung hinzufügen");
+  const child = (position: number) => retirementInput(page, `Kind ${position}: Förderfähigkeit und Zuordnung`);
+  const childGoal = goal(page, "Kinderzulage voll");
+  await add.click();
+  await add.click();
+  await child(1).selectOption("eligible_assigned_confirmed");
+  await child(2).selectOption("conflicting_assignment");
+  await retirementButton(page, "Kind 2 entfernen").click();
+  await expect(useReviewedFunding(page)).toHaveCount(0);
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(childGoal).toHaveCount(0);
+
+  await setModeledChildren(page, 1);
+  await expect(childGoal).toBeVisible();
+  await expect(page.getByTestId("total-inflow")).toHaveText("1.040,00 €");
+  await openGrantEvidence(page);
+  await expect(useReviewedFunding(page)).toHaveCount(0);
+  await child(1).selectOption("eligible_assigned_confirmed");
+  await expect(page.getByTestId("advisor-total-grant")).toHaveText("480,00 €");
+  await expectReviewedCapital(page, "840,00 €");
+
+  await setModeledChildren(page, 2);
+  await expect(childGoal).toHaveCount(0);
+  await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 € berechenbar · Rest offen");
+  await enterStep(page, "A4");
+  await expect(page.getByRole("row", { name: /Mit gewählter Förderannahme/ })).toHaveCount(0);
+  await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
+  await expect(knownCapital(page)).toContainText("1.040,00 €");
+  await enterStep(page, "A2");
+  await openGrantEvidence(page);
+  await child(1).selectOption("eligible_assigned_confirmed");
+  await expect(useReviewedFunding(page)).toHaveCount(0);
+  await add.click();
+  await child(2).selectOption("eligible_assigned_confirmed");
+  await expect(page.getByTestId("advisor-total-grant")).toHaveText("780,00 €");
 });

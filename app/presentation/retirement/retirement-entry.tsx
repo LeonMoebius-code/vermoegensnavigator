@@ -331,11 +331,13 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   [activeSelection, activePaymentBasis, premiumId, savingsYears]);
   const chooseScenarioBooking = (month: string | null) => {
     const timing = currentTiming.current, { manual, dossier } = latestFunding.current;
-    if (dossier || currentAnswers.current.otherContract) return false;
-    const active = timedPaymentBasis(currentPlan.current, timing);
+    const current = currentPlan.current, liveAnswers = currentAnswers.current;
+    if (dossier || liveAnswers.otherContract) return false;
+    const active = timedPaymentBasis(current, timing);
     if (month === (manual?.bookingMonth ?? null)) return true;
     const choice = month === null || !active.effective || !active.timeline || timing.mode === "holdings_only" ? null
-      : selectScenarioFunding(active.effective, premiumId, month, active.timeline);
+      : selectScenarioFunding(active.effective, premiumId, month, active.timeline,
+        fundingCheck(liveAnswers, current.birthYear, paymentYear(current.capital.start)).childCount);
     if (month !== null && !choice) return false;
     premiumController.session.invalidate();
     paymentInputRevision.current++;

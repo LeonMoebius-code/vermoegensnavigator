@@ -90,14 +90,14 @@ export function plannedGrantDraft(plan: CustomerPlan): GrantDraft | PlanError {
     message: "Bitte einen nichtnegativen Eurobetrag mit höchstens zwei Nachkommastellen eingeben." };
   return d;
 }
-export function customerGrant(plan: CustomerPlan): Preview | PlanError {
+export function customerGrant(plan: CustomerPlan, modeledChildCount: number | null = null): Preview | PlanError {
   const d = plannedGrantDraft(plan);
   if ("status" in d) return d;
   if (plan.funding !== "checked") return { status: "review_required", message: "Ob die Förderung in Ihrem Fall möglich ist, prüfen wir gemeinsam." };
   if (plan.children === "unknown" || plan.children === "no" && d.childrenStatus !== "none_confirmed"
     || plan.children === "yes" && d.childrenStatus !== "assigned_confirmed")
     return { status: "review_required", message: "Für die Kinderzulage klären wir noch die Förderfähigkeit und Zuordnung." };
-  return previewGrant(d);
+  return previewGrant(d, modeledChildCount);
 }
 /** Any payment edit invalidates evidence of the contribution; a year/person edit all legal evidence. */
 export function editCustomerCapital(plan: CustomerPlan, capital: CapitalDraft,
