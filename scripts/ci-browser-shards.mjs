@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { assertSame, json, sealPath, sha256, site, validate, writeJson } from './release-artifact.mjs';
 
@@ -198,9 +198,24 @@ export function buildBinding(directory, identity) {
   return binding;
 }
 
-export function useBuild(directory, identity, binding) {
+export function useBuild(directory, identity, binding, destination = site) {
   const plan = readPlan(directory, identity, binding);
-  mkdirSync(site); // Refuse a pre-existing site, even an empty one.
-  renameSync(join(directory, 'site'), site);
+  const source = join(directory, 'site');
+  mkdirSync(destination); // Refuse a pre-existing site, even an empty one.
+  try {
+    try {
+      renameSync(source, destination);
+    } catch (error) {
+      if (error.code !== 'EXDEV') throw error;
+      // The Actions container mounts its scratch directory and workspace separately.
+      for (const name of readdirSync(source)) {
+        cpSync(join(source, name), join(destination, name), { recursive: true, errorOnExist: true, force: false });
+      }
+      assert.equal(validateBuild(destination, identity).checksum, binding.build, 'Copied browser artifact bytes changed');
+    }
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
   return plan;
 }

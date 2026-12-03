@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectCheckout, verifyIdentity } from './verify-ci-checkout-identity.mjs';
 import { requiredSteps, coreCommands, assertSteps, assertNeeds, assertJobResults, assertShardReceipts, assertCurrentRefs, assertArtifactProvenance, run } from './verify-ci-integration.mjs';
-import { assertSelection, buildBinding, digest, fileFilters, partition, readPlan, shardCases, shards, validateReport } from './ci-browser-shards.mjs';
+import { assertSelection, buildBinding, digest, fileFilters, partition, readPlan, shardCases, shards, useBuild, validateReport } from './ci-browser-shards.mjs';
 import { fingerprints, scheduleCases, seedHistory, timingFile, acceptsTimingFile, timingHistory, trustedTimingRun } from './ci-browser-timings.mjs';
 import { acceptsArchivedTiming, checkHistoricalJobs, historicalGateArchive, loadHistoricalGate } from './historical-ci-gate.mjs';
 import { buildHash, files, validate, writeJson } from './release-artifact.mjs';
@@ -380,6 +380,16 @@ test('full gate accepts bound build and all receipts and rejects independently c
   const plan = { identity: buildIdentity, build: validate(site, identity.actual_checkout).checksum, schedule, inventory };
   writeJson(planPath, plan);
   const binding = buildBinding(buildDirectory, buildIdentity);
+  const staging = join(directory, 'staging-artifact');
+  cpSync(buildDirectory, staging, { recursive: true });
+  const mount = existsSync('/dev/shm') && statSync('/dev/shm').dev !== statSync(staging).dev ? '/dev/shm' : directory;
+  const destinationRoot = mkdtempSync(join(mount, 'gov08-site-'));
+  t.after(() => rmSync(destinationRoot, { recursive: true, force: true }));
+  const destination = join(destinationRoot, '.pages-dist');
+  assert.deepEqual(useBuild(staging, buildIdentity, binding, destination), plan);
+  assert.equal(validate(destination, identity.actual_checkout).checksum, binding.build);
+  assert.throws(() => useBuild(buildDirectory, buildIdentity, binding, destination), /EEXIST/);
+
   const needs = structuredClone(allSuccessful);
   for (const role of ['build', 'core']) {
     const receipt = { schema: 1, identity: { ...identity, workflow: { ...identity.workflow, job: role } }, steps: passingSteps(role) };
