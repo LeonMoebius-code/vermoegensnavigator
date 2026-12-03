@@ -12,8 +12,10 @@ gelten fort.
   `setup-node` entfällt hier und in der Prüfpipeline. Die kleine Dependency-Menge
   wurde in den Originalruns in 2–3 s installiert. Cache-Setup und -Nachlauf
   kosteten teils länger. `npm ci` erzwingt weiterhin Lockfile und Integrität.
-  Chromium und Systemabhängigkeiten werden pro Browserrunner mit der
-  Lockfile-Version von Playwright frisch installiert.
+  Jeder Browser-Shard läuft im offiziellen Playwright-Noble-Image für
+  die Lockfile-Version, gebunden an den Linux-amd64-Manifest-Digest. Der
+  Pflichtschritt startet Chromium und prüft Paket und Browserversion.
+  Chromium und die Systembibliotheken kommen aus dem Image.
 - PR-CI, Release und GOV-08-Release-Probe rufen dieselbe Prüfpipeline auf.
   Build und vollständiger Fach-/Typecheck-Teil von `npm run verify` laufen
   parallel. Der Build prüft R1 samt Betriebsregressionen und erstellt Inventar
@@ -51,9 +53,9 @@ Stichproben aus demselben Repository, deren Head in der Main-Historie des
 Kandidaten liegt. Er prüft Archivdigest, Herkunft, Run und Attempt sowie
 Quellfingerabdrücke des ursprünglichen Checkouts. Der historische GitHub-
 Pflichtabschluss und der getrennt archivierte Originalplan binden Inventar,
-Shard-Gruppierung, Build und jede Laufzeit-ID. Bei älteren PR-Läufen ohne
-separates Planarchiv wird der Originalplan aus dem kanonischen Buildarchiv
-geprüft. Probe-, Fremd- und fehlgeschlagene Läufe kommen nicht in
+Shard-Gruppierung, Build und jede Laufzeit-ID. Die Messwerte benötigen
+einen separaten Archiv-Digest. Frühere Laufzeitdaten ohne diese Bindung
+werden verworfen. Probe-, Fremd- und fehlgeschlagene Läufe kommen nicht in
 die Historie. Ein Timeout oder ungültiger Datensatz führt zur versionierten
 Startmessung für unveränderte Tests. Neue und geänderte Tests erhalten
 deterministische Schätzungen. Ein Median aus kompatiblen Stichproben und

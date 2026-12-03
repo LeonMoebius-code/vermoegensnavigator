@@ -131,11 +131,10 @@ export async function timingHistory(identity, env, cwd, now = Date.now()) {
   const samples = await Promise.allSettled(runs.map(async run => {
     const { artifacts, total_count: total } = await get('/actions/runs/' + run.id + '/artifacts?per_page=100');
     if (artifacts.length !== total) return null;
+    const archive = await loadHistoricalGate(get, run, repository, artifacts, true);
+    if (!archive) return null;
     const timing = historicalArtifact(artifacts, run, timingName(run.id, run.run_attempt), maxBytes);
-    const [sample, archive] = await Promise.all([
-      readHistoricalJson(get, timing, 'timings.json'),
-      loadHistoricalGate(get, run, repository, artifacts, true),
-    ]);
+    const sample = await readHistoricalJson(get, timing, 'timings.json');
     if (!acceptsArchivedTiming(archive, sample)) return null;
     const { plan } = archive;
     // The feature-head SHA is not necessarily the synthetic checkout SHA used for testing.

@@ -9,7 +9,6 @@ const sha = /^[a-f0-9]{40}$/;
 const checksum = /^[a-f0-9]{64}$/;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const maxPlanBytes = 512 * 1024;
-const maxLegacyBytes = 8 * 1024 * 1024;
 const archiveStep = 'Historischen Prüfplan und Pflichtabschluss sichern';
 const gateStep = 'Vollständigkeit und aktuelle Prüfidentität bestätigen';
 const buildJob = 'Prüfpipeline / Build, Browserinventar und R1';
@@ -23,8 +22,7 @@ export function historicalGateArchive(plan, gate, timing) {
 }
 
 export function acceptsArchivedTiming(archive, sample) {
-  // A legacy timing artifact was published only after the independently verified original gate.
-  return archive.schema === undefined || archive.timingDigest === digest(JSON.stringify(sample));
+  return archive?.schema === 1 && archive.timingDigest === digest(JSON.stringify(sample));
 }
 
 export function checkedHistoricalPlan(plan, run, repository) {
@@ -125,12 +123,12 @@ function successfulJob(jobs, run, name, workflowName) {
   return job;
 }
 
-export function checkHistoricalJobs(jobs, run, counts, requireArchive, requireTiming = false) {
+export function checkHistoricalJobs(jobs, run, counts, requireTiming = false) {
   const feature = run.event === 'pull_request';
   const workflow = feature ? 'Feature CI' : 'Release GitHub Pages';
   const final = successfulJob(jobs, run, feature ? 'Tests, Typecheck, Build und Browser' : 'R1 candidate — full gate', workflow);
   successfulStep(final, gateStep);
-  if (requireArchive) successfulStep(final, archiveStep);
+  successfulStep(final, archiveStep);
   if (requireTiming) successfulStep(final, 'Verifizierte Browserlaufzeiten bereitstellen');
   const build = successfulJob(jobs, run, buildJob, workflow);
   successfulStep(build, 'Geprüften Build und Browserplan bereitstellen');
@@ -160,7 +158,7 @@ export function historicalArtifact(artifacts, run, name, maxBytes) {
   return artifact;
 }
 
-export async function readHistoricalJson(get, artifact, name, maxBytes = maxPlanBytes, onlyEntry = true) {
+export async function readHistoricalJson(get, artifact, name, maxBytes = maxPlanBytes) {
   const buffer = await get('/actions/artifacts/' + artifact.id + '/zip', maxBytes);
   assert.equal(artifact.digest, 'sha256:' + digest(buffer), 'Historical archive digest mismatch');
   const directory = mkdtempSync(join(tmpdir(), 'gov08-history-'));
@@ -169,8 +167,7 @@ export async function readHistoricalJson(get, artifact, name, maxBytes = maxPlan
     writeFileSync(zip, buffer);
     const options = { encoding: 'utf8', maxBuffer: 2 * 1024 * 1024, timeout: 2000, stdio: ['ignore', 'pipe', 'pipe'] };
     const entries = execFileSync('unzip', ['-Z1', zip], options).trim().split('\n');
-    assert.equal(entries.filter(entry => entry === name).length, 1, 'Missing or duplicate historical archive entry');
-    if (onlyEntry) assert.deepEqual(entries, [name], 'Unexpected historical archive contents');
+    assert.deepEqual(entries, [name], 'Unexpected historical archive contents');
     return JSON.parse(execFileSync('unzip', ['-p', zip, name], options));
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -207,29 +204,23 @@ async function assertHistoricalCommit(get, identity) {
     { sha: checkout, tree, parents }, 'Original historical checkout object disagrees with the plan');
 }
 
-export async function loadHistoricalGate(get, run, repository, artifacts, allowLegacyPlan) {
+export async function loadHistoricalGate(get, run, repository, artifacts, requireTiming = false) {
+  const suffix = run.id + '-' + run.run_attempt;
+  const name = archiveName(suffix);
+  const hasArchive = artifacts.some(artifact => artifact.name === name);
+  if (requireTiming && !hasArchive) return null;
   const attempt = '/actions/runs/' + run.id + '/attempts/' + run.run_attempt;
   const { jobs, total_count: total } = await get(attempt + '/jobs?per_page=100');
   assert.equal(jobs.length, total, 'Incomplete historical Actions jobs');
-  const suffix = run.id + '-' + run.run_attempt;
-  const archived = jobs.some(job => job.steps?.some(step => step.name === archiveStep));
-  const hasArchive = artifacts.some(artifact => artifact.name === archiveName(suffix));
-  const parallel = archived || hasArchive || jobs.some(job => job.name === buildJob || job.name.startsWith(shardPrefix));
-  if (!parallel && !allowLegacyPlan) return null; // Original sequential R1.
-  if (!archived && !hasArchive && allowLegacyPlan) {
-    const build = historicalArtifact(artifacts, run, 'gov05-build-' + suffix, maxLegacyBytes);
-    const plan = await readHistoricalJson(get, build, 'plan.json', maxLegacyBytes, false);
-    const { counts } = checkedHistoricalPlan(plan, run, repository);
-    checkHistoricalJobs(jobs, run, counts, false, true);
-    await assertHistoricalCommit(get, plan.identity);
-    return { plan };
-  }
-  const artifact = historicalArtifact(artifacts, run, archiveName(suffix), maxPlanBytes);
+  const parallel = hasArchive || jobs.some(job => job.name === buildJob || job.name.startsWith(shardPrefix) ||
+    job.steps?.some(step => step.name === archiveStep));
+  if (!parallel) return null; // Original sequential R1.
+  const artifact = historicalArtifact(artifacts, run, name, maxPlanBytes);
   const archive = await readHistoricalJson(get, artifact, 'historical-gate.json');
   assert.equal(archive.schema, 1, 'Unsupported historical gate archive version');
   assert.match(archive.timingDigest, checksum, 'Missing archived timing commitment');
   const { counts } = assertHistoricalGate(archive.gate, archive.plan, run, repository);
-  checkHistoricalJobs(jobs, run, counts, true, allowLegacyPlan);
+  checkHistoricalJobs(jobs, run, counts, requireTiming);
   await assertHistoricalCommit(get, archive.plan.identity);
   return archive;
 }

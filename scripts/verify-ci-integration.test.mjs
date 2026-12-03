@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { inspectCheckout, verifyIdentity } from './verify-ci-checkout-identity.mjs';
 import { requiredSteps, coreCommands, assertSteps, assertNeeds, assertJobResults, assertShardReceipts, assertCurrentRefs, assertArtifactProvenance, run } from './verify-ci-integration.mjs';
 import { assertSelection, buildBinding, digest, fileFilters, partition, readPlan, shardCases, shards, validateReport } from './ci-browser-shards.mjs';
-import { fingerprints, scheduleCases, seedHistory, timingFile, acceptsTimingFile, trustedTimingRun } from './ci-browser-timings.mjs';
-import { acceptsArchivedTiming, checkHistoricalJobs, historicalGateArchive } from './historical-ci-gate.mjs';
+import { fingerprints, scheduleCases, seedHistory, timingFile, acceptsTimingFile, timingHistory, trustedTimingRun } from './ci-browser-timings.mjs';
+import { acceptsArchivedTiming, checkHistoricalJobs, historicalGateArchive, loadHistoricalGate } from './historical-ci-gate.mjs';
 import { buildHash, files, validate, writeJson } from './release-artifact.mjs';
 
 function fixture(t) {
@@ -276,6 +276,9 @@ test('timing history only consumes complete ancestor-run samples with exact sour
   assert.ok(accept(sample));
   const archive = historicalGateArchive(plan, {}, sample);
   assert.ok(acceptsArchivedTiming(archive, sample));
+  assert.ok(!acceptsArchivedTiming({ plan }, sample));
+  assert.ok(!acceptsArchivedTiming({ ...archive, timingDigest: undefined }, sample));
+  assert.ok(!acceptsArchivedTiming({ ...archive, schema: 2 }, sample));
   const modified = structuredClone(sample);
   modified.durations[Object.keys(durations)[0]]++;
   assert.ok(!acceptsArchivedTiming(archive, modified));
@@ -302,7 +305,7 @@ test('timing history only consumes complete ancestor-run samples with exact sour
   jobs.push({ id: 999, name: 'Tests, Typecheck, Build und Browser', run_id: run.id,
     run_attempt: run.run_attempt, head_sha: run.head_sha, workflow_name: 'Feature CI', status: 'completed',
     conclusion: 'success', steps: ['Vollständigkeit und aktuelle Prüfidentität bestätigen',
-      'Historischen Prüfplan und Pflichtabschluss sichern'].map(name => ({ name, status: 'completed', conclusion: 'success' })),
+      'Historischen Prüfplan und Pflichtabschluss sichern', 'Verifizierte Browserlaufzeiten bereitstellen'].map(name => ({ name, status: 'completed', conclusion: 'success' })),
   });
   const counts = inventory.shardIds.map(group => group.length);
   assert.doesNotThrow(() => checkHistoricalJobs(jobs, run, counts, true));
@@ -317,8 +320,40 @@ test('timing history only consumes complete ancestor-run samples with exact sour
     assert.throws(() => checkHistoricalJobs(wrong, run, counts, true));
   }
   const legacy = structuredClone(jobs);
-  legacy.at(-1).steps.pop();
-  assert.doesNotThrow(() => checkHistoricalJobs(legacy, run, counts, false));
+  legacy.at(-1).steps.splice(1, 1);
+  assert.throws(() => checkHistoricalJobs(legacy, run, counts, true), /Historischen Prüfplan/);
+});
+
+test('legacy timings fall back before either old payload is downloaded while sequential R1 stays eligible', async t => {
+  const { cwd, identity } = fixture(t);
+  const updatedAt = '2026-12-03T11:00:00Z';
+  const repo = identity.repository;
+  const run = { id: 234, run_attempt: 1, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success',
+    event: 'pull_request', head_sha: identity.feature_head, repository: { full_name: repo },
+    head_repository: { full_name: repo }, updated_at: updatedAt };
+  const names = ['gov05-build-234-1', 'gov08-browser-timings-234-1'];
+  const artifacts = names.map(name => ({ name }));
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const path = new URL(url).pathname;
+    requests.push(path);
+    if (path.endsWith('/workflows/ci.yml/runs')) return Response.json({ workflow_runs: [run] });
+    if (path.endsWith('/workflows/release-pages.yml/runs')) return Response.json({ workflow_runs: [] });
+    assert.ok(path.endsWith('/234/artifacts'), 'Legacy payload or job data requested: ' + path);
+    return Response.json({ artifacts, total_count: artifacts.length });
+  });
+  const result = await timingHistory({ ...identity, base: identity.feature_head }, { GOV08_TIMING_TOKEN: 'fixture' },
+    cwd, Date.parse(updatedAt) + 1000);
+  assert.deepEqual(result, [seedHistory()]);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.some(path => path.endsWith('/234/artifacts')));
+  const sequential = async path => {
+    assert.ok(path.endsWith('/attempts/1/jobs?per_page=100'));
+    return { jobs: [{ name: 'R1 candidate — full gate', steps: [] }], total_count: 1 };
+  };
+  assert.equal(await loadHistoricalGate(sequential, run, repo, [], false), null);
+  const parallelWithoutArchive = async () => ({ jobs: [{ name: 'Prüfpipeline / Browser-Shard 1' }], total_count: 1 });
+  await assert.rejects(loadHistoricalGate(parallelWithoutArchive, run, repo, [], false), /Missing or duplicate historical artifact/);
 });
 
 test('full gate accepts bound build and all receipts and rejects independently corrupted evidence', async t => {
@@ -461,6 +496,12 @@ test('workflows keep the required context exclusive, unconditional and fail clos
   }
   assert.match(pipeline, /matrix: \$\{\{ fromJSON\(needs\.build\.outputs\.matrix\) \}\}/);
   assert.match(pipeline, /name: Browser-Shard \$\{\{ matrix\.shard \}\}/);
+  const locked = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url))).packages['node_modules/@playwright/test'].version;
+  const browserJob = pipeline.split('\n  browser:\n')[1];
+  const image = browserJob.match(/image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:([a-f0-9]{64})\n/);
+  assert.equal(image?.[1], locked, 'Browser shards need the digest-pinned image for the locked Playwright version');
+  assert.match(browserJob, /id: chromium\n        run: node scripts\/verify-ci-browser\.mjs/);
+  assert.doesNotMatch(browserJob, /playwright install|apt-get|install-deps/);
   assert.match(full, /GOV05_NEEDS: \$\{\{ toJSON\(needs\) \}\}/);
   assert.match(full, /node scripts\/verify-ci-integration\.mjs gate/);
   assert.equal((pipeline.match(/run: npm run build\n/g) ?? []).length, 1);
