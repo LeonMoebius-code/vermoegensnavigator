@@ -207,6 +207,7 @@ function ProductComparison({ selected, answers, advisor, hasWishes, toggle }: {
 }
 
 type FinderResult = ReturnType<typeof evaluateFinder>;
+const criterionLabels = { requirement: "Muss", wish: "Wunsch", term: "Produktvoraussetzung" } as const;
 
 function FinderGroup({ title, candidates, selected, toggle, countId, collapsed = false }: {
   title: string; candidates: FinderResult["main"]; selected: readonly ProductId[];
@@ -216,8 +217,8 @@ function FinderGroup({ title, candidates, selected, toggle, countId, collapsed =
   const content = <div className="avd-finder-results">{candidates.map(({ product, criteria }) => <article key={product.id}>
     <h4>{product.name}</h4>
     <p>{product.benefit}</p>
-    {criteria.length > 0 && <ul className="retirement-product-facts">{criteria.map(({ label, detail, status, required }) =>
-      <li key={label}><strong>{label}{required ? " (Muss)" : " (Wunsch)"} · {featureLabels[status]}:</strong> {detail}</li>)}</ul>}
+    {criteria.length > 0 && <ul className="retirement-product-facts">{criteria.map(({ label, detail, status, kind }) =>
+      <li key={label}><strong>{label} ({criterionLabels[kind]}) · {featureLabels[status]}:</strong> {detail}</li>)}</ul>}
     <p><strong>Einschränkung:</strong> {product.risk}</p>
     <label className="retirement-checkbox"><input type="checkbox" checked={selected.includes(product.id)}
       aria-describedby={countId} aria-label={`${product.name} übernehmen`} onChange={() => toggle(product)} />Übernehmen</label>
@@ -369,7 +370,7 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
             <FinderGroup title={result.main.length > 1 ? "Passende Alternativen" : "Passendes Produkt"} candidates={result.main} {...groups} />
             <FinderGroup title={result.hasCriteria ? "Weitere Alternativen" : "Produkte im Überblick"} candidates={result.alternatives} {...groups} collapsed={result.main.length > 0} />
             <FinderGroup title="Prüfbedürftige Alternativen" candidates={result.review} {...groups} />
-            <FinderGroup title="Muss-Kriterien nicht erfüllt" candidates={result.unfit} {...groups} collapsed />
+            <FinderGroup title="Muss-Kriterien oder Produktvoraussetzungen nicht erfüllt" candidates={result.unfit} {...groups} collapsed />
           </> : <div className="avd-product-sheet">
             <MarketStatus />
             <div className="avd-product-column-headings" aria-hidden="true"><span>Produkt</span><span>Anlage & Gestaltung</span><span>Schutz zum Ablauf</span><span>Auszahlung</span><span>Auswahl</span></div>

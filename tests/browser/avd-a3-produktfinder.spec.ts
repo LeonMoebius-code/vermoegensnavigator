@@ -144,3 +144,107 @@ test("AVD-A3-F04: equal entries, manual comparison and dynamic automatic selecti
   await enterStep(page, "A3");
   await expect(page.getByText(/geplanten Eigenbeiträge im ersten Beitragsjahr liegen unter 120/)).toBeVisible();
 });
+
+test("AVD-A3-N1-01: term eligibility does not replace customer preference evidence", () => {
+  const assess = (input: Partial<ProductCriteria>, payout: string, start: string | null = "2027-01") =>
+    evaluateFinder({ ...emptyProductCriteria, ...input }, { start: start ?? undefined, payout });
+  const january = "2032-01";
+  const december = "2028-12";
+
+  const wishesOnly = assess({ payout: "both" }, january);
+  expect(ids(wishesOnly.main)).toEqual([]);
+  expect(ids(wishesOnly.alternatives)).toEqual(["basis", "pro", "garantie"]);
+  expect(ids(wishesOnly.review)).toEqual(["ruv-standard", "ruv-individuell", "ruv-garantie-80"]);
+  expect(suggestedProducts(wishesOnly)).toEqual([]);
+
+  const etfWish = assess({ investment: "etf" }, january);
+  expect(ids(etfWish.review)).toEqual(["ruv-garantie-80"]);
+  expect(suggestedProducts(etfWish)).toEqual(["ruv-individuell"]);
+
+  const noWishes = assess({}, january);
+  expect(noWishes.hasCriteria).toBe(false);
+  expect(suggestedProducts(noWishes)).toEqual([]);
+  const termOnly = assess({}, december);
+  expect(termOnly.hasCriteria).toBe(true);
+  expect(ids(termOnly.unfit)).toEqual(["basis", "pro", "garantie"]);
+  expect(suggestedProducts(termOnly)).toEqual([]);
+
+  const noFit = assess({ payout: "plan" }, december);
+  expect(ids(noFit.main)).toEqual([]);
+  expect(ids(noFit.unfit)).toEqual(["basis", "pro", "garantie"]);
+  expect(ids(noFit.review)).toEqual(["ruv-standard", "ruv-individuell", "ruv-garantie-80"]);
+  expect(suggestedProducts(noFit)).toEqual([]);
+
+  const absentWish = assess({ protection: "full", investment: "etf" }, january);
+  expect(ids(absentWish.alternatives)).toEqual(["garantie"]);
+  expect(suggestedProducts(absentWish)).toEqual([]);
+  const supportedWish = assess({ protection: "full", payout: "plan" }, january);
+  expect(suggestedProducts(supportedWish)).toEqual(["garantie"]);
+
+  const openWish = assess({ protection: "atLeast80", payout: "plan", investment: "etf" }, january);
+  expect(ids(openWish.review)).toEqual(["ruv-garantie-80"]);
+  expect(suggestedProducts(openWish)).toEqual(["garantie"]);
+  const mixedWishes = assess({ payout: "both", investment: "etf" }, january);
+  expect(ids(mixedWishes.review)).toContain("ruv-individuell");
+  expect(suggestedProducts(mixedWishes)).toEqual([]);
+
+  const eligibleWithConfirmedWish = assess({ investment: "etf", payout: "payoutPlan" }, december);
+  expect(suggestedProducts(eligibleWithConfirmedWish)).toEqual(["ruv-individuell"]);
+  const invalidMust = assess({ protection: "full", investment: "etf", investmentRequired: true, payout: "plan" }, january);
+  expect(invalidMust.unfit).toHaveLength(6);
+  const unknownStart = assess({ protection: "full", payout: "plan" }, january, null);
+  expect(ids(unknownStart.review)).toEqual(["garantie"]);
+  expect(suggestedProducts(unknownStart)).toEqual([]);
+});
+
+test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and preserves manual choice", async ({ page }) => {
+  await openA3(page);
+  await enterStep(page, "A4");
+  const dates = page.getByText("Sparende und Auszahlbeginn", { exact: true });
+  const payout = retirementInput(page, "Angenommener Auszahlbeginn");
+  const setPayout = async (value: string) => {
+    if (!await payout.isVisible()) await dates.click();
+    await payout.fill(value);
+  };
+  await setPayout("2032-01");
+  await enterStep(page, "A3");
+  await press(page, "Passendes Produkt finden");
+  await press(page, "Weiter");
+  await press(page, "Weiter");
+  await choice(page, "Beide Auszahlungsarten prüfen").check();
+  await press(page, "Weiter");
+  await press(page, "Ergebnis anzeigen");
+  await expect(page.getByText(/Kein belegter Haupttreffer/)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /übernehmen$/, checked: true })).toHaveCount(0);
+  await enterStep(page, "A4");
+  const handoff = page.getByText("Produktwünsche aus A3", { exact: true });
+  await handoff.click();
+  await expect(handoff.locator("..")).not.toContainText("Übernommen:");
+
+  await enterStep(page, "A3");
+  await press(page, "Wünsche ändern");
+  await press(page, "Weiter");
+  await press(page, "Weiter");
+  await choice(page, "Fondsauszahlplan").check();
+  await press(page, "Weiter");
+  await press(page, "Ergebnis anzeigen");
+  await expect(page.getByRole("checkbox", { name: /übernehmen$/, checked: true })).toHaveCount(3);
+  await press(page, "Weiter zur Kapitalentwicklung");
+  await handoff.click();
+  await expect(handoff.locator("..")).toContainText("Übernommen: UniVorsorge Basis, UniVorsorge Pro, UniVorsorge Garantie");
+  await setPayout("2028-12");
+  await expect(handoff.locator("..")).not.toContainText("Übernommen:");
+  await press(page, "Wirtschaftlicher Vergleich");
+  await expect(page.getByText("Produkte im Vergleich · 0 von 3")).toBeVisible();
+
+  await enterStep(page, "A3");
+  await expect(page.getByRole("heading", { name: "Prüfbedürftige Alternativen" })).toBeVisible();
+  const manual = page.getByRole("checkbox", { name: "R+V-AltersvorsorgeDepot individuell übernehmen", exact: true });
+  await expect(manual).not.toBeChecked();
+  await manual.check();
+  await press(page, "Weiter zur Kapitalentwicklung");
+  await handoff.click();
+  await expect(handoff.locator("..")).toContainText("Übernommen: R+V-AltersvorsorgeDepot individuell");
+  await setPayout("2032-01");
+  await expect(handoff.locator("..")).toContainText("Übernommen: R+V-AltersvorsorgeDepot individuell");
+});

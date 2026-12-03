@@ -3,9 +3,9 @@ import {
   type FeatureStatus, type FinderContext, type Product, type ProductCriteria, type ProductId, type ProductQuestionKey,
 } from "./product-finder-data";
 
-type Criterion = { label: string; status: FeatureStatus; detail: string; required: boolean };
+type Criterion = { label: string; status: FeatureStatus; detail: string; kind: "requirement" | "wish" | "term" };
 type Candidate = { product: Product; criteria: Criterion[] };
-const checkRequired = ({ criteria }: Candidate) => criteria.filter(check => check.required);
+const isExcluded = ({ criteria }: Candidate) => criteria.some(check => check.kind !== "wish" && check.status === "absent");
 
 export function preferenceLabel(key: ProductQuestionKey, value: string) {
   const question = productQuestions.find(item => item.key === key);
@@ -26,26 +26,26 @@ function termCheck(product: Product, { start, payout }: FinderContext): Criterio
   const label = "Geplanter Auszahlbeginn";
   if (!rule) return null;
   if (rule.earliest && payout < rule.earliest) {
-    return { label, required: true, status: "absent", detail: "Der geplante Auszahlbeginn liegt vor dem angekündigten Start der Auszahlphase." };
+    return { label, kind: "term", status: "absent", detail: "Der geplante Auszahlbeginn liegt vor dem angekündigten Start der Auszahlphase." };
   }
   if (!rule.months) return null;
-  if (!start) return { label, required: true, status: "unknown", detail: product.minimumTerm };
+  if (!start) return { label, kind: "term", status: "unknown", detail: product.minimumTerm };
   const monthNumber = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
   const fits = monthNumber(payout) - monthNumber(start) >= rule.months;
-  return { label, required: true, status: fits ? "supported" : "absent",
+  return { label, kind: "term", status: fits ? "supported" : "absent",
     detail: fits ? "Der Plan berücksichtigt die angekündigte Fünfjahresfrist." : "Der Plan unterschreitet die angekündigte Fünfjahresfrist." };
 }
 
 function candidateFor(product: Product, answers: ProductCriteria, context: FinderContext): Candidate {
   const match = preferenceMatches(product, answers);
   const criteria: Criterion[] = [];
-  if (match.protection) criteria.push({ label: "Schutz", status: match.protection, required: true,
+  if (match.protection) criteria.push({ label: "Schutz", status: match.protection, kind: "requirement",
     detail: product.protection.kind === "guarantee"
       ? `${product.protection.basis} zum Auszahlbeginn angekündigt.` : product.protection.commitment });
-  if (match.investment) criteria.push({ label: "Anlage", status: match.investment, required: answers.investmentRequired, detail: product.design });
+  if (match.investment) criteria.push({ label: "Anlage", status: match.investment, kind: answers.investmentRequired ? "requirement" : "wish", detail: product.design });
   if (match.payout) criteria.push({ label: "Auszahlung", status: match.payout,
-    required: answers.payout === "annuity", detail: answers.payout === "annuity" ? product.annuity.description : product.plan.description });
-  if (match.stabilization) criteria.push({ label: "Stabilisierung", status: match.stabilization, required: false, detail: product.management });
+    kind: answers.payout === "annuity" ? "requirement" : "wish", detail: answers.payout === "annuity" ? product.annuity.description : product.plan.description });
+  if (match.stabilization) criteria.push({ label: "Stabilisierung", status: match.stabilization, kind: "wish", detail: product.management });
   const term = termCheck(product, context);
   if (term) criteria.push(term);
   return { product, criteria };
@@ -54,7 +54,7 @@ function candidateFor(product: Product, answers: ProductCriteria, context: Finde
 export function finderQuestions(answers: ProductCriteria, context: FinderContext): ProductQuestionKey[] {
   const withoutFollowUps = { ...answers, scope: "" as const, stabilization: "" as const };
   const possible = (criteria: ProductCriteria) => products.filter(product =>
-    checkRequired(candidateFor(product, criteria, context)).every(check => check.status !== "absent"));
+    !isExcluded(candidateFor(product, criteria, context)));
   const keys: ProductQuestionKey[] = ["protection", "investment", "payout"];
   if ((answers.investment === "etf" || answers.investment === "weight") && possible(withoutFollowUps).some(product =>
     product.etfScope === "fund" && preferenceMatches(product, withoutFollowUps).investment !== "absent")) keys.push("scope");
@@ -82,23 +82,27 @@ export function nextProductCriteria(input: ProductCriteria, current: ProductCrit
 export function evaluateFinder(input: ProductCriteria, context: FinderContext) {
   const answers = effectiveProductCriteria(input, context);
   const candidates = products.map(product => candidateFor(product, answers, context));
-  const hasCriteria = criteriaSummary(answers).length > 0 || candidates.some(candidate =>
-    candidate.criteria.some(check => check.label === "Geplanter Auszahlbeginn" && check.status === "absent"));
-  const unfit = candidates.filter(candidate => checkRequired(candidate).some(check => check.status === "absent"));
+  const hasRequirements = candidates.some(candidate => candidate.criteria.some(check => check.kind === "requirement"));
+  const hasWishes = candidates.some(candidate => candidate.criteria.some(check => check.kind === "wish"));
+  const hasCriteria = hasRequirements || hasWishes || candidates.some(candidate =>
+    candidate.criteria.some(check => check.kind === "term" && check.status !== "supported"));
+  const unfit = candidates.filter(isExcluded);
   const viable = candidates.filter(candidate => !unfit.includes(candidate));
-  const supported = viable.filter(candidate => checkRequired(candidate).every(check => check.status === "supported"));
+  const review = viable.filter(candidate => candidate.criteria.some(check => check.status === "conditional" || check.status === "unknown"));
+  const supported = viable.filter(candidate => !review.includes(candidate));
+  const eligible = supported.map(candidate => ({
+    candidate,
+    wishes: candidate.criteria.filter(check => check.kind === "wish" && check.status === "supported").map(check => check.label),
+  })).filter(({ wishes }) => hasWishes ? wishes.length > 0 : hasRequirements);
+
   // One alternative leads another only if it confirms all of its wishes and at least one more.
-  const wishes = (candidate: Candidate) => candidate.criteria.filter(check => !check.required && check.status === "supported")
-    .map(check => check.label);
-  const confirmed = supported.map(candidate => ({ candidate, wishes: wishes(candidate) }));
-  const hasRequired = candidates.some(candidate => candidate.criteria.some(check => check.required));
-  const main = hasCriteria ? confirmed.filter(entry => (hasRequired || entry.wishes.length > 0) && !confirmed.some(other =>
+  const main = eligible.filter(entry => !eligible.some(other =>
     other.wishes.length > entry.wishes.length && entry.wishes.every(wish => other.wishes.includes(wish))))
-    .map(({ candidate }) => candidate) : [];
+    .map(({ candidate }) => candidate);
   return {
     main,
     alternatives: supported.filter(candidate => !main.includes(candidate)),
-    review: viable.filter(candidate => !supported.includes(candidate)),
+    review,
     unfit,
     hasCriteria,
   };
