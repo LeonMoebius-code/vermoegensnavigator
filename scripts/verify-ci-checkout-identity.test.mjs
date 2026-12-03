@@ -149,10 +149,12 @@ test('JSON write failure fails closed', t => {
   assert.equal(existsSync(join(f.env.RUNNER_TEMP, 'ci-checkout-identity/identity.json')), false);
 });
 test('existing mandatory workflow gates and checkout security remain intact', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  for (const command of ['npm ci', 'npx --no-install playwright install --with-deps chromium', 'node scripts/verify-ci-integration.mjs core', 'npm run build', 'node scripts/verify-ci-integration.mjs browser', 'node scripts/verify-release-artifact.mjs "$GITHUB_SHA"', 'node --test scripts/verify-r1.test.mjs', 'git fetch origin main --no-tags', 'git diff --check origin/main...HEAD']) assert.ok(workflow.includes(command), command);
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('../.github/workflows/full-checks.yml', import.meta.url), 'utf8');
+  for (const command of ['npm ci', 'node scripts/verify-ci-browser.mjs', 'node scripts/verify-ci-integration.mjs core', 'npm run build', 'node scripts/verify-ci-integration.mjs browser', 'node scripts/verify-release-artifact.mjs "$GITHUB_SHA"', 'node --test scripts/verify-r1.test.mjs', 'git fetch origin main --no-tags', 'git diff --check origin/main...HEAD']) assert.ok(workflow.includes(command), command);
   assert.ok(workflow.includes('fetch-depth: 0\n          persist-credentials: false'));
-  assert.ok(workflow.includes('permissions:\n  contents: read'));
+  assert.ok(ci.includes('permissions:\n  contents: read'));
+  assert.ok(workflow.includes('permissions:\n      contents: read'));
   assert.ok(workflow.includes('if-no-files-found: error'));
   assert.ok(workflow.includes('node --test scripts/verify-ci-checkout-identity.test.mjs'));
   assert.ok(workflow.includes('node scripts/verify-ci-checkout-identity.mjs'));
@@ -171,4 +173,30 @@ test('each parallel job proves the real PR merge and rejects push and manual eve
       assert.throws(() => verifyIdentity({ ...env, GITHUB_EVENT_NAME: event }, f.event, actual), /regular pull requests/);
     }
   }
+});
+
+test('release and probe require their distinct events, workflow source and attempts', t => {
+  const f = fixture(t);
+  const actual = inspectCheckout(f.directory);
+  const ref = 'refs/heads/main';
+  const env = { ...f.env, GITHUB_JOB: 'prepare', GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_WORKFLOW: 'Release GitHub Pages', GITHUB_WORKFLOW_REF: repository + '/.github/workflows/release-pages.yml@' + ref,
+    GITHUB_REF: ref, GITHUB_SHA: actual.checkout, GITHUB_WORKFLOW_SHA: actual.checkout, GITHUB_RUN_ATTEMPT: '1',
+  };
+  const event = { repository: { full_name: repository }, ref: 'main' };
+  assert.equal(verifyIdentity(env, event, actual).event.classification, 'release_candidate');
+  for (const change of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_JOB: 'integration' },
+    { GITHUB_EVENT_NAME: 'push' }, { GITHUB_WORKFLOW_SHA: other }, { GITHUB_REF: 'refs/heads/work/other' }]) {
+    assert.throws(() => verifyIdentity({ ...env, ...change }, event, actual));
+  }
+  assert.throws(() => verifyIdentity(env, { ...event, ref: 'wrong' }, actual));
+  const probeRef = 'refs/heads/work/gov08-ci-release-performance';
+  const probe = { ...env, GITHUB_WORKFLOW: 'Release-Prüfprobe', GITHUB_JOB: 'probe', GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: probeRef, GITHUB_WORKFLOW_REF: repository + '/.github/workflows/release-probe.yml@' + probeRef,
+  };
+  const push = { ...event, ref: probeRef, deleted: false, after: actual.checkout };
+  assert.equal(verifyIdentity(probe, push, actual).event.classification, 'release_probe');
+  assert.throws(() => verifyIdentity({ ...probe, GITHUB_JOB: 'prepare' }, push, actual));
+  assert.throws(() => verifyIdentity({ ...probe, GITHUB_EVENT_NAME: 'workflow_dispatch' }, push, actual));
+  assert.throws(() => verifyIdentity(probe, { ...push, after: other }, actual));
 });

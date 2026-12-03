@@ -16,7 +16,7 @@ class BrowserEvidence {
   }
 
   onTestEnd(test, result) {
-    this.results.push({ id: test.id, expected: test.expectedStatus, status: result.status });
+    this.results.push({ id: test.id, expected: test.expectedStatus, status: result.status, durationMs: result.duration });
   }
 
   onEnd({ status }) {

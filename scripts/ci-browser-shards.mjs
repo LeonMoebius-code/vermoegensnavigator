@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, renameSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { assertSame, json, sealPath, sha256, site, validate, writeJson } from './release-artifact.mjs';
 
-export const shards = [1, 2, 3, 4, 5];
+import { approvedSplitFiles, fingerprints, scheduleCases, timingHistory } from './ci-browser-timings.mjs';
+
+export const shards = Array.from({ length: 12 }, (_, i) => i + 1);
 export const digest = value => sha256(JSON.stringify(value));
 const bindingKeys = ['schema', 'inventory', 'plan', 'build'];
-const weights = json(new URL('./ci-browser-weights.json', import.meta.url)).files;
-const fallbackMsPerCase = 60_000; // The configured test timeout per unmeasured case.
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
 function sorted(cases) {
@@ -26,24 +26,26 @@ function sorted(cases) {
   return [...cases].sort((a, b) => a.id.localeCompare(b.id, 'en'));
 }
 
-export function partition(cases) {
+export function partition(cases, schedule, count = shards.length) {
   const all = sorted(cases);
-  const files = new Map();
+  const groups = new Map();
+  assert.ok(Array.isArray(schedule.splitFiles) && new Set(schedule.splitFiles).size === schedule.splitFiles.length,
+    'Invalid split-file policy');
+  const split = new Set(schedule.splitFiles);
+  assert.deepEqual(Object.keys(schedule.durations).sort(), all.map(test => test.id).sort(), 'Invalid timing inventory');
   for (const test of all) {
-    if (!files.has(test.file)) files.set(test.file, []);
-    files.get(test.file).push(test);
+    const ms = schedule.durations[test.id];
+    assert.ok(Number.isSafeInteger(ms) && ms > 0 && ms <= 60_000, 'Invalid browser weight');
+    const key = test.file + (split.has(test.file) ? ':' + test.id : '');
+    if (!groups.has(key)) groups.set(key, { key, tests: [], ms: 0 });
+    const group = groups.get(key);
+    group.tests.push(test);
+    group.ms += ms;
   }
-  assert.ok(files.size >= shards.length, 'Empty browser partition: too few test files');
-  const groups = [...files].map(([file, tests]) => {
-    const recorded = weights[file];
-    if (!recorded) return { file, tests, ms: tests.length * fallbackMsPerCase };
-    assert.ok(Number.isSafeInteger(recorded.ms) && recorded.ms > 0 &&
-      Number.isSafeInteger(recorded.cases) && recorded.cases > 0, 'Invalid browser weight: ' + file);
-    return { file, tests, ms: recorded.ms + Math.max(0, tests.length - recorded.cases) * fallbackMsPerCase };
-  }).sort((a, b) => b.ms - a.ms || compare(a.file, b.file));
-  const partitions = shards.map(() => ({ ms: 0, tests: [] }));
-  for (const group of groups) {
-    // The first minimum is the lowest-numbered shard on a tie.
+  assert.ok(Number.isSafeInteger(count) && count > 0 && groups.size >= count, 'Empty browser partition: too few test groups');
+  const units = [...groups.values()].sort((a, b) => b.ms - a.ms || compare(a.key, b.key));
+  const partitions = Array.from({ length: count }, () => ({ ms: 0, tests: [] }));
+  for (const group of units) {
     const target = partitions.reduce((best, shard) => shard.ms < best.ms ? shard : best);
     target.tests.push(...group.tests);
     target.ms += group.ms;
@@ -102,12 +104,42 @@ export function shardCases(inventory, shard) {
   return inventory.cases.filter(test => ids.has(test.id));
 }
 
-export function runShard(cases, directory, cwd, env) {
+export function shardFilters(cases, directory, cwd, splitFiles) {
+  const split = new Set(splitFiles);
   const filters = fileFilters(cases, cwd);
-  assertSelection(cases, discover(join(directory, 'selection.json'), cwd, env, filters));
-  const report = playwright(['--reporter=list,html,./scripts/ci-browser-reporter.cjs', ...filters],
+  const selectors = [];
+  if (cases.some(test => split.has(test.file))) {
+    // Whole files use one selector. Only isolation-reviewed files use full title paths.
+    const entries = new Set(cases.map(test => {
+      // Playwright's test-list paths are relative to its configured testDir.
+      const file = test.file.slice('tests/browser/'.length);
+      return split.has(test.file) ? '[' + test.project + '] › ' + file + ' › ' + test.title.join(' › ') : file;
+    }));
+    const list = join(directory, 'selection.txt');
+    writeFileSync(list, [...entries].join('\n') + '\n', { flag: 'wx' });
+    selectors.push('--test-list', list);
+  }
+  return [...selectors, ...filters];
+}
+
+export function runShard(cases, directory, cwd, env, splitFiles) {
+  const selection = shardFilters(cases, directory, cwd, splitFiles);
+  assertSelection(cases, discover(join(directory, 'selection.json'), cwd, env, selection));
+  const report = playwright(['--reporter=list,html,./scripts/ci-browser-reporter.cjs', ...selection],
     join(directory, 'browser.json'), cwd, env);
   return validateReport(cases, report);
+}
+
+export function browserDurations(passed, report) {
+  const entries = Object.fromEntries(report.results.map(result => [result.id, result.durationMs]));
+  assertDurations(passed, entries);
+  return entries;
+}
+
+export function assertDurations(passed, durations) {
+  assert.deepEqual(Object.keys(durations ?? {}).sort(), [...passed].sort(), 'Wrong browser duration identities');
+  assert.ok(Object.values(durations).every(ms => Number.isSafeInteger(ms) && ms >= 0 && ms <= 120_000),
+    'Invalid browser durations');
 }
 
 function validateBuild(location, identity) {
@@ -121,17 +153,20 @@ function validateBuild(location, identity) {
 
 function bindingFor(plan) {
   return {
-    schema: 2, inventory: digest(plan.inventory.cases), plan: digest(plan), build: plan.build,
+    schema: 3, inventory: digest(plan.inventory.cases), plan: digest(plan), build: plan.build,
   };
 }
 
-export function prepareBuild(identity, directory) {
+export async function prepareBuild(identity, directory, env, cwd) {
   const build = validateBuild(site, identity);
   assertSame(build, json(sealPath));
   const discovery = join(directory, 'discovery');
   mkdirSync(discovery, { recursive: true });
-  const inventory = partition(discover(join(discovery, 'inventory-full.json')));
-  const plan = { identity, build: build.checksum, inventory };
+  const history = timingHistory(identity, env, cwd);
+  const cases = discover(join(discovery, 'inventory-full.json'), cwd, env);
+  const schedule = scheduleCases(cases, fingerprints('HEAD', cwd), await history);
+  const inventory = partition(cases, schedule);
+  const plan = { identity, build: build.checksum, schedule, inventory };
   const artifact = join(directory, 'build');
   cpSync(site, join(artifact, 'site'), { recursive: true, errorOnExist: true, force: false });
   writeJson(join(artifact, 'plan.json'), plan);
@@ -148,7 +183,10 @@ export function readPlan(directory, expectedBuildIdentity, binding, location = j
   assert.deepEqual(plan.identity, expectedBuildIdentity, 'Build produced by another checkout or run');
   assert.deepEqual(Object.keys(binding).sort(), [...bindingKeys].sort(), 'Invalid build receipt');
   assert.deepEqual(bindingFor(plan), binding, 'Wrong build or browser plan digest');
-  assert.deepEqual(partition(plan.inventory.cases), plan.inventory, 'Invalid browser plan');
+  const permitted = new Set(approvedSplitFiles(fingerprints()));
+  assert.ok(Array.isArray(plan.schedule.splitFiles) && plan.schedule.splitFiles.every(file => permitted.has(file)),
+    'Invalid unreviewed browser split');
+  assert.deepEqual(partition(plan.inventory.cases, plan.schedule), plan.inventory, 'Invalid browser plan');
   assert.equal(validateBuild(location, expectedBuildIdentity).checksum, binding.build, 'Artifact bytes changed');
   return plan;
 }
@@ -160,9 +198,24 @@ export function buildBinding(directory, identity) {
   return binding;
 }
 
-export function useBuild(directory, identity, binding) {
+export function useBuild(directory, identity, binding, destination = site) {
   const plan = readPlan(directory, identity, binding);
-  mkdirSync(site); // Refuse a pre-existing site, even an empty one.
-  renameSync(join(directory, 'site'), site);
+  const source = join(directory, 'site');
+  mkdirSync(destination); // Refuse a pre-existing site, even an empty one.
+  try {
+    try {
+      renameSync(source, destination);
+    } catch (error) {
+      if (error.code !== 'EXDEV') throw error;
+      // The Actions container mounts its scratch directory and workspace separately.
+      for (const name of readdirSync(source)) {
+        cpSync(join(source, name), join(destination, name), { recursive: true, errorOnExist: true, force: false });
+      }
+      assert.equal(validateBuild(destination, identity).checksum, binding.build, 'Copied browser artifact bytes changed');
+    }
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
   return plan;
 }

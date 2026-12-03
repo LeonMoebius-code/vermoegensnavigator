@@ -62,7 +62,7 @@ export function validate(directory, expectedSha) {
   requireThat(typeof info.builtAt === 'string' && new Date(info.builtAt).toISOString() === info.builtAt, 'Invalid build date');
   requireThat(/^[a-f0-9]{64}$/.test(info.lockfileSha256), 'Invalid lockfile hash');
   requireThat(/^v\d+\.\d+\.\d+$/.test(info.node) && /^\d+\.\d+\.\d+$/.test(info.npm), 'Invalid runtime versions');
-  requireThat(info.workflow === 'local' || info.workflow === 'Release GitHub Pages' || info.workflow === 'Feature CI', 'Unexpected build workflow');
+  requireThat(['local', 'Release GitHub Pages', 'Feature CI', 'Release-Prüfprobe'].includes(info.workflow), 'Unexpected build workflow');
   requireThat(/^\d+$/.test(info.runId) && /^\d+$/.test(info.runAttempt), 'Invalid run identity');
   requireThat(Object.keys(info.tools).sort().join(',') === 'esbuild,playwright,typescript' && Object.values(info.tools).every(v => /^\d+\.\d+\.\d+$/.test(v)), 'Invalid tool versions');
   const hash = buildHash(directory);

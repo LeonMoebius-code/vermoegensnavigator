@@ -1,6 +1,8 @@
+import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertHistoricalGate, historyApi, loadHistoricalGate } from './historical-ci-gate.mjs';
 import { validateHistoricalArtifact } from './historical-release-artifact.mjs';
 
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -16,27 +18,36 @@ export function validateRun(run, repository, runId) {
   requireThat(run.status === 'completed' && run.conclusion === 'success' && run.run_attempt === 1, 'Only successful, first-attempt R1 releases are eligible');
   requireThat(/^[a-f0-9]{40}$/.test(run.head_sha), 'Invalid historical source SHA');
 }
+function verifyParallelGate(evidence, selection) {
+  const archive = selection.historicalGate;
+  requireThat(archive?.schema === 1, 'Missing independently archived historical plan');
+  const run = { id: Number(selection.runId), run_attempt: 1, head_sha: selection.sourceSha,
+    event: 'workflow_dispatch', path: '.github/workflows/release-pages.yml' };
+  const { binding } = assertHistoricalGate(archive.gate, archive.plan, run, selection.repository);
+  requireThat(binding.build === evidence.checksum, 'Historical plan is bound to another build');
+  assert.deepEqual(evidence.fullGate, archive.gate, 'Parallel evidence disagrees with the historical gate');
+}
+
 export function validateEvidence(evidence, selection, directory) {
-  requireThat(evidence.schemaVersion === 1 && evidence.kind === 'r1-release' && evidence.gate === 'npm run verify' && evidence.gateResult === 'success', 'Missing successful R1 gate');
+  requireThat(evidence.schemaVersion === 1 && evidence.kind === 'r1-release' && evidence.gateResult === 'success', 'Missing successful R1 gate');
   requireThat(evidence.repository === selection.repository && evidence.runId === selection.runId && evidence.runAttempt === '1' && evidence.sourceSha === selection.sourceSha, 'Historical identity mismatch');
+  if (evidence.gate === 'gov08-full-verify') verifyParallelGate(evidence, selection);
+  else requireThat(evidence.gate === 'npm run verify' && !Object.hasOwn(evidence, 'fullGate') &&
+    !selection.historicalGate, 'Missing successful R1 gate');
   return validateHistoricalArtifact(directory, evidence, selection);
 }
+
 async function select() {
   const runId = process.env.ROLLBACK_RUN_ID;
   const repository = process.env.GITHUB_REPOSITORY;
   requireThat(/^[1-9][0-9]*$/.test(runId), 'Provide a numeric R1 release run ID');
   requireThat(process.env.GITHUB_REF === 'refs/heads/main' && process.env.GITHUB_EVENT_NAME === 'workflow_dispatch', 'Manual main rollback only');
-  async function api(path) {
-    const response = await fetch(`https://api.github.com/repos/${repository}/${path}`, {
-      headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-    });
-    requireThat(response.ok, `GitHub API failed: ${response.status}`);
-    return response.json();
-  }
-  const run = await api(`actions/runs/${runId}`);
+  const api = historyApi(repository, process.env.GH_TOKEN, AbortSignal.timeout(30_000));
+  const run = await api('/actions/runs/' + runId);
   validateRun(run, repository, runId);
-  const result = await api(`actions/runs/${runId}/artifacts?per_page=100`);
-  requireThat(result.total_count <= 100, 'Ambiguous artifact inventory');
+  const result = await api('/actions/runs/' + runId + '/artifacts?per_page=100');
+  requireThat(result.total_count === result.artifacts.length && result.total_count <= 100, 'Ambiguous artifact inventory');
+  const historicalGate = await loadHistoricalGate(api, run, repository, result.artifacts, false);
   const ids = {};
   for (const kind of ['site', 'evidence']) {
     const matches = result.artifacts.filter(a => a.name === `r1-${kind}-${runId}-1`);
@@ -47,7 +58,7 @@ async function select() {
     requireThat(/^[1-9][0-9]*$/.test(ids[kind]), 'Invalid artifact ID');
     appendFileSync(process.env.GITHUB_OUTPUT, `${kind}_id=${ids[kind]}\n`);
   }
-  writeJson('outputs/r1-rollback-selection.json', { repository, runId, sourceSha: run.head_sha, artifactIds: ids });
+  writeJson('outputs/r1-rollback-selection.json', { repository, runId, sourceSha: run.head_sha, artifactIds: ids, historicalGate });
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === 'select') await select();

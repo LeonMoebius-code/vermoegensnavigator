@@ -37,20 +37,35 @@ export function inspectCheckout(cwd) {
 export function verifyIdentity(env, event, actual) {
   requireValue(env.GITHUB_ACTIONS === 'true', 'GitHub Actions context required');
   requireValue(env.GITHUB_REPOSITORY === repository && event.repository?.full_name === repository, 'Unexpected repository');
-  const development = env.GITHUB_WORKFLOW === 'Development CI' && env.GITHUB_JOB === 'fast';
-  const full = env.GITHUB_WORKFLOW === 'Feature CI' &&
-    ['verify', 'build', 'core', 'browser', 'integration'].includes(env.GITHUB_JOB);
-  requireValue(full || development, 'Unexpected workflow or job');
+  const job = env.GITHUB_JOB;
+  const pipeline = ['build', 'core', 'browser'].includes(job);
+  const development = env.GITHUB_WORKFLOW === 'Development CI' && job === 'fast';
+  const full = env.GITHUB_WORKFLOW === 'Feature CI' && (pipeline || ['verify', 'integration'].includes(job));
+  const release = env.GITHUB_WORKFLOW === 'Release GitHub Pages' && (pipeline || job === 'prepare');
+  const probe = env.GITHUB_WORKFLOW === 'Release-Prüfprobe' && (pipeline || job === 'probe');
+  requireValue(full || development || release || probe, 'Unexpected workflow or job');
   requireValue(!development || env.GITHUB_EVENT_NAME === 'push', 'Development CI supports pushes only');
-  requireValue(development || env.GITHUB_JOB === 'verify' || env.GITHUB_EVENT_NAME === 'pull_request',
+  requireValue(!full || job === 'verify' || env.GITHUB_EVENT_NAME === 'pull_request',
     'Parallel CI supports regular pull requests only');
-  const workflowPath = development ? '.github/workflows/development-ci.yml' : '.github/workflows/ci.yml';
+  const file = development ? 'development-ci' : release ? 'release-pages' : probe ? 'release-probe' : 'ci';
+  const workflowPath = '.github/workflows/' + file + '.yml';
   requireValue(env.GITHUB_WORKFLOW_REF === `${repository}/${workflowPath}@${env.GITHUB_REF}`, 'Unexpected workflow ref');
   const workflowSha = sha(env.GITHUB_WORKFLOW_SHA, 'workflow SHA');
   const runId = positive(env.GITHUB_RUN_ID, 'run ID');
   const attempt = positive(env.GITHUB_RUN_ATTEMPT, 'run attempt');
   const expected = sha(env.GITHUB_SHA, 'expected commit');
   requireValue(actual.checkout === expected, 'Checkout does not match expected commit');
+  if (release) {
+    requireValue(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_REF === 'refs/heads/main',
+      'Manual main release only');
+    requireValue(attempt === '1', 'Use a new dispatch, never rebuild a prepared run');
+    requireValue(workflowSha === expected, 'Release workflow must come from the candidate');
+  }
+  if (probe) {
+    requireValue(env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_REF === 'refs/heads/work/gov08-ci-release-performance',
+      'Release probe requires the designated work push');
+    requireValue(workflowSha === expected, 'Probe workflow must come from the probe candidate');
+  }
   let classification;
   let pr = null;
   let featureHead = null;
@@ -59,7 +74,7 @@ export function verifyIdentity(env, event, actual) {
     requireValue(/^refs\/heads\/work\/.+/.test(env.GITHUB_REF ?? ''), 'Unexpected push ref');
     requireValue(event.ref === env.GITHUB_REF && event.deleted === false, 'Unexpected push event');
     requireValue(sha(event.after, 'push after') === expected, 'Push event SHA mismatch');
-    classification = 'regular_push';
+    classification = probe ? 'release_probe' : 'regular_push';
   } else if (env.GITHUB_EVENT_NAME === 'pull_request') {
     const pull = event.pull_request;
     pr = positive(event.number, 'PR number');
@@ -78,7 +93,7 @@ export function verifyIdentity(env, event, actual) {
   } else if (env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
     requireValue(/^refs\/heads\/.+/.test(env.GITHUB_REF ?? ''), 'Manual check supports branch refs only');
     requireValue(event.ref === env.GITHUB_REF || `refs/heads/${event.ref}` === env.GITHUB_REF, 'Manual event ref mismatch');
-    classification = 'manual_limited';
+    classification = release ? 'release_candidate' : 'manual_limited';
   } else {
     throw new Error('Unsupported event type');
   }
@@ -90,7 +105,8 @@ export function verifyIdentity(env, event, actual) {
     pr_number: pr, expected_commit: expected, actual_checkout: actual.checkout,
     feature_head: featureHead, base, parents: actual.parents, tree: actual.tree,
     identity_check: 'passed', regular_evidence: classification !== 'manual_limited',
-    validation_scope: classification === 'manual_limited' ? 'manual_limited' : development ? 'development' : 'full',
+    validation_scope: classification === 'manual_limited' ? 'manual_limited' : development ? 'development' :
+      probe ? 'release_probe' : 'full',
   };
 }
 

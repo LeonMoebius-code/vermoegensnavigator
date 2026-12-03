@@ -10,40 +10,70 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checks:
+    name: Prüfpipeline
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/full-checks.yml
+    permissions:
+      contents: read
+      actions: read
+
   prepare:
     name: R1 candidate — full gate
-    if: github.ref == 'refs/heads/main'
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     env:
-      EXPECTED_SOURCE_SHA: ${{ github.sha }}
+      GOV05_NEEDS: ${{ toJSON(needs) }}
     steps:
-      - name: Bind candidate and reject rebuild attempts
-        shell: bash
-        run: |
-          test "$GITHUB_REF" = refs/heads/main
-          test "$GITHUB_RUN_ATTEMPT" = 1
-          echo "Source candidate: $EXPECTED_SOURCE_SHA"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Repository auschecken
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify exact checkout
-        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Checkout-Identität verpflichtend prüfen
+        id: identity
+        run: node scripts/verify-ci-checkout-identity.mjs
+      - name: Erfolgreiche Pflichtjobs voraussetzen
+        id: needs
+        run: node scripts/verify-ci-integration.mjs needs
+      - name: Build dieses Versuchs laden
+        id: download
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          node-version: 22
-          package-manager-cache: false
-      - run: npm ci
-      - run: npx --no-install playwright install --with-deps chromium
-      - name: Full gate — exactly one production build, then CP0B
-        run: npm run verify
-      - name: Validate unchanged website and record successful gate
-        run: node scripts/verify-release-artifact.mjs
+          name: gov05-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gov05/build
+      - name: Browsernachweise dieses Versuchs laden
+        id: shard_download
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: 'gov05-shard-${{ github.run_id }}-${{ github.run_attempt }}-*'
+          path: ${{ runner.temp }}/gov05/shards
+          merge-multiple: false
+      - name: Vollständigkeit und aktuelle Prüfidentität bestätigen
         env:
-          R1_RELEASE: 'true'
+          GOV05_ACTIONS_TOKEN: ${{ github.token }}
+          GOV05_STEP_RESULTS: ${{ toJSON(steps) }}
+        run: node scripts/verify-ci-integration.mjs gate
+      - name: Historischen Prüfplan und Pflichtabschluss sichern
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gov08-historical-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gov05/historical-gate.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Verifizierte Browserlaufzeiten bereitstellen
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gov08-browser-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gov05/timings.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Preserve reusable website
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -67,7 +97,7 @@ jobs:
           include-hidden-files: true
           retention-days: 30
       - name: Confirm uploads did not mutate website
-        run: node scripts/verify-release-artifact.mjs
+        run: node scripts/verify-release-artifact.mjs "$GITHUB_SHA"
 
   deploy:
     name: Approve and deploy R1 candidate
