@@ -7,7 +7,8 @@ import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId
   type Comparison, type NewScenario, type OldDraft, type OldField, type OldPreview, type NewPreview } from "./old-riester-adapter";
 import { emptyRiesterJourney, RiesterJourney } from "./riester-journey";
 import { RetirementProducts, type ProductFinderStep } from "./retirement-products";
-import { emptyProductAnswers, nextProductAnswers, nextProductSelection, type ProductId } from "./product-finder-data";
+import { emptyProductCriteria, nextProductSelection, products, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
+import { criteriaSummary, effectiveProductCriteria, evaluateFinder, nextProductCriteria, suggestedProducts } from "./product-finder";
 import { RetirementCapital, type CapitalView } from "./retirement-capital";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, runCustomerCapital, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { RetirementAdvisorFunding } from "./retirement-advisor-funding";
@@ -27,8 +28,14 @@ import { readFundingEvidence } from "../../domain/retirement/premium-funding-inp
 import { PUBLIC_MODEL_RIGHTS } from "../../domain/retirement/premium-session";
 import { PremiumTimelinePanel } from "./premium-timeline-panel";
 import { PremiumProductPanel } from "./premium-product-panel";
-import { type Configurations, type PremiumWorkspace, type ProductConfiguration } from "./premium-product-configuration";
+import { productPathKey, type Configurations, type PremiumWorkspace, type ProductConfiguration } from "./premium-product-configuration";
 import { FundingEvidencePanel } from "./premium-funding-evidence-panel";
+
+const emptyFinder = {
+  selected: [] as readonly ProductId[],
+  answers: emptyProductCriteria,
+  mode: "untouched" as "untouched" | "automatic" | "manual",
+};
 
 export interface RetirementNavigation { confirmDiscard: () => boolean }
 const discardMessage = "Ungespeicherten Altersvorsorgeentwurf verwerfen? Alle Vorsorgeeingaben gehen verloren. Allgemeine Vermögensfälle bleiben erhalten.";
@@ -80,7 +87,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const [childEndYears, setChildEndYears] = useState<Readonly<Record<number, string>>>({});
   const [taxRate, setTaxRate] = useState("");
   const [yearFocus, setYearFocus] = useState(0);
-  const [productFinder, setProductFinder] = useState({ selected: [] as readonly ProductId[], answers: emptyProductAnswers });
+  const [productFinder, setProductFinder] = useState(emptyFinder);
   const currentFinder = useRef(productFinder);
   const activePaths = allowedWorkspace?.rights.screen.allowed
     ? allowedWorkspace.paths.filter(path => productFinder.selected.includes(path.selection)) : [];
@@ -101,7 +108,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     setPremiumRevision(newPremiumIdentity());
     setDirty(true);
   };
-  const [productStep, setProductStep] = useState<ProductFinderStep>("cards");
+  const [productStep, setProductStep] = useState<ProductFinderStep>("entry");
   const [result, setResult] = useState<CapitalRun | null>(null);
   const [refresh, setRefresh] = useState<"none" | "calculated" | "products" | "inputs">("none");
   const [capitalView, setCapitalView] = useState<CapitalView>("neutral");
@@ -216,9 +223,19 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     currentFinder.current = next;
     setProductFinder(next);
   };
-  const productFinderChanged = () => {
-    const p = currentPlan.current;
-    storePlan(revokeCapitalConfirmations(p));
+  const changeFinder = (next: typeof productFinder) => {
+    const current = currentFinder.current;
+    const removed = allowedWorkspace?.paths.filter(path =>
+      current.selected.includes(path.selection) && !next.selected.includes(path.selection)).map(productPathKey) ?? [];
+    if (removed.length) setConfigurations(prior => {
+      if (!removed.some(key => Object.hasOwn(prior, key))) return prior;
+      const retained = { ...prior };
+      for (const key of removed) delete retained[key];
+      return retained;
+    });
+    storeProductFinder(next);
+    if (next.selected === current.selected && next.answers === current.answers) return;
+    storePlan(revokeCapitalConfirmations(currentPlan.current));
     invalidateResult("products");
     setDirty(true);
   };
@@ -226,19 +243,23 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     const current = currentFinder.current, selected = current.selected;
     const next = nextProductSelection(selected.includes(id) ? selected.filter(candidate => candidate !== id) : [...selected, id], selected);
     if (!next) return false;
-    if (next !== selected) {
-      storeProductFinder({ ...current, selected: next });
-      productFinderChanged();
-    }
+    if (next !== selected) changeFinder({ ...current, selected: next, mode: "manual" });
     return true;
   };
-  const changeProductAnswers = (input: unknown) => {
+  const suggestedSelection = (answers: ProductCriteria, selected: readonly ProductId[], context: FinderContext) =>
+    nextProductSelection(suggestedProducts(evaluateFinder(answers, context)), selected) ?? selected;
+  const changeProductAnswers = (input: ProductCriteria) => {
     const current = currentFinder.current;
-    const next = nextProductAnswers(input, current.answers);
-    if (next && next !== current.answers) {
-      storeProductFinder({ ...current, answers: next });
-      productFinderChanged();
-    }
+    const answers = nextProductCriteria(input, current.answers);
+    if (!answers || answers === current.answers) return;
+    const selected = current.mode === "automatic" ? suggestedSelection(answers, current.selected, finderContext) : current.selected;
+    changeFinder({ ...current, answers, selected });
+  };
+  const applyProductSuggestion = (replaceManual = false) => {
+    const current = currentFinder.current;
+    if (current.mode === "manual" && !replaceManual) return;
+    const selected = suggestedSelection(current.answers, current.selected, finderContext);
+    changeFinder({ ...current, selected, mode: "automatic" });
   };
   const updateB = (next: OldDraft) => {
     if (next.year !== bDraft.year || next.contract !== bDraft.contract || next.regime !== bDraft.regime) setBJourney(ux => ({ ...ux, payout: "" }));
@@ -300,7 +321,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     currentTiming.current = DEFAULT_TIMELINE_DRAFT;
     setPremiumId(newPremiumIdentity()); setPremiumController(createModelController(allowedWorkspace)); setConfigurations({}); setPremiumTerms(DEFAULT_PREMIUM_TERMS); setPremiumTiming(DEFAULT_TIMELINE_DRAFT); updateFundingState({ manual: null, dossier: null });
     setBDraft(emptyOldDraft()); setBPreview(null); setBJourney(emptyRiesterJourney());
-    storeProductFinder({ selected: [], answers: emptyProductAnswers }); setProductStep("cards");
+    storeProductFinder(emptyFinder); setProductStep("entry");
     setResult(null); setRefresh("none"); setCapitalView("neutral");
     const fresh = emptyCustomerPlan();
     storePlan(fresh); storeAnswers({ ...emptyRetirementAnswers(), year: paymentYear(fresh.capital.start) });
@@ -318,6 +339,22 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const dossierChoice = hypothesisBinding(plan, activePaymentBasis.timeline, fundingEvidence);
   const dossierActive = Boolean(dossierChoice && dossierChoice === fundingEvidence?.activation);
   const payments = activePaymentBasis.payments;
+  const finderStart = activePaymentBasis.timeline?.contributions.kind === "regular"
+    ? activePaymentBasis.timeline.contributions.first : undefined;
+  const finderPayout = activePaymentBasis.timeline?.payoutStart?.month;
+  const finderContext: FinderContext = {
+    start: finderStart,
+    payout: finderPayout,
+    firstYearContribution: !fundingEvidence && finderStart && payments.status === "valid" ? payments.total : undefined,
+  };
+  // A changed date can invalidate an automatic selection even when the answers are unchanged.
+  useEffect(() => {
+    const current = currentFinder.current;
+    if (current.mode !== "automatic") return;
+    const selected = suggestedSelection(current.answers, current.selected, { start: finderStart, payout: finderPayout });
+    if (selected !== current.selected) changeFinder({ ...current, selected });
+  }, [finderStart, finderPayout]);
+  const finderPreferences = criteriaSummary(effectiveProductCriteria(productFinder.answers, finderContext));
   const multipleContracts = answers.otherContract || plan.evidence.contract === "multiple";
   const activeSelection = activePaymentBasis.effective && premiumTiming.mode !== "holdings_only" && !multipleContracts
     ? matchingFunding(activePaymentBasis.effective, premiumFunding, activePaymentBasis.timeline) : null;
@@ -447,8 +484,15 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         </div>
       </>
       : step === "a3" ? <RetirementProducts selected={productFinder.selected} toggleSelection={toggleProduct} answers={productFinder.answers}
-        changeAnswers={changeProductAnswers} step={productStep} navigate={setProductStep} advisor={advisor}
+        changeAnswers={changeProductAnswers} context={finderContext} step={productStep} navigate={setProductStep} advisor={advisor}
+        selectionMode={productFinder.mode} applySuggestion={applyProductSuggestion}
         configuration={configureProducts(true)} back={() => navigateA("a2")} next={() => navigateA("a4")} /> : <>
+        {finderPreferences.length > 0 && <details className="retirement-help avd-finder-handoff">
+          <summary>Produktwünsche aus A3</summary>
+          <ul>{finderPreferences.map(preference => <li key={preference}>{preference}</li>)}</ul>
+          {productFinder.selected.length > 0 && <p>Übernommen: {products.filter(product => productFinder.selected.includes(product.id)).map(product => product.name).join(", ")}</p>}
+          <button onClick={() => navigateA("a3")}>Zur Produktfindung</button>
+        </details>}
         <PremiumModelPanel headingRef={title} plan={plan} caseId={premiumId} caseRevision={premiumRevision} controller={premiumController}
           timing={premiumTiming} terms={premiumTerms} selection={activeSelection ?? autoSelection} fundingEvidence={fundingEvidence} product={premiumProducts}
           configure={configureProducts(false)} workspace={allowedWorkspace}

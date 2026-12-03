@@ -274,6 +274,7 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
 test("AVD A3: gemeinsamer Zwei- und Drei-Produktvergleich, offene Werte bleiben sichtbar", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A3");
+  await retirementButton(page, "Produkte direkt vergleichen").click();
   const overview = page.locator(".avd-product-overview");
   await expect(overview.getByRole("checkbox")).toHaveCount(6);
   await overview.getByRole("checkbox", { name: /UniVorsorge Basis/ }).check();
@@ -282,7 +283,7 @@ test("AVD A3: gemeinsamer Zwei- und Drei-Produktvergleich, offene Werte bleiben 
   await expect(page.getByRole("list", { name: "Gewählte Alternativen" }).getByRole("listitem")).toHaveCount(2);
   await page.getByRole("checkbox", { name: "Nur Unterschiede anzeigen" }).check();
   await expect(page.getByRole("heading", { name: "Auszahlungsarten", exact: true })).toHaveCount(0);
-  await expect(page.getByText(/Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
+  await expect(page.getByText(/Vergleichbare Effektivkosten offen/)).toBeVisible();
   await expect(page.locator(".avd-shared-facts").getByText("Fondsauszahlplan", { exact: false })).toBeVisible();
   await retirementButton(page, "Zurück zur Produktauswahl").click();
   await overview.getByRole("checkbox", { name: /AltersvorsorgeDepot standard/ }).check();
@@ -334,6 +335,7 @@ test("AVD A4: Szenario, exakte Rendite, negativer Kapitalaufbau, Wertbasis und T
 test("R90-N3: anbieterübergreifender Filter und Rückkehr zur vollständigen Matrix", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A3");
+  await retirementButton(page, "Produkte direkt vergleichen").click();
   const overview = page.locator(".avd-product-overview");
   await overview.getByRole("checkbox", { name: /UniVorsorge Basis/ }).check();
   await overview.getByRole("checkbox", { name: /AltersvorsorgeDepot standard/ }).check();
@@ -342,16 +344,16 @@ test("R90-N3: anbieterübergreifender Filter und Rückkehr zur vollständigen Ma
   const rows = page.locator(".retirement-product-row");
   const protection = page.getByRole("heading", { name: "Schutz zum Ablauf", exact: true });
   const assertFilter = async () => {
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(9);
     await toggle.check();
-    await expect(rows).toHaveCount(4);
+    await expect(rows).toHaveCount(8);
     await expect(protection).toHaveCount(0);
     await expect(page.locator(".avd-shared-facts").getByText("Keine Beitragsgarantie angekündigt", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Auszahlungsarten", exact: true })).toBeVisible();
-    await expect(page.getByText(/Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
+    await expect(page.getByText(/Vergleichbare Effektivkosten offen/)).toBeVisible();
     await toggle.uncheck();
     await expect(protection).toBeVisible();
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(9);
   };
   await assertFilter();
   await retirementButton(page, "Zurück zur Produktauswahl").click();
@@ -368,6 +370,7 @@ test("AVD A3: shared comparison, adviser details and separate tax estimate acros
   await expect(page.getByTestId("total-inflow")).toHaveText("540,00 €");
   await expect(page.getByTestId("a2-tax")).toHaveText("ca. 36,00 €");
   await retirementButton(page, "Weiter zum Produktvergleich").click();
+  await retirementButton(page, "Produkte direkt vergleichen").click();
   const matrix = page.getByRole("region", { name: "Sechs Produkte im Überblick" });
   await expect(matrix.getByRole("article")).toHaveCount(6);
   await expect(page.getByRole("radio")).toHaveCount(0);

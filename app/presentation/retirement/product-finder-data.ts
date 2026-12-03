@@ -1,5 +1,5 @@
 /** Reviewed public announcement snapshot for A3 display only. No P1 records or engine parameters. */
-export const productFinderSourceDate = "2026-11-19";
+export const productFinderSourceDate = "2026-12-03";
 export const comparisonLimit = 3;
 
 const sources = {
@@ -10,6 +10,10 @@ const sources = {
   unionFaq: {
     label: "Union Investment · Produktfragen (Oktober 2026)",
     url: "https://www.union-investment.de/familien-und-altersvorsorge/fuers-alter-vorsorgen/antworten/was-ist-fuer-das-altersvorsorgedepot-geplant",
+  },
+  unionContract: {
+    label: "Union Investment · Ablauf des Altersvorsorgedepots",
+    url: "https://www.union-investment.de/familien-und-altersvorsorge/fuers-alter-vorsorgen/antworten/wie-funktioniert-das-altersvorsorgedepot",
   },
   unionPayout: {
     label: "Union Investment · Auszahlung aus dem Altersvorsorgedepot",
@@ -31,6 +35,7 @@ export const productQuestions = [
     title: "Welcher Schutz ist Ihnen zum Auszahlbeginn wichtig?",
     options: [
       ["none", "Eine Beitragsgarantie ist mir nicht wichtig"],
+      ["exclude", "Nur Produkte ohne Beitragsgarantie"],
       ["atLeast80", "Mindestens 80 % der Beiträge und Zulagen"],
       ["full", "100 % der Beiträge und Zulagen"],
       ["open", "Noch offen"],
@@ -38,9 +43,10 @@ export const productQuestions = [
   },
   {
     key: "investment",
-    title: "Möchten Sie Ihre ETFs selbst auswählen?",
+    title: "Wie möchten Sie Ihre Anlage gestalten?",
     options: [
-      ["model", "Vorgefertigtes Modell"],
+      ["model", "Eine fertige Anlagestrategie nutzen"],
+      ["weight", "Aktien und Anleihen selbst gewichten"],
       ["etf", "Eigene Auswahl aus dem ETF-Angebot"],
       ["open", "Noch offen"],
     ],
@@ -49,9 +55,28 @@ export const productQuestions = [
     key: "payout",
     title: "Wie möchten Sie sich das Geld auszahlen lassen?",
     options: [
-      ["annuity", "Lebenslange Rente"],
+      ["annuity", "Eine lebenslange Rente muss möglich sein"],
+      ["payoutPlan", "Ein befristeter Auszahlplan genügt"],
       ["plan", "Fondsauszahlplan"],
       ["both", "Beide Auszahlungsarten prüfen"],
+      ["open", "Noch offen"],
+    ],
+  },
+  {
+    key: "scope",
+    title: "Welchen Teil möchten Sie selbst gestalten?",
+    options: [
+      ["fund", "Der Fondsanteil genügt"],
+      ["whole", "Das gesamte Vertragsvermögen"],
+      ["open", "Noch offen"],
+    ],
+  },
+  {
+    key: "stabilization",
+    title: "Möchten Sie das Vermögen vor dem Ruhestand automatisch stabilisieren?",
+    options: [
+      ["yes", "Ja, eine automatische Stabilisierung ist mir wichtig"],
+      ["no", "Nein, ich möchte darauf verzichten"],
       ["open", "Noch offen"],
     ],
   },
@@ -59,7 +84,12 @@ export const productQuestions = [
 
 type Question = typeof productQuestions[number];
 export type ProductAnswers = { [Q in Question as Q["key"]]: Q["options"][number][0] | "" };
-export const emptyProductAnswers: ProductAnswers = { protection: "", investment: "", payout: "" };
+export const emptyProductAnswers: ProductAnswers = { protection: "", investment: "", payout: "", scope: "", stabilization: "" };
+
+export type ProductCriteria = ProductAnswers & { investmentRequired: boolean };
+export const emptyProductCriteria: ProductCriteria = { ...emptyProductAnswers, investmentRequired: false };
+export type FinderContext = { start?: string; payout?: string; firstYearContribution?: number };
+export type ProductQuestionKey = Question["key"];
 
 export const featureLabels = {
   supported: "Passt laut Ankündigung",
@@ -67,7 +97,7 @@ export const featureLabels = {
   absent: "Nicht vorgesehen",
   unknown: "Noch zu prüfen",
 } as const;
-type FeatureStatus = keyof typeof featureLabels;
+export type FeatureStatus = keyof typeof featureLabels;
 type Protection = { basis: string; date: string; commitment: string } & (
   | { kind: "none" | "target" | "open" }
   | { kind: "guarantee"; level: 80 | 100 }
@@ -76,22 +106,32 @@ type Payout = { status: "public" | "conditional" | "open" | "absent"; descriptio
 export const payoutLabels = { public: "Angekündigt", conditional: "Tarifabhängig", open: "Noch offen", absent: "Nicht vorgesehen" };
 
 export type ProductId = "basis" | "pro" | "garantie" | "ruv-standard" | "ruv-individuell" | "ruv-garantie-80";
-type Product = {
+export type Product = {
   id: ProductId;
   provider: "Union Investment" | "R+V";
   name: string;
   manufacturerStatus: "Öffentlich angekündigt";
   bankStatus: "Unbestätigt";
+  group: "Standardlösungen" | "Chancenorientierte Lösungen" | "Garantielösungen";
   investment: string;
-  investmentDetails: string;
+  design: string;
+  allocation: string;
+  management: string;
+  switches: string;
+  fundDetails: string;
+  weight: FeatureStatus;
+  etfScope: "whole" | "fund";
+  stabilization: FeatureStatus;
+  canSkipStabilization: FeatureStatus;
   model: FeatureStatus;
   etf: FeatureStatus;
   protection: Protection;
   annuity: Payout;
   plan: Payout & { kind: "fund" | "generic" };
   payoutSource: "unionPayout" | "ruvOverview";
-  costs: { data: "internal_working_value" | "open"; publicDisplay: "not_released" };
-  limits: string;
+  minimumTerm: string;
+  termRule?: { earliest?: string; months?: number };
+  payoutTerm: string;
   benefit: string;
   risk: string;
   sources: readonly (keyof typeof sources)[];
@@ -100,7 +140,6 @@ type Product = {
 const announcement = {
   manufacturerStatus: "Öffentlich angekündigt",
   bankStatus: "Unbestätigt",
-  costs: { data: "internal_working_value", publicDisplay: "not_released" },
 } as const;
 const noGuarantee = {
   kind: "none",
@@ -109,7 +148,7 @@ const noGuarantee = {
   commitment: "Keine Beitragsgarantie angekündigt.",
 } as const;
 const unionPayout = {
-  annuity: { status: "absent", description: "Union bietet in diesem Produkt keine lebenslange Rente an und auch keine Übertragung an einen Versicherer zum Beginn der Auszahlphase." },
+  annuity: { status: "absent", description: "Union sieht keine produktinterne lebenslange Rente vor, auch keine Übertragung an einen Versicherer zum Beginn der Auszahlphase innerhalb des Produkts." },
   plan: { kind: "fund", status: "public", description: "Union beschreibt monatliche Auszahlungen aus dem Fondsvermögen." },
   payoutSource: "unionPayout",
 } as const;
@@ -119,89 +158,127 @@ const ruvPayout = {
   payoutSource: "ruvOverview",
 } as const;
 
+const fundsOpen = "Konkrete Fonds, ISINs und laufende Fondskosten (TER) für diesen Tarif noch offen.";
+const ruvTerm = "Tarifspezifische Mindestlaufzeit noch offen.";
+const ruvPayoutTerm = "Auszahlplan mindestens bis zum 85. Geburtstag. Konkretes Höchstalter und Rentenhöhe tariflich zu prüfen.";
+const unionTerm = "Auszahlbeginn laut Union frühestens 2029. Eine separate tarifliche Mindestlaufzeit ist noch offen.";
+const unionEarliest = "2029-01";
+
 const productEntries: Record<ProductId, Product> = {
-  "basis": {
+  basis: {
     ...announcement, ...unionPayout,
-    id: "basis", provider: "Union Investment", name: "UniVorsorge Basis",
-    investment: "Zwei vorgegebene aktive ETFs für globale Aktien und Anleihen im Lebenszyklusmodell.",
-    investmentDetails: "Die Aufteilung ist im vorgesehenen Rahmen wählbar. Vor dem Auszahlungsbeginn soll die Aktienquote nach dem Lebenszyklusmodell sinken.",
-    model: "supported", etf: "absent", protection: noGuarantee,
-    limits: "Verbindliche Bedingungen für Aufteilung, Umschichtung und konkreten Tarifzugang sind offen.",
-    benefit: "Aktien- und Anleihenbausteine in einem vorgegebenen Modell.",
+    id: "basis", provider: "Union Investment", name: "UniVorsorge Basis", group: "Standardlösungen",
+    investment: "Zwei aktive ETFs für globale Aktien und Anleihen",
+    design: "Lebenszyklusmodell oder eigene Gewichtung",
+    allocation: "Die Aktienquote ist wählbar und kann bis zu 100 % betragen.",
+    management: "Im Lebenszyklusmodell sinkt die Aktienquote fünf Jahre vor dem Auszahlbeginn auf 50 % und zwei Jahre vorher auf 30 %.",
+    switches: "Gewichtung der vorgegebenen ETFs anpassbar. Tarifliche Grenzen und Konditionen noch offen.",
+    fundDetails: fundsOpen,
+    model: "supported", weight: "supported", etf: "absent", etfScope: "whole",
+    stabilization: "supported", canSkipStabilization: "supported", protection: noGuarantee,
+    minimumTerm: unionTerm, termRule: { earliest: unionEarliest },
+    payoutTerm: "Fondsauszahlplan bis zum 85. Geburtstag. Konkrete Anpassungsregeln offen.",
+    benefit: "Zwei ETFs mit wählbarer Gewichtung und einem vorgegebenen Weg, das Aktienrisiko vor der Auszahlung zu senken.",
     risk: "Beide Bausteine schwanken. Das Ablaufmanagement sichert keinen Mindestbetrag.",
-    sources: ["unionOverview", "unionFaq"],
+    sources: ["unionOverview", "unionContract"],
   },
-  "pro": {
+  pro: {
     ...announcement, ...unionPayout,
-    id: "pro", provider: "Union Investment", name: "UniVorsorge Pro",
-    investment: "Aktiv gemanagter globaler Aktienfonds mit Stabilisierungsphase.",
-    investmentDetails: "Zum Ende der Ansparphase ist ein Ablaufmanagement vorgesehen. Dessen genaue Steuerung ist offen.",
-    model: "supported", etf: "absent",
+    id: "pro", provider: "Union Investment", name: "UniVorsorge Pro", group: "Chancenorientierte Lösungen",
+    investment: "Aktiv gemanagter globaler Aktienfonds",
+    design: "Aktienstrategie mit Stabilisierungsphase",
+    allocation: "Aktienorientiert vor der Stabilisierungsphase. Konkrete Quoten während der Stabilisierung offen.",
+    management: "Union sieht die Stabilisierung ab zehn Jahren vor Auszahlbeginn vor. Abwahl und genaue Eingriffsregeln tariflich zu prüfen.",
+    switches: "Fondsanlage wird gesteuert. Eine eigene Fondsauswahl ist nicht vorgesehen.",
+    fundDetails: fundsOpen,
+    model: "supported", weight: "absent", etf: "absent", etfScope: "whole",
+    stabilization: "supported", canSkipStabilization: "conditional",
     protection: {
       kind: "target",
       basis: "80 % des Kapitals zu Beginn der Stabilisierungsphase",
       date: "Ziel für das Ende der Ansparphase",
       commitment: "80-%-Wertsicherungsziel ohne Beitragsgarantie. Der Zielwert kann unterschritten werden.",
     },
-    limits: "Tarifzugang und genaue Regeln des Ablaufmanagements sind offen.",
+    minimumTerm: unionTerm, termRule: { earliest: unionEarliest },
+    payoutTerm: "Fondsauszahlplan mindestens bis zum 85. Geburtstag. Konkretes Endalter tariflich zu prüfen.",
     benefit: "Weltweite Aktienanlage mit vorgesehener Stabilisierung vor der Auszahlung.",
     risk: "Aktienverluste und eine Unterschreitung des Wertsicherungsziels sind möglich.",
-    sources: ["unionFaq", "unionOverview"],
+    sources: ["unionFaq", "unionOverview", "unionContract"],
   },
-  "garantie": {
+  garantie: {
     ...announcement, ...unionPayout,
-    id: "garantie", provider: "Union Investment", name: "UniVorsorge Garantie",
-    investment: "Angekündigtes weltweites Aktien- und Anleihenportfolio mit Sicherungsmechanismus.",
-    investmentDetails: "Die Anlage verbindet Kapitalmarktbeteiligung mit einer angekündigten Beitragserhaltungszusage.",
-    model: "supported", etf: "absent",
+    id: "garantie", provider: "Union Investment", name: "UniVorsorge Garantie", group: "Garantielösungen",
+    investment: "Weltweites Aktien- und Anleihenportfolio",
+    design: "Automatische Anlagesteuerung für die Beitragsgarantie",
+    allocation: "Die Anlage wird auf die Stichtagsgarantie ausgerichtet. Konkrete Aktienquote offen.",
+    management: "Sicherungssteuerung für den vollen Beitragserhalt zum Stichtag. Kein separates Wertsicherungsziel ausgewiesen.",
+    switches: "Anbieter steuert die Anlage. Eine eigene Fondsauswahl ist nicht vorgesehen.",
+    fundDetails: fundsOpen,
+    model: "supported", weight: "absent", etf: "absent", etfScope: "whole",
+    stabilization: "absent", canSkipStabilization: "absent",
     protection: {
       kind: "guarantee", level: 100,
-      basis: "100 % der eingezahlten Beiträge und Zulagen",
-      date: "Beginn der Auszahlphase",
+      basis: "100 % der eingezahlten Beiträge und Zulagen", date: "Beginn der Auszahlphase",
       commitment: "Beitragserhaltungszusage laut Ankündigung. Maßgeblich sind die endgültigen Vertragsbedingungen.",
     },
-    limits: "Union nennt eine Fünfjahresfrist bis zur Auszahlphase. Geltung im konkreten Tarif und Abschlussfähigkeit sind zu prüfen.",
+    minimumTerm: "Union nennt fünf Jahre bis zum Beginn der Auszahlphase.",
+    termRule: { earliest: unionEarliest, months: 60 },
+    payoutTerm: "Fondsauszahlplan mindestens bis zum 85. Geburtstag. Konkretes Endalter tariflich zu prüfen.",
     benefit: "Angekündigter Beitragserhalt einschließlich Zulagen zum vereinbarten Stichtag.",
     risk: "Marktschwankungen vor dem Stichtag und begrenzter Spielraum für die Aktienanlage.",
-    sources: ["unionOverview", "unionFaq"],
+    sources: ["unionOverview", "unionFaq", "unionContract"],
   },
   "ruv-standard": {
     ...announcement, ...ruvPayout,
-    id: "ruv-standard", provider: "R+V", name: "R+V-AltersvorsorgeDepot standard",
-    investment: "Standardlösung mit zwei vorgegebenen ETFs und anpassbarer Aufteilung.",
-    investmentDetails: "Die öffentlich geprüfte Produktübersicht benennt die beiden ETFs nicht einzeln. Die konkrete Zuordnung der passiven ETF-Kategorien, ISINs und Startgewichte ist noch zu prüfen.",
-    model: "supported", etf: "absent", protection: noGuarantee,
-    limits: "Konkrete Fondsmerkmale, Tarifkennung und verbindlicher Tarifzugang sind offen.",
-    benefit: "Zwei vorgegebene Bausteine mit anpassbarer Aufteilung.",
+    id: "ruv-standard", provider: "R+V", name: "R+V-AltersvorsorgeDepot standard", group: "Standardlösungen",
+    investment: "Zwei vorgegebene ETFs",
+    design: "Eigene Gewichtung vorgegebener ETFs",
+    allocation: "Die Aufteilung zwischen den zwei vorgegebenen ETFs ist wählbar. Startgewichte offen.",
+    management: "Automatisches Ablaufmanagement öffentlich nicht eindeutig beschrieben.",
+    switches: "Aufteilung anpassbar. Häufigkeit und Konditionen für Änderungen tariflich zu prüfen.",
+    fundDetails: fundsOpen,
+    model: "supported", weight: "supported", etf: "absent", etfScope: "whole",
+    stabilization: "unknown", canSkipStabilization: "unknown", protection: noGuarantee,
+    minimumTerm: ruvTerm, payoutTerm: ruvPayoutTerm,
+    benefit: "Überschaubare Anlage mit zwei Bausteinen und wählbarer Aufteilung.",
     risk: "Marktbedingte Verluste bleiben möglich. Die Fondsauswahl ist vorgegeben.",
     sources: ["ruvOverview", "ruvPress"],
   },
   "ruv-individuell": {
     ...announcement, ...ruvPayout,
-    id: "ruv-individuell", provider: "R+V", name: "R+V-AltersvorsorgeDepot individuell",
-    investment: "Eigene Auswahl aus elf angekündigten ETFs oder Nutzung eines ETF-Komfortportfolios.",
-    investmentDetails: "R+V kündigt drei aktive und acht passive ETFs an. Die Produktseite nennt ETF-Komfortportfolios. Die fachliche Orientierung sieht zwei Komfortportfolios vor. Die vollständige aktuelle Liste, ISINs, TER und Gewichte bleiben offen.",
-    model: "supported", etf: "supported", protection: noGuarantee,
-    limits: "Verbindliche Auswahl- und Gewichtungsregeln, Tarifkennung und Tarifzugang sind offen.",
-    benefit: "Individuelle ETF-Zusammenstellung oder ein vorgefertigtes ETF-Portfolio.",
-    risk: "Marktverluste bleiben möglich. Die Anlage hängt von Auswahl und Aufteilung ab.",
+    id: "ruv-individuell", provider: "R+V", name: "R+V-AltersvorsorgeDepot individuell", group: "Chancenorientierte Lösungen",
+    investment: "Elf aktive und passive ETFs",
+    design: "Eigene ETF-Auswahl oder fertiges Komfortportfolio",
+    allocation: "Aktien, Anleihen, Rohstoffe und Geldmarkt. Gewichte selbst bestimmen oder ein Komfortportfolio wählen.",
+    management: "Komfortportfolios angekündigt. Regeln zur Wiederherstellung der Gewichte und zum Ablaufmanagement noch offen.",
+    switches: "ETF-Auswahl und Aufteilung anpassbar. Häufigkeit und Konditionen tariflich zu prüfen.",
+    fundDetails: "Drei aktive und acht passive ETFs angekündigt. Genaue Fondsliste, ISINs, TER und Gewichte der Komfortportfolios noch offen.",
+    model: "supported", weight: "supported", etf: "supported", etfScope: "whole",
+    stabilization: "unknown", canSkipStabilization: "unknown", protection: noGuarantee,
+    minimumTerm: ruvTerm, payoutTerm: ruvPayoutTerm,
+    benefit: "Individuelle ETF-Zusammenstellung für das gesamte angelegte Vermögen oder ein fertiges Portfolio.",
+    risk: "Marktverluste bleiben möglich. Das Risiko hängt von Auswahl und Aufteilung der ETFs ab.",
     sources: ["ruvPress", "ruvOverview"],
   },
   "ruv-garantie-80": {
     ...announcement, ...ruvPayout,
-    id: "ruv-garantie-80", provider: "R+V", name: "R+V-AltersvorsorgeGarantie 80",
-    investment: "R+V-Sicherungsvermögen kombiniert mit einem chancenorientierten ETF-Teil.",
-    investmentDetails: "Das Sicherungsvermögen dient der Absicherung. Der ETF-Teil ist dem Kapitalmarkt ausgesetzt und seine Aufteilung ist laut R+V anpassbar. Die konkrete Sicherungssteuerung ist offen.",
-    model: "unknown", etf: "conditional",
+    id: "ruv-garantie-80", provider: "R+V", name: "R+V-AltersvorsorgeGarantie 80", group: "Garantielösungen",
+    investment: "Sicherungsvermögen und ETF-Anlage",
+    design: "Aufteilung im ETF-Teil anpassbar. Freie ETF-Auswahl tarifabhängig.",
+    allocation: "Sicherungsvermögen und chancenorientierter Fondsanteil. Eine feste Quote für das gesamte Vertragsvermögen ist nicht belegt.",
+    management: "Das Sicherungsvermögen stützt die Stichtagsgarantie. Genaue Sicherungssteuerung offen.",
+    switches: "Die Aufteilung im ETF-Teil ist anpassbar. Auswahlumfang und Konditionen tariflich zu prüfen.",
+    fundDetails: fundsOpen,
+    model: "unknown", weight: "conditional", etf: "conditional", etfScope: "fund",
+    stabilization: "absent", canSkipStabilization: "absent",
     protection: {
       kind: "guarantee", level: 80,
-      basis: "80 % der eingezahlten Beiträge und Zulagen",
-      date: "Beginn der Auszahlphase",
+      basis: "80 % der eingezahlten Beiträge und Zulagen", date: "Beginn der Auszahlphase",
       commitment: "Stichtagsgarantie laut Ankündigung. Der Vertragswert kann während der Laufzeit schwanken. Ein jederzeitiger 80-%-Depotboden ist nicht zugesagt.",
     },
-    limits: "Endgültige Sicherungsregeln, zulässige ETF-Auswahl, Tarifkennung und Tarifzugang sind offen.",
-    benefit: "Angekündigte Teilabsicherung zum Auszahlungsbeginn und ein ETF-Anteil.",
-    risk: "Wertschwankungen bis zum Stichtag und begrenzter Spielraum im ETF-Teil.",
+    minimumTerm: ruvTerm, payoutTerm: ruvPayoutTerm,
+    benefit: "Angekündigte Teilabsicherung zum Auszahlbeginn. Der ETF-Anteil ist gestaltbar.",
+    risk: "Nur der ETF-Anteil nimmt unmittelbar an der ETF-Entwicklung teil. Der Vertragswert kann bis zum Stichtag schwanken.",
     sources: ["ruvPress", "ruvOverview"],
   },
 };
@@ -239,11 +316,10 @@ export function productPayoutSource(product: Product) {
   return sources[product.payoutSource];
 }
 
-export function costLabel(costs: Product["costs"]) {
-  if (costs.data === "internal_working_value" && costs.publicDisplay === "not_released") {
-    return "Arbeitswert vorhanden, für öffentliche Anzeige nicht freigegeben.";
-  }
-  return "Kosten offen.";
+export function deathBenefit(product: Product) {
+  return product.provider === "Union Investment"
+    ? "Offenes Depotguthaben ist grundsätzlich vererbbar. Ob die Förderung erhalten bleibt, hängt vom Empfänger und dem Übertragungsweg ab."
+    : "Vor Auszahlbeginn ist eine Leistung an Bezugsberechtigte vorgesehen. Bei Rentenzahlung richten sich weitere Todesfallleistungen nach der Vereinbarung.";
 }
 
 const payoutMatch: Record<Payout["status"], FeatureStatus> = {
@@ -270,9 +346,12 @@ export function nextProductAnswers(input: unknown, current: ProductAnswers): Pro
   const protection = readAnswer(input, productQuestions[0]);
   const investment = readAnswer(input, productQuestions[1]);
   const payout = readAnswer(input, productQuestions[2]);
-  if (protection === undefined || investment === undefined || payout === undefined) return null;
-  if (current.protection === protection && current.investment === investment && current.payout === payout) return current;
-  return { protection, investment, payout };
+  const scope = readAnswer(input, productQuestions[3]);
+  const stabilization = readAnswer(input, productQuestions[4]);
+  if (protection === undefined || investment === undefined || payout === undefined || scope === undefined || stabilization === undefined) return null;
+  if (current.protection === protection && current.investment === investment && current.payout === payout
+    && current.scope === scope && current.stabilization === stabilization) return current;
+  return { protection, investment, payout, scope, stabilization };
 }
 
 /** Reject a malformed selection as a whole. Keep valid selections in display order. */
@@ -291,16 +370,23 @@ export function nextProductSelection(input: unknown, current: readonly ProductId
 
 export function preferenceMatches(product: Product, answers: unknown) {
   const investment = readAnswer(answers, productQuestions[1]);
+  const scope = readAnswer(answers, productQuestions[3]);
+  const stabilization = readAnswer(answers, productQuestions[4]);
+  const customization = investment === "etf" ? product.etf : product.weight;
   return {
     protection: protectionMatch(product.protection, readAnswer(answers, productQuestions[0])),
-    investment: investment === "model" ? product.model : investment === "etf" ? product.etf
+    investment: investment === "model" ? product.model : investment === "etf" || investment === "weight"
+      ? scope === "whole" && product.etfScope === "fund" ? "absent" as const : customization
       : investment === undefined ? "unknown" as const : null,
     payout: payoutPreference(product, readAnswer(answers, productQuestions[2])),
+    stabilization: stabilization === "yes" ? product.stabilization : stabilization === "no" ? product.canSkipStabilization : null,
   };
 }
 
 function protectionMatch(protection: Product["protection"], preference: ProductAnswers["protection"] | undefined): FeatureStatus | null {
   if (preference === "" || preference === "open" || preference === "none") return null;
+  if (preference === "exclude") return protection.kind === "open" ? "unknown"
+    : protection.kind === "guarantee" ? "absent" : "supported";
   if (preference !== "atLeast80" && preference !== "full") return "unknown";
   if (protection.kind === "open") return "unknown";
   if (protection.kind !== "guarantee") return "absent";
@@ -312,6 +398,7 @@ function payoutPreference(product: Product, preference: ProductAnswers["payout"]
   if (preference === undefined) return "unknown";
   const annuity = payoutMatch[product.annuity.status];
   if (preference === "annuity") return annuity;
+  if (preference === "payoutPlan") return payoutMatch[product.plan.status];
   const fundPlan = product.plan.kind === "fund" ? payoutMatch[product.plan.status] : "unknown";
   if (preference === "plan") return fundPlan;
   if (preference !== "both") return "unknown";
