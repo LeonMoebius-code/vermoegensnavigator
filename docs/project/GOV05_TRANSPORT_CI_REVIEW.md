@@ -3,7 +3,8 @@
 Mit [PR #89](https://github.com/LeonMoebius-code/vermoegensnavigator/pull/89)
 nach zwei unabhängigen GO und gesonderter Freigabe integriert. Zur heutigen
 Anwendung gelten die Fortschreibungen durch [GOV-06](GOV06_BROWSER_SHARDS.md)
-und [GOV-07](OPERATING_MODEL.md#gov-07-übergang-und-wirksamkeit).
+[GOV-07](OPERATING_MODEL.md#gov-07-übergang-und-wirksamkeit) und
+[GOV-08](GOV08_CI_RELEASE_PERFORMANCE.md).
 
 ## D-22 · Transport
 
@@ -32,8 +33,9 @@ und [GOV-07](OPERATING_MODEL.md#gov-07-übergang-und-wirksamkeit).
 ## D-23 · Vollständige PR-Prüfung
 
 Die Tabelle beschreibt den ursprünglichen GOV-05-Stand mit vier Shards.
-Seit Integration von [GOV-06](GOV06_BROWSER_SHARDS.md) gelten fünf
-laufzeitbalancierte Shards und die dazugehörigen Plan- und Pflichtnachweise.
+GOV-06 führte fünf gewichtete Shards ein. [GOV-08](GOV08_CI_RELEASE_PERFORMANCE.md)
+führt sie mit zwölf Shards, automatisch aktualisierten Laufzeitdaten und
+einer gemeinsamen Prüfpipeline für PR und Release fort.
 
 | Job | Verbindliche Prüfung |
 | --- | --- |
@@ -49,8 +51,8 @@ vollständigen neuen Attempt. Der Abschluss verwendet ein auf Lesen begrenztes
 Actions-Token für die strukturierten Jobdaten. Der Required Check bleibt an
 GitHub Actions (App 15368) und das bestehende strikte main-Ruleset gebunden.
 
-Der lokale Einstieg und der Releasepfad führen `npm run verify` weiterhin
-vollständig aus. Development CI bleibt der schnelle Push-Pfad. Die verteilte
+Der lokale Einstieg `npm run verify` bleibt vollständig. Der Releasepfad
+führt seinen vollständigen Prüfumfang seit GOV-08 in parallelen Jobs aus. Development CI bleibt der schnelle Push-Pfad. Die verteilte
 Browserprüfung verwendet die bestehende Suite und den echten Pages-Server.
 Bereits vorhandene fachliche Vergleichs-Fixtures behalten ihre Aufgabe.
 Testdateien, CP0B, Retry-Verhalten, Release- und Rollback-Verträge bleiben

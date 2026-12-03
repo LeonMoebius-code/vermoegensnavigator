@@ -43,6 +43,13 @@ PR-Abschluss und Evidenz. [GOV-06](GOV06_BROWSER_SHARDS.md) führt seit PR #91
 die vollständige Browserprüfung auf fünf Shards aus. D-25 führt das
 Reviewverfahren aus D-19/D-24 fort.
 
+## GOV-08: CI- und Release-Prüfpfad
+
+[GOV-08](GOV08_CI_RELEASE_PERFORMANCE.md) schreibt die Ausführungsform von
+D-23 und GOV-06 fort. Der gemeinsame Prüfpfad gilt nach separater
+Governance-Integration. Der [Releaseprozess](../Releaseprozess.md)
+regelt Paketierung, Freigabe und R1-/R2-kompatiblen Rollback.
+
 ## Quellen und Widersprüche
 
 Live-GitHub belegt implementierten Code, Ref-/PR-/CI-Zustand; Releaseartefakte

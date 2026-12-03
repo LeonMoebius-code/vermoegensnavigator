@@ -112,6 +112,37 @@ function historicalFixture(t) {
   return { ...copy, selection, evidence };
 }
 
+test('parallel R1 evidence keeps historical byte validation and rejects missing or foreign gate binding', t => {
+  const { website, selection, evidence } = historicalFixture(t);
+  const extended = { ...evidence, gate: 'gov08-full-verify', fullGate: {
+    complete: true, schema: 3, build: evidence.checksum, inventory: 'a'.repeat(64), plan: 'b'.repeat(64),
+    identity: {
+      repository: selection.repository, actual_checkout: source, expected_commit: source,
+      workflow: { name: 'Release GitHub Pages', job: 'prepare', path: '.github/workflows/release-pages.yml', sha: source },
+      event: { classification: 'release_candidate', name: 'workflow_dispatch', ref: 'refs/heads/main' },
+      run: { id: selection.runId, attempt: '1' },
+    },
+    shard_counts: [2, 1],
+    artifacts: Object.fromEntries(['gov05-build-123-1', 'gov05-shard-123-1-1', 'gov05-shard-123-1-2']
+      .map((name, i) => [name, { id: i + 1, digest: 'sha256:' + 'c'.repeat(64) }])),
+  } };
+  assertSame(validateEvidence(extended, selection, website), validateEvidence(evidence, selection, website));
+  for (const change of [
+    e => { delete e.fullGate; }, e => { e.gate = 'npm run verify'; },
+    e => { e.fullGate.complete = false; }, e => { e.fullGate.plan = ''; },
+    e => { e.fullGate.identity.event.classification = 'release_probe'; },
+    e => { e.fullGate.identity.run.attempt = '2'; }, e => { e.fullGate.identity.workflow.sha = '0'.repeat(40); },
+    e => { e.fullGate.build = '0'.repeat(64); }, e => { e.fullGate.shard_counts[0] = 0; },
+    e => { delete e.fullGate.artifacts['gov05-shard-123-1-2']; },
+    e => { e.fullGate.artifacts['gov05-shard-123-1-2'].id = 1; },
+  ]) {
+    const wrong = structuredClone(extended); change(wrong);
+    assert.throws(() => validateEvidence(wrong, selection, website));
+  }
+  writeFileSync(resolve(website, 'favicon.svg'), 'changed');
+  assert.throws(() => validateEvidence(extended, selection, website));
+});
+
 // Independently record fixture bytes, including adversarial content, so safety
 // tests cannot pass merely because the file is absent from the saved manifest.
 function recordFile(evidence, website, path) {

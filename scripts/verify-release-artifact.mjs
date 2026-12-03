@@ -1,20 +1,32 @@
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertSame, json, requireThat, root, sealPath, site, validate, writeJson } from './release-artifact.mjs';
 
-const expectedSha = process.env.EXPECTED_SOURCE_SHA || process.argv[2];
-const manifest = validate(site, expectedSha);
-assertSame(manifest, json(sealPath));
-if (process.env.R1_RELEASE === 'true') {
-  requireThat(process.env.GITHUB_REF === 'refs/heads/main' && process.env.GITHUB_EVENT_NAME === 'workflow_dispatch', 'Manual main release only');
-  requireThat(process.env.GITHUB_RUN_ATTEMPT === '1', 'Use a new dispatch, never rebuild a prepared run');
-  requireThat(manifest.provenance.workflow === 'Release GitHub Pages' && manifest.provenance.runId === process.env.GITHUB_RUN_ID && manifest.provenance.runAttempt === '1', 'Release run identity mismatch');
-  const evidence = { schemaVersion: 1, kind: 'r1-release', sourceSha: expectedSha,
-    gate: 'npm run verify', gateResult: 'success', repository: process.env.GITHUB_REPOSITORY,
-    runId: process.env.GITHUB_RUN_ID, runAttempt: '1',
-    runUrl: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
-    ...manifest };
+export function recordReleaseEvidence(gate, manifest, env) {
+  const { identity } = gate;
+  requireThat(gate.complete === true && gate.schema === 3 && gate.build === manifest.checksum &&
+    identity.event.classification === 'release_candidate' && identity.event.ref === 'refs/heads/main' &&
+    identity.event.name === 'workflow_dispatch' && identity.workflow.path === '.github/workflows/release-pages.yml' &&
+    identity.workflow.name === 'Release GitHub Pages' && identity.workflow.job === 'prepare' &&
+    identity.run.attempt === '1' && identity.workflow.sha === identity.actual_checkout &&
+    manifest.provenance.sourceSha === identity.actual_checkout && manifest.provenance.workflow === identity.workflow.name &&
+    manifest.provenance.runId === identity.run.id && manifest.provenance.runAttempt === identity.run.attempt,
+    'Successful first-attempt release gate and candidate manifest required');
+  const evidence = {
+    schemaVersion: 1, kind: 'r1-release', sourceSha: identity.actual_checkout,
+    gate: 'gov08-full-verify', gateResult: 'success', repository: identity.repository,
+    runId: identity.run.id, runAttempt: identity.run.attempt, runUrl: identity.run.url, fullGate: gate, ...manifest,
+  };
   writeJson(resolve(root, 'outputs/r1-release/evidence.json'), evidence);
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## R1 release candidate\n\nSource: \`${expectedSha}\`\n\nGate: npm run verify — success (one build, CP0B 3/3)\n\nSHA-256: \`${manifest.checksum}\`\n\nRun: ${evidence.runUrl}, attempt 1\n\nReview r1-evidence-${evidence.runId}-1 and r1-site-${evidence.runId}-1 before approving github-pages.\n`);
+  appendFileSync(env.GITHUB_STEP_SUMMARY, '## R1 release candidate\n\nSource: `' + evidence.sourceSha +
+    '`\n\nParallel gate passed (one build, CP0A2 and full CP0B/Playwright inventory).\n\nSHA-256: `' + manifest.checksum +
+    '`\n\nReview r1-evidence-' + evidence.runId + '-1 and r1-site-' + evidence.runId + '-1 before approving github-pages.\n');
 }
-console.log(`R1 artifact verified, unchanged since build/CP0B: ${manifest.checksum}`);
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  requireThat(process.env.R1_RELEASE !== 'true', 'Release evidence requires the verified full gate');
+  const manifest = validate(site, process.env.EXPECTED_SOURCE_SHA || process.argv[2]);
+  assertSame(manifest, json(sealPath));
+  console.log('R1 artifact verified against the sealed build: ' + manifest.checksum);
+}

@@ -7,6 +7,9 @@ zum finalen Head mit gesonderter Integrationsentscheidung. Der Merge
 `440a0aad7f8a01a363fc2adf75071bd18fd75642` dokumentiert beide Voraussetzungen,
 1.008 erhaltene Test-IDs und den erfolgreichen
 [PR-Lauf in 6:15 Minuten](https://github.com/LeonMoebius-code/vermoegensnavigator/actions/runs/46628545151/attempts/1).
+Die folgende Beschreibung hält den integrierten GOV-06-Stand fest.
+[GOV-08](GOV08_CI_RELEASE_PERFORMANCE.md) beschreibt die Fortführung mit
+automatischer Aktualisierung und gemeinsamer Release-Prüfung.
 Der [GOV-05-Vertrag](GOV05_TRANSPORT_CI_REVIEW.md) bleibt Grundlage für
 PR-Abschluss und Nachweise.
 

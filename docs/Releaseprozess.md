@@ -18,7 +18,7 @@ oder Datenmigrationsänderung; CP0A1, CP0A2, Restore-ID-Fix und CP0B bleiben unv
 Featurebranch → PR → **Feature CI** → Merge nach main → Live-Seite unverändert.
 Ein Merge veröffentlicht nicht automatisch. Nur das geprüfte `.pages-dist`-
 Artefakt wird über den bewussten R1-Releaseweg veröffentlicht.
-Feature-CI hat nur `contents: read`.
+Die Prüfung liest Inhalte und in ausgewählten Jobs Actions-Daten.
 Ihr Pflichtcheck heißt exakt **Tests, Typecheck, Build und Browser**; die UI
 kann ihn als `Feature CI / Tests, Typecheck, Build und Browser` darstellen.
 
@@ -28,18 +28,26 @@ als `github.sha`; Checkout und zusätzliche HEAD-Prüfung binden exakt diesen
 Commit. Spätere Merges verändern den bereits gestarteten Kandidaten nicht.
 Ein Start auf einem anderen Ref überspringt alle Jobs und kann nichts deployen.
 
-Der Prepare-Job führt aus:
+Seit [GOV-08](project/GOV08_CI_RELEASE_PERFORMANCE.md) läuft die Vorbereitung
+als vollständige gemeinsame Prüfpipeline mit anschließendem Release-Gate.
 
-1. main-Ref und ersten Run Attempt prüfen; SHA aus dem Workflow festhalten.
-2. Exakten SHA ohne persistierte Git-Credentials auschecken; HEAD vergleichen.
-3. Node 22 einrichten, `npm ci`, Chromium der fixierten Playwright-Version
-   über `npx --no-install playwright install --with-deps chromium` installieren.
-4. Einmal `npm run verify`: Fachtests → CP0A2 → Typecheck → **ein** Build → CP0B.
-5. Website gegen Allowlist, Provenienz und das beim Build gespeicherte Manifest
-   prüfen; erfolgreichen Gate-Nachweis außerhalb der Website schreiben.
-6. Website und Evidence als normale unveränderliche Actions-Artefakte sichern;
-   denselben Ordner als Pages-Artefakt paketieren und hochladen.
-7. Erneut gegen das Buildmanifest prüfen. Erst danach darf Deploy beginnen.
+1. Main-Ref, Dispatch, Attempt 1, Workflow-SHA und tatsächliche Git-Objekte prüfen.
+2. Fachtests einschließlich CP0A2 und Typecheck parallel zu genau einem
+   kanonischen Produktionsbuild ausführen. R1-Validator, Betriebsregressionen,
+   CI-Sicherheitsregressionen und vollständige Browser-Discovery gehören dazu.
+3. Vollständiges Browserinventar einschließlich CP0B mit isolierten Browserjobs
+   auf genau diesen Buildbytes prüfen. Vor und nach jedem Shard werden
+   die Buildbytes geprüft.
+4. Exakte Run-/Attempt-, Workflow-, Source-SHA-, Build-, Plan- und
+   Inventarbindung, erfolgreiche Pflichtjobs/-steps und einmalige vollständige
+   Browserergebnisse verifizieren.
+5. Validierte Website und R1-Evidence separat sichern und denselben Ordner als
+   Pages-Artefakt paketieren. Erneut gegen das versiegelte Buildmanifest prüfen.
+
+Die GOV-08-Release-Probe führt denselben technischen Prüfpfad auf dem echten
+Work-Push aus. Sie kann nur einen als Probe ausgewiesenen Nachweis erzeugen.
+Main-Dispatch, R1-/Pages-Paketierung, manuelle Freigabe und Deployment bleiben
+der Live-Ausführung vorbehalten.
 
 Der Deploy-Job wartet am Environment **github-pages** auf Leon. Er verwendet
 nur `configure-pages` mit `enablement: false` und `deploy-pages`. Kein Checkout,
@@ -150,7 +158,8 @@ Neue Releasekandidaten prüft `release-artifact.mjs` weiterhin streng gegen den
 aktuellen Produktionsvertrag: Allowlist, Build-info-Felder, Cachehash und
 Buildanforderungen. Historische Rollbacks verwenden dagegen den getrennten
 Pfad `historical-release-artifact.mjs`: Das vertrauenswürdige damalige Evidence
-(unterstützte Schemaversion 1, `r1-release`, erfolgreiches `npm run verify`)
+(unterstützte Schemaversion 1, `r1-release`, historisches `npm run verify` oder
+`gov08-full-verify` mit gültigem `fullGate`)
 bestimmt den Inhaltsvertrag. Tatsächlich gefundene Pfade, Dateigrößen und
 SHA-256-Digests müssen exakt `evidence.files` entsprechen; die kanonische
 Checksum wird erneut aus diesen Dateien berechnet. `build-info.json` muss exakt
@@ -216,8 +225,9 @@ läuft weiterhin mit Node 22. `upload-pages-artifact` ist eine Composite Action
 und pinnt intern die offizielle `upload-artifact` v7.0.0 auf
 `bbbca2ddaa5d8feaa63e36b76fdaad77386f024f`.
 
-Top-level Rechte der Releaseworkflows: `{}`. Prepare: nur `contents: read`;
-Rollback-Prepare zusätzlich `actions: read` für Historie und Downloads.
+Top-level Rechte der Releaseworkflows: `{}`. Die Prüfpipeline und Prepare
+lesen Inhalte; Build und Abschluss lesen zusätzlich Actions-Laufzeiten bzw.
+Job- und Artefaktprovenienz. Rollback-Prepare liest die Releasehistorie und Downloads.
 Deploy: ausschließlich `pages: write` und `id-token: write`. Checkout immer
 `persist-credentials: false`. Kein PAT, `contents: write`, Bot-Push,
 `pull_request_target`, PR-Deployment oder Secret im Produktbuild. Der kurzlebige
