@@ -112,6 +112,14 @@ function historicalFixture(t) {
   return { ...copy, selection, evidence };
 }
 
+test('a probe build passes candidate byte checks but is ineligible as historical release evidence', t => {
+  const { website, selection, evidence } = historicalFixture(t);
+  const infoPath = resolve(website, 'build-info.json');
+  writeJson(infoPath, { ...json(infoPath), workflow: 'Release-Prüfprobe' });
+  const manifest = validate(website, source);
+  assert.throws(() => validateEvidence({ ...evidence, ...manifest }, selection, website), /provenance|Provenance/);
+});
+
 test('parallel R1 evidence keeps historical byte validation and rejects missing or foreign gate binding', t => {
   const { website, selection, evidence } = historicalFixture(t);
   const extended = { ...evidence, gate: 'gov08-full-verify', fullGate: {
