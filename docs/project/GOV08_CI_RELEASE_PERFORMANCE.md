@@ -49,7 +49,11 @@ Jeder grüne Abschluss veröffentlicht numerische Testzeiten und Identität im
 Run-/Attempt-Artefakt. Der Build liest bis zu drei frische erfolgreiche
 Stichproben aus demselben Repository, deren Head in der Main-Historie des
 Kandidaten liegt. Er prüft Archivdigest, Herkunft, Run und Attempt sowie
-Quellfingerabdrücke. Probe-, Fremd- und fehlgeschlagene Läufe kommen nicht in
+Quellfingerabdrücke des ursprünglichen Checkouts. Der historische GitHub-
+Pflichtabschluss und der getrennt archivierte Originalplan binden Inventar,
+Shard-Gruppierung, Build und jede Laufzeit-ID. Bei älteren PR-Läufen ohne
+separates Planarchiv wird der Originalplan aus dem kanonischen Buildarchiv
+geprüft. Probe-, Fremd- und fehlgeschlagene Läufe kommen nicht in
 die Historie. Ein Timeout oder ungültiger Datensatz führt zur versionierten
 Startmessung für unveränderte Tests. Neue und geänderte Tests erhalten
 deterministische Schätzungen. Ein Median aus kompatiblen Stichproben und
@@ -57,3 +61,10 @@ begrenzte Werte dämpfen Ausreißer. Die absteigend gewichteten Einheiten
 werden deterministisch dem jeweils leichtesten Shard zugeordnet. Die
 Zeitdaten verändern die Pflichtmenge nicht. Ausbleibende Runner-Kapazität
 führt zu einer Warteschlange. Der Abschluss verlangt auch dann jeden Shard.
+
+Der Releaseabschluss archiviert den versionierten, bereits geprüften
+Originalplan zusammen mit seiner Gate-Bindung für 90 Tage. Beim Rollback
+stammen Sollinventar und Shard-Anzahl aus diesem getrennt verifizierten
+Artefakt und den ursprünglichen erfolgreichen GitHub-Jobs. Die
+Release-Evidenz muss exakt damit übereinstimmen. Sequenzielle R1-v1-Releases
+bleiben anhand ihres ursprünglichen Manifests und Run-Kontexts prüfbar.

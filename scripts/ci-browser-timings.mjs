@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { json, sha256 } from './release-artifact.mjs';
+import { acceptsArchivedTiming, checkedHistoricalPlan, historicalArtifact, historyApi, loadHistoricalGate, readHistoricalJson } from './historical-ci-gate.mjs';
 
 const seed = json(new URL('./ci-browser-weights.json', import.meta.url));
 const split = json(new URL('./ci-browser-split.json', import.meta.url));
@@ -84,20 +83,19 @@ export function timingFile(identity, binding, durations, sources, now = new Date
   };
 }
 
-export function acceptsTimingFile(sample, run, repository, sources, now) {
-  const identity = sample?.identity;
-  return validTimingData(sample, now) && sample.origin.run === run.id &&
-    sample.origin.attempt === run.run_attempt && sample.origin.head === run.head_sha &&
-    identity?.repository === repository && identity.workflow?.path === run.path &&
-    identity.workflow?.job === (run.event === 'pull_request' ? 'integration' : 'prepare') &&
-    identity.event?.classification === (run.event === 'pull_request' ? 'regular_pull_request' : 'release_candidate') &&
-    identity.run?.id === String(run.id) && identity.run?.attempt === String(run.run_attempt) &&
-    (identity.feature_head ?? identity.actual_checkout) === run.head_sha &&
-    sha.test(identity.actual_checkout) && sha.test(identity.tree) &&
-    sample.binding?.schema === 3 && ['build', 'plan', 'inventory'].every(key => checksum.test(sample.binding[key])) &&
-    sample.helpers === sources.helpers && JSON.stringify(sample.files) === JSON.stringify(sources.files) &&
-    Date.parse(sample.origin.date) >= Date.parse(run.run_started_at) &&
-    Date.parse(sample.origin.date) <= Date.parse(run.updated_at) + 60_000;
+export function acceptsTimingFile(sample, run, repository, sources, now, plan) {
+  try {
+    const { identity, binding, ids } = checkedHistoricalPlan(plan, run, repository);
+    return validTimingData(sample, now) && sample.origin.run === run.id &&
+      sample.origin.attempt === run.run_attempt && sample.origin.head === run.head_sha &&
+      isDeepStrictEqual(sample.identity, identity) && isDeepStrictEqual(sample.binding, binding) &&
+      isDeepStrictEqual(Object.keys(sample.durations).sort(), ids.sort()) &&
+      sample.helpers === sources.helpers && isDeepStrictEqual(sample.files, sources.files) &&
+      Date.parse(sample.origin.date) >= Date.parse(run.run_started_at) &&
+      Date.parse(sample.origin.date) <= Date.parse(run.updated_at) + 60_000;
+  } catch {
+    return false;
+  }
 }
 
 export function trustedTimingRun(run, path, repository, ancestor) {
@@ -110,45 +108,10 @@ export function trustedTimingRun(run, path, repository, ancestor) {
     sha.test(run.head_sha) && ancestor(run.head_sha);
 }
 
-function decodeArchive(buffer) {
-  const directory = mkdtempSync(join(tmpdir(), 'gov08-timing-'));
-  try {
-    const zip = join(directory, 'timing.zip');
-    writeFileSync(zip, buffer);
-    const options = { encoding: 'utf8', maxBuffer: maxBytes, timeout: 2000, stdio: ['ignore', 'pipe', 'pipe'] };
-    if (execFileSync('unzip', ['-Z1', zip], options).trim() !== 'timings.json') throw Error('Unexpected timing archive');
-    return JSON.parse(execFileSync('unzip', ['-p', zip, 'timings.json'], options));
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
 export async function timingHistory(identity, env, cwd, now = Date.now()) {
   const { repository } = identity;
   if (!env.GOV08_TIMING_TOKEN) return [seed];
-  const base = 'https://api.github.com/repos/' + repository;
-  const signal = AbortSignal.timeout(6000);
-  const get = async (path, binary = false) => {
-    const response = await fetch(base + path, {
-      headers: { Authorization: 'Bearer ' + env.GOV08_TIMING_TOKEN, Accept: 'application/vnd.github+json' }, signal,
-    });
-    if (!response.ok) throw Error('Timing source HTTP ' + response.status);
-    if (!binary) return response.json();
-    const reader = response.body.getReader();
-    const chunks = [];
-    let size = 0;
-    for (;;) {
-      const { done, value: chunk } = await reader.read();
-      if (done) break;
-      size += chunk.length;
-      if (size > maxBytes) {
-        await reader.cancel();
-        throw Error('Oversized timing archive');
-      }
-      chunks.push(chunk);
-    }
-    return Buffer.concat(chunks);
-  };
+  const get = historyApi(repository, env.GOV08_TIMING_TOKEN, AbortSignal.timeout(6000));
   const git = args => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const ancestor = head => {
     try {
@@ -168,16 +131,23 @@ export async function timingHistory(identity, env, cwd, now = Date.now()) {
   const samples = await Promise.allSettled(runs.map(async run => {
     const { artifacts, total_count: total } = await get('/actions/runs/' + run.id + '/artifacts?per_page=100');
     if (artifacts.length !== total) return null;
-    const matches = artifacts.filter(artifact => artifact.name === timingName(run.id, run.run_attempt));
-    if (matches.length !== 1) return null;
-    const [artifact] = matches;
-    if (artifact.expired || Date.parse(artifact.expires_at) <= now || artifact.workflow_run?.id !== run.id ||
-      artifact.workflow_run?.head_sha !== run.head_sha || artifact.size_in_bytes > maxBytes ||
-      !Number.isSafeInteger(artifact.id) || !/^sha256:[a-f0-9]{64}$/.test(artifact.digest ?? '')) return null;
-    const buffer = await get('/actions/artifacts/' + artifact.id + '/zip', true);
-    if (artifact.digest !== 'sha256:' + sha256(buffer)) return null;
-    const sample = decodeArchive(buffer);
-    return acceptsTimingFile(sample, run, repository, fingerprints(run.head_sha, cwd), now) ? sample : null;
+    const timing = historicalArtifact(artifacts, run, timingName(run.id, run.run_attempt), maxBytes);
+    const [sample, archive] = await Promise.all([
+      readHistoricalJson(get, timing, 'timings.json'),
+      loadHistoricalGate(get, run, repository, artifacts, true),
+    ]);
+    if (!acceptsArchivedTiming(archive, sample)) return null;
+    const { plan } = archive;
+    // The feature-head SHA is not necessarily the synthetic checkout SHA used for testing.
+    const { actual_checkout: checkout, tree } = plan.identity;
+    let fingerprintCommit = checkout;
+    try {
+      git(['cat-file', '-e', checkout + '^{tree}']);
+    } catch {
+      if (git(['rev-parse', run.head_sha + '^{tree}']) !== tree) return null;
+      fingerprintCommit = run.head_sha;
+    }
+    return acceptsTimingFile(sample, run, repository, fingerprints(fingerprintCommit, cwd), now, plan) ? sample : null;
   }));
   const valid = samples.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
   console.log('Browser timing sources: ' + (valid.map(sample => sample.origin.run + '/' + sample.origin.attempt).join(', ') || 'baseline/fallback'));

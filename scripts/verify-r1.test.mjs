@@ -122,19 +122,48 @@ test('a probe build passes candidate byte checks but is ineligible as historical
 
 test('parallel R1 evidence keeps historical byte validation and rejects missing or foreign gate binding', t => {
   const { website, selection, evidence } = historicalFixture(t);
-  const extended = { ...evidence, gate: 'gov08-full-verify', fullGate: {
-    complete: true, schema: 3, build: evidence.checksum, inventory: 'a'.repeat(64), plan: 'b'.repeat(64),
-    identity: {
-      repository: selection.repository, actual_checkout: source, expected_commit: source,
-      workflow: { name: 'Release GitHub Pages', job: 'prepare', path: '.github/workflows/release-pages.yml', sha: source },
-      event: { classification: 'release_candidate', name: 'workflow_dispatch', ref: 'refs/heads/main' },
-      run: { id: selection.runId, attempt: '1' },
-    },
-    shard_counts: [2, 1],
-    artifacts: Object.fromEntries(['gov05-build-123-1', 'gov05-shard-123-1-1', 'gov05-shard-123-1-2']
-      .map((name, i) => [name, { id: i + 1, digest: 'sha256:' + 'c'.repeat(64) }])),
-  } };
-  assertSame(validateEvidence(extended, selection, website), validateEvidence(evidence, selection, website));
+  const finalIdentity = {
+    schema_version: 1, repository: selection.repository, actual_checkout: source, expected_commit: source,
+    identity_check: 'passed', regular_evidence: true, validation_scope: 'full', tree: 'f'.repeat(40),
+    parents: [], pr_number: null, feature_head: null, base: null,
+    workflow: { name: 'Release GitHub Pages', job: 'prepare', path: '.github/workflows/release-pages.yml',
+      ref: selection.repository + '/.github/workflows/release-pages.yml@refs/heads/main', sha: source },
+    event: { classification: 'release_candidate', name: 'workflow_dispatch', ref: 'refs/heads/main' },
+    run: { id: selection.runId, attempt: '1', url: 'https://github.com/' + selection.repository + '/actions/runs/123/attempts/1' },
+  };
+  const cases = ['one', 'two', 'three'].map(id => ({
+    id, file: 'tests/browser/spec.ts', project: 'chromium', title: [id], expected: 'passed',
+  }));
+  function archiveFor(shardIds) {
+    const plan = { identity: { ...finalIdentity, workflow: { ...finalIdentity.workflow, job: 'build' } },
+      build: evidence.checksum, inventory: { cases, shardIds } };
+    const gate = {
+      complete: true, schema: 3, build: plan.build, inventory: sha256(JSON.stringify(cases)),
+      plan: sha256(JSON.stringify(plan)), identity: finalIdentity, shard_counts: shardIds.map(ids => ids.length),
+      artifacts: Object.fromEntries(['gov05-build-123-1', ...shardIds.map((_, i) => 'gov05-shard-123-1-' + (i + 1))]
+        .map((name, i) => [name, { id: i + 1, digest: 'sha256:' + 'c'.repeat(64) }])),
+    };
+    return { schema: 1, plan, gate };
+  }
+  for (const shards of [[['one', 'two', 'three']], [['one'], ['two'], ['three']]]) {
+    const archive = archiveFor(shards);
+    assertSame(validateEvidence({ ...evidence, gate: 'gov08-full-verify', fullGate: archive.gate },
+      { ...selection, historicalGate: archive }, website), validateEvidence(evidence, selection, website));
+  }
+  const archive = archiveFor([['one', 'two'], ['three']]);
+  const bound = { ...selection, historicalGate: archive };
+  const extended = { ...evidence, gate: 'gov08-full-verify', fullGate: archive.gate };
+  assertSame(validateEvidence(extended, bound, website), validateEvidence(evidence, selection, website));
+  assert.throws(() => validateEvidence(extended, selection, website), /independently archived/);
+  for (const change of [
+    a => { a.schema++; },
+    a => { a.plan.inventory.shardIds[1][0] = 'two'; },
+    a => { a.plan.identity.expected_commit = '0'.repeat(40); },
+    a => { a.plan.build = '0'.repeat(64); },
+  ]) {
+    const wrong = structuredClone(archive); change(wrong);
+    assert.throws(() => validateEvidence(extended, { ...bound, historicalGate: wrong }, website));
+  }
   for (const change of [
     e => { delete e.fullGate; }, e => { e.gate = 'npm run verify'; },
     e => { e.fullGate.complete = false; }, e => { e.fullGate.plan = ''; },
@@ -143,12 +172,15 @@ test('parallel R1 evidence keeps historical byte validation and rejects missing 
     e => { e.fullGate.build = '0'.repeat(64); }, e => { e.fullGate.shard_counts[0] = 0; },
     e => { delete e.fullGate.artifacts['gov05-shard-123-1-2']; },
     e => { e.fullGate.artifacts['gov05-shard-123-1-2'].id = 1; },
+    e => { e.fullGate.shard_counts = [1]; delete e.fullGate.artifacts['gov05-shard-123-1-2']; },
+    e => { e.fullGate.inventory = '0'.repeat(64); },
+    e => { e.gate = 'npm run verify'; delete e.fullGate; },
   ]) {
     const wrong = structuredClone(extended); change(wrong);
-    assert.throws(() => validateEvidence(wrong, selection, website));
+    assert.throws(() => validateEvidence(wrong, bound, website));
   }
   writeFileSync(resolve(website, 'favicon.svg'), 'changed');
-  assert.throws(() => validateEvidence(extended, selection, website));
+  assert.throws(() => validateEvidence(extended, bound, website));
 });
 
 // Independently record fixture bytes, including adversarial content, so safety
@@ -191,7 +223,7 @@ test('historical rollback validates v1 without the current release module', asyn
   const { directory, website, selection, evidence } = historicalFixture(t);
   const isolated = resolve(directory, 'isolated-rollback');
   mkdirSync(isolated);
-  for (const name of ['historical-release-artifact.mjs', 'prepare-pages-rollback.mjs']) {
+  for (const name of ['historical-release-artifact.mjs', 'historical-ci-gate.mjs', 'prepare-pages-rollback.mjs']) {
     const original = resolve(root, 'scripts', name);
     assert.doesNotMatch(readFileSync(original, 'utf8'), /(?:from\s*|import\s*\()\s*['"][^'"]*\/release-artifact\.mjs['"]/);
     cpSync(original, resolve(isolated, name));

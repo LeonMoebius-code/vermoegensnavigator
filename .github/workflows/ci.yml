@@ -63,6 +63,13 @@ jobs:
           GOV05_ACTIONS_TOKEN: ${{ github.token }}
           GOV05_STEP_RESULTS: ${{ toJSON(steps) }}
         run: node scripts/verify-ci-integration.mjs gate
+      - name: Historischen Prüfplan und Pflichtabschluss sichern
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gov08-historical-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gov05/historical-gate.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Verifizierte Browserlaufzeiten bereitstellen
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

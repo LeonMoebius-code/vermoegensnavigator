@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertDurations, browserDurations, buildBinding, prepareBuild, readPlan, runShard, shardCases, shards, useBuild, validateReport } from './ci-browser-shards.mjs';
 import { json, sealPath, site, validate, writeJson } from './release-artifact.mjs';
+import { historicalGateArchive } from './historical-ci-gate.mjs';
 import { fingerprints, timingFile } from './ci-browser-timings.mjs';
 import { recordReleaseEvidence } from './verify-release-artifact.mjs';
 import { inspectCheckout, verifyIdentity } from './verify-ci-checkout-identity.mjs';
@@ -260,7 +261,9 @@ export async function run(mode, env = process.env, cwd = process.cwd()) {
     checkCurrentRefs(identity, cwd);
     const result = { complete: true, identity, ...binding, shard_counts: counts, artifacts: provenance };
     const durations = Object.assign({}, ...receipts.map(receipt => receipt.durations));
-    writeJson(join(directory, 'timings.json'), timingFile(identity, binding, durations, fingerprints('HEAD', cwd)));
+    const timing = timingFile(identity, binding, durations, fingerprints('HEAD', cwd));
+    writeJson(join(directory, 'historical-gate.json'), historicalGateArchive(plan, result, timing));
+    writeJson(join(directory, 'timings.json'), timing);
     if (role === 'prepare') {
       useBuild(buildDirectory, buildReceipt.identity, binding);
       const manifest = validate(site, identity.actual_checkout);

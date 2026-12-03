@@ -9,6 +9,7 @@ import { inspectCheckout, verifyIdentity } from './verify-ci-checkout-identity.m
 import { requiredSteps, coreCommands, assertSteps, assertNeeds, assertJobResults, assertShardReceipts, assertCurrentRefs, assertArtifactProvenance, run } from './verify-ci-integration.mjs';
 import { assertSelection, buildBinding, digest, fileFilters, partition, readPlan, shardCases, shards, validateReport } from './ci-browser-shards.mjs';
 import { fingerprints, scheduleCases, seedHistory, timingFile, acceptsTimingFile, trustedTimingRun } from './ci-browser-timings.mjs';
+import { acceptsArchivedTiming, checkHistoricalJobs, historicalGateArchive } from './historical-ci-gate.mjs';
 import { buildHash, files, validate, writeJson } from './release-artifact.mjs';
 
 function fixture(t) {
@@ -253,28 +254,71 @@ test('the gate rejects missing, stale, duplicate and foreign release/PR input ar
 
 test('timing history only consumes complete ancestor-run samples with exact source and attempt', t => {
   const { cwd, identity } = fixture(t);
+  const { inventory, schedule } = browserFixture(identity);
   identity.workflow.job = 'integration';
-  const source = fingerprints('HEAD', cwd);
   const date = '2026-12-03T11:00:00Z';
+  const now = Date.parse(date);
+  const source = fingerprints('HEAD', cwd);
   const run = { id: 234, run_attempt: 1, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success',
     event: 'pull_request', head_sha: identity.feature_head, repository: { full_name: identity.repository },
     head_repository: { full_name: identity.repository }, run_started_at: date, updated_at: date,
   };
-  const binding = { schema: 3, build: 'a'.repeat(64), plan: 'b'.repeat(64), inventory: 'c'.repeat(64) };
-  const sample = timingFile(identity, binding, { valid: 123 }, source, new Date(date));
+  const plan = { identity: { ...identity, workflow: { ...identity.workflow, job: 'build' } },
+    build: 'a'.repeat(64), inventory, schedule };
+  const binding = { schema: 3, build: plan.build, plan: digest(plan), inventory: digest(inventory.cases) };
+  const durations = Object.fromEntries(inventory.cases.map(test => [test.id, 123]));
+  const sample = timingFile(identity, binding, durations, source, new Date(date));
+  const accept = value => acceptsTimingFile(value, run, identity.repository, source, now, plan);
   assert.ok(trustedTimingRun(run, 'ci.yml', identity.repository, () => true));
   assert.ok(!trustedTimingRun(run, 'ci.yml', identity.repository, () => false));
   assert.ok(!trustedTimingRun({ ...run, conclusion: 'failure' }, 'ci.yml', identity.repository, () => true));
   assert.ok(!trustedTimingRun({ ...run, head_repository: {} }, 'ci.yml', identity.repository, () => true));
-  assert.ok(acceptsTimingFile(sample, run, identity.repository, source, Date.parse(date)));
+  assert.ok(accept(sample));
+  const archive = historicalGateArchive(plan, {}, sample);
+  assert.ok(acceptsArchivedTiming(archive, sample));
+  const modified = structuredClone(sample);
+  modified.durations[Object.keys(durations)[0]]++;
+  assert.ok(!acceptsArchivedTiming(archive, modified));
+  const [first, second] = Object.keys(durations);
   for (const change of [
     s => { s.origin.attempt = 2; }, s => { s.identity.run.id = '100'; }, s => { s.origin.head = 'f'.repeat(40); },
+    s => { s.origin.date = new Date(now - 31 * 86400_000).toISOString(); },
     s => { s.binding.inventory = 'invalid'; }, s => { s.identity.event.classification = 'release_probe'; },
-    s => { s.durations.valid = 999_999; }, s => { s.files.foreign = 'f'.repeat(40); },
+    s => { s.durations[first] = 999_999; }, s => { s.files.foreign = 'f'.repeat(40); },
+    s => { s.durations = { [first]: 123 }; },
+    s => { s.durations = { 'nonexistent-test-id': 1 }; },
+    s => { delete s.durations[second]; s.durations['nonexistent-test-id'] = 1; },
+    s => { s.binding.inventory = '0'.repeat(64); s.binding.build = '1'.repeat(64);
+      s.identity.expected_commit = '2'.repeat(40); s.identity.identity_check = 'failed'; },
+    s => { s.binding.plan = '0'.repeat(64); }, s => { s.binding.build = '0'.repeat(64); },
+    s => { s.identity.actual_checkout = s.identity.base; }, s => { s.identity.tree = '0'.repeat(40); },
+    s => { s.identity.identity_check = 'failed'; }, s => { s.identity.workflow.sha = s.identity.base; },
   ]) {
     const wrong = structuredClone(sample); change(wrong);
-    assert.ok(!acceptsTimingFile(wrong, run, identity.repository, source, Date.parse(date)));
+    assert.ok(!accept(wrong));
   }
+
+  const jobs = passingJobs(identity);
+  jobs.push({ id: 999, name: 'Tests, Typecheck, Build und Browser', run_id: run.id,
+    run_attempt: run.run_attempt, head_sha: run.head_sha, workflow_name: 'Feature CI', status: 'completed',
+    conclusion: 'success', steps: ['Vollständigkeit und aktuelle Prüfidentität bestätigen',
+      'Historischen Prüfplan und Pflichtabschluss sichern'].map(name => ({ name, status: 'completed', conclusion: 'success' })),
+  });
+  const counts = inventory.shardIds.map(group => group.length);
+  assert.doesNotThrow(() => checkHistoricalJobs(jobs, run, counts, true));
+  assert.throws(() => checkHistoricalJobs(jobs.slice(0, -1), run, counts, true), /historical job/);
+  assert.throws(() => checkHistoricalJobs(jobs, run, counts.slice(1), true), /shard job set/);
+  for (const change of [
+    job => { job.conclusion = 'failure'; }, job => { job.run_attempt++; },
+    job => { job.head_sha = identity.base; }, job => { job.steps[0].conclusion = 'skipped'; },
+    job => { job.steps.pop(); },
+  ]) {
+    const wrong = structuredClone(jobs); change(wrong.at(-1));
+    assert.throws(() => checkHistoricalJobs(wrong, run, counts, true));
+  }
+  const legacy = structuredClone(jobs);
+  legacy.at(-1).steps.pop();
+  assert.doesNotThrow(() => checkHistoricalJobs(legacy, run, counts, false));
 });
 
 test('full gate accepts bound build and all receipts and rejects independently corrupted evidence', async t => {
