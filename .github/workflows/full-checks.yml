@@ -147,7 +147,9 @@ jobs:
           persist-credentials: false
       - name: Checkout-Identität verpflichtend prüfen
         id: identity
-        run: node scripts/verify-ci-checkout-identity.mjs
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          node scripts/verify-ci-checkout-identity.mjs
       - name: Node.js einrichten
         id: node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0

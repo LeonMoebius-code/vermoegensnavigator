@@ -500,6 +500,8 @@ test('workflows keep the required context exclusive, unconditional and fail clos
   const browserJob = pipeline.split('\n  browser:\n')[1];
   const image = browserJob.match(/image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:([a-f0-9]{64})\n/);
   assert.equal(image?.[1], locked, 'Browser shards need the digest-pinned image for the locked Playwright version');
+  assert.ok(browserJob.includes('git config --global --add safe.directory "$GITHUB_WORKSPACE"\n' +
+    '          node scripts/verify-ci-checkout-identity.mjs'));
   assert.match(browserJob, /id: chromium\n        run: node scripts\/verify-ci-browser\.mjs/);
   assert.doesNotMatch(browserJob, /playwright install|apt-get|install-deps/);
   assert.match(full, /GOV05_NEEDS: \$\{\{ toJSON\(needs\) \}\}/);
