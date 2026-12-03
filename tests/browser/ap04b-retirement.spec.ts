@@ -33,6 +33,7 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   await entry(page);
   await button(page, "A3 Produktvergleich").click();
   await expect(page.getByRole("heading", { name: "Produkte für Ihre Altersvorsorge", exact: true })).toBeFocused();
+  await button(page, "Produkte direkt vergleichen").click();
   const cards = page.locator(".retirement-product-grid");
   const select = (name: string) => cards.getByRole("checkbox", { name: `${name} für Detailvergleich auswählen`, exact: true });
   await expect(cards.getByRole("article")).toHaveCount(6);
@@ -47,7 +48,7 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   await expect(page.getByRole("status").filter({ hasText: "von höchstens" })).toContainText("wurde nicht ausgewählt");
   await button(page, "Direktvergleich öffnen").click();
   const comparison = page.getByRole("region", { name: "Ihre Produkte im Vergleich" });
-  await expect(comparison.getByText(/Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
+  await expect(comparison.getByText(/Vergleichbare Effektivkosten offen/)).toBeVisible();
   await expect(comparison.getByText(/Produkte angekündigt/)).toBeVisible();
   await expect(comparison.getByText("Die Garantie gilt erst zum Auszahlbeginn. Der Vertragswert kann vorher schwanken.")).toBeVisible();
   await button(page, "A4 Kapitalentwicklung").click();
@@ -74,7 +75,7 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   await expect(metric(model(page), "Vollständiger Endwert im gewählten Modell")).toHaveText("300,00 €");
 
   await button(page, "A3 Produktvergleich").click();
-  await button(page, "Wünsche angeben").click();
+  await button(page, "Passendes Produkt finden").click();
   await page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" }).check();
   await button(page, "A4 Kapitalentwicklung").click();
   await noResult(page);
@@ -290,9 +291,10 @@ for (const change of ["product", "orientation"] as const) {
     await n1CapitalSetup(page);
     await button(page, "A3 Produktvergleich").click();
     if (change === "orientation") {
-      await button(page, "Wünsche angeben").click();
+      await button(page, "Passendes Produkt finden").click();
       await page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" }).check();
     } else {
+      await button(page, "Produkte direkt vergleichen").click();
       await page.getByTestId("product-basis").getByRole("checkbox").check();
     }
     await button(page, "A4 Kapitalentwicklung").click();
@@ -319,7 +321,7 @@ for (const change of ["product", "orientation"] as const) {
 test("R85-N1-N05/N08: same orientation preserves A4 until explicitly switching to B", async ({ page }) => {
   await a4(page);
   await button(page, "A3 Produktvergleich").click();
-  await button(page, "Wünsche angeben").click();
+  await button(page, "Passendes Produkt finden").click();
   const preferred = page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" });
   await preferred.check();
   await button(page, "A4 Kapitalentwicklung").click();

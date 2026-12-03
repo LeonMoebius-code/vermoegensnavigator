@@ -8507,3 +8507,45 @@ body[data-print-mode="customer"] .internal-only {
   .avd-annual-target { grid-template-columns: minmax(0,1fr); }
   .avd-workspace .avd-contribution-sheet .retirement-contribution-targets button { grid-template-columns: minmax(0,1fr); }
 }
+
+.avd-finder-entries, .avd-finder-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+  gap: 12px;
+}
+.avd-workspace .avd-finder-entries button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  min-height: 100px;
+  padding: 18px;
+  text-align: left;
+  border: 1px solid var(--avd-edge);
+  border-radius: 12px;
+  background: #f2f7fc;
+}
+.avd-workspace .avd-finder-entries button:hover { background: #e6f0fa; }
+.avd-finder-entries strong { font-size: 1.1rem; color: var(--navy); }
+.avd-finder-entries span:first-of-type { grid-row: 2; color: var(--avd-subtle); }
+.avd-finder-entries span[aria-hidden] { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.avd-finder-group { margin: 14px 0; }
+.avd-finder-results > article {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--avd-edge);
+  border-radius: 9px;
+  background: white;
+}
+.avd-finder-results :is(h4, p) { margin: 0 0 7px; }
+.avd-finder-results > article:has(input:checked) { background: #edf5fb; }
+.avd-workspace .avd-finder-required { margin-top: 9px; }
+.avd-manual-selection button { margin-inline-start: 10px; }
+.avd-product-group {
+  margin: 0;
+  padding: 5px 16px;
+  background: #f1f5f9;
+  color: var(--navy);
+  font-size: .79rem;
+  font-weight: 700;
+}
+.avd-finder-handoff { margin-block: 4px 10px; }

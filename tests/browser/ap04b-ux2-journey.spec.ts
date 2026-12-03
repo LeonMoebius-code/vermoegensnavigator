@@ -56,12 +56,12 @@ for (const width of [375, 768, 1280]) test(`UX01/03/04/06–13/24/26/33/34/37–
   await noOverflow(page);
   await capture(page, info, `03-Beitrag-${width}`);
   await button(page, "Weiter zum Produktvergleich").click();
-  await button(page, "Wünsche angeben").click();
+  await button(page, "Passendes Produkt finden").click();
   await expect(page.locator(".retirement-product-question fieldset")).toHaveCount(1);
   await capture(page, info, `04-Produktfrage-${width}`);
   await button(page, "Weiter").click();
   await button(page, "Weiter").click();
-  await button(page, "Produkte anzeigen").click();
+  await button(page, "Alle Produkte ansehen").click();
   const cards = page.locator(".retirement-product-grid");
   await expect(cards.getByRole("article")).toHaveCount(6);
   await capture(page, info, `05-Produktkarten-${width}`);

@@ -103,6 +103,7 @@ test("R88-F02 FT-07/08/09: A1 orientation, A2 child scope and available targets"
 test("R88-F03 X03/X13: A3 and A4 share one profile and stress does not change M1", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A3");
+  await retirementButton(page, "Produkte direkt vergleichen").click();
   await useAdvisorView(page);
   await page.getByTestId("product-basis").getByRole("checkbox").check();
   const profileDetails = page.getByText("Artificial product 1 · Artificial tariff 1", { exact: true });
@@ -232,6 +233,7 @@ test("R88-N3: an open pre-window child reversal blocks new A4 documents but pres
 test("AVD A4: Crashmarker setzt den gemeinsamen Ereignismonat und hält Nullstress sichtbar", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A3");
+  await retirementButton(page, "Produkte direkt vergleichen").click();
   await page.getByTestId("product-basis").getByRole("checkbox").check();
   await page.getByText("Artificial product 1 · Artificial tariff 1", { exact: true }).click();
   await retirementInput(page, "Modellprofil").selectOption("0");
@@ -964,6 +966,7 @@ test("R90-N8: a single contract can use the A2 monthly draft only with a null ca
 test("AVD A3: synthetic tariff confirmation stays bound to its date and survives a view switch", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A3");
+  await retirementButton(page, "Produkte direkt vergleichen").click();
   const check = page.getByText("Tarifmerkmal prüfen", { exact: true });
   const selected = page.getByTestId("product-basis").getByRole("checkbox");
   await useAdvisorView(page);
@@ -990,5 +993,5 @@ test("AVD A3: synthetic tariff confirmation stays bound to its date and survives
   await expect(confirmation).not.toBeChecked();
   await confirmation.check();
   await expect(requirement.getByRole("listitem")).toHaveText("Artificial tariff 1 · Tarifmerkmal offen · Bankweg offen");
-  await expect(page.getByText(/Tarifkosten noch nicht öffentlich bekannt/)).toBeVisible();
+  await expect(page.getByText(/Vergleichbare Effektivkosten offen/)).toBeVisible();
 });
