@@ -52,13 +52,21 @@ export function termChecks(product: Product, context: FinderContext, hasPreferen
   const rule = product.termRule;
   if (!rule) return checks;
 
-  if (firstYearContribution !== undefined) {
-    if (rule.annualMaximumCents !== undefined && firstYearContribution > rule.annualMaximumCents) {
-      add("Tariflicher Höchstbeitrag", "absent", "Die geplanten Eigenbeiträge überschreiten den tariflichen Jahreshöchstbeitrag.");
-    }
-    if (rule.firstYearMinimumCents !== undefined && firstYearContribution < rule.firstYearMinimumCents) {
+  const validContribution = typeof firstYearContribution === "number"
+    && Number.isSafeInteger(firstYearContribution) && firstYearContribution >= 0;
+  if (rule.firstYearMinimumCents !== undefined) {
+    if (!validContribution && hasPreference) {
+      add("Tariflicher Mindestbeitrag", "unknown", "Der Eigenbeitrag für das erste Beitragsjahr ist offen.");
+    } else if (validContribution && firstYearContribution < rule.firstYearMinimumCents) {
       add("Tariflicher Mindestbeitrag", fullContributionYear ? "absent" : "conditional",
         "Den Mindestbeitrag anhand der eindeutig zugeordneten Eigenbeiträge des Beitragsjahrs prüfen.");
+    }
+  }
+  if (rule.annualMaximumCents !== undefined) {
+    if (!validContribution && hasPreference) {
+      add("Tariflicher Höchstbeitrag", "unknown", "Der Eigenbeitrag für das erste Beitragsjahr ist offen.");
+    } else if (validContribution && firstYearContribution > rule.annualMaximumCents) {
+      add("Tariflicher Höchstbeitrag", "absent", "Die geplanten Eigenbeiträge überschreiten den tariflichen Jahreshöchstbeitrag.");
     }
   }
 

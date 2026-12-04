@@ -7,9 +7,8 @@ import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId
   type Comparison, type NewScenario, type OldDraft, type OldField, type OldPreview, type NewPreview } from "./old-riester-adapter";
 import { emptyRiesterJourney, RiesterJourney } from "./riester-journey";
 import { RetirementProducts, type ProductFinderStep } from "./retirement-products";
-import { emptyProductCriteria, nextProductSelection, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
+import { emptyProductCriteria, finderProducts, nextProductSelection, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
 import { finderTiming } from "./product-finder-timing";
-import { finderProducts } from "./product-finder-catalog";
 import { criteriaSummary, evaluateFinder, fitLabels, nextProductCriteria, suggestedProducts } from "./product-finder";
 import { RetirementCapital, type CapitalView } from "./retirement-capital";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, runCustomerCapital, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";

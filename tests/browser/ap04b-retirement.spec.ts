@@ -52,8 +52,8 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   const costs = comparison.locator(".retirement-product-row").filter({
     has: page.getByRole("heading", { name: "Effektivkosten p. a.", exact: true }),
   });
-  await expect(costs.getByText("Nicht verfügbar", { exact: true })).toHaveCount(2);
-  await expect(costs.getByText("Ca. 0,65 %", { exact: true })).toBeVisible();
+  await expect(costs.getByText(/Modellwert/)).toHaveCount(3);
+  await expect(costs.getByText("0,65 % · Modellwert", { exact: true })).toBeVisible();
   await expect(comparison.getByText(/Produktmerkmale vorläufig/)).toBeVisible();
   await expect(comparison.getByText("Zum Auszahlbeginn", { exact: true })).toBeVisible();
   const guaranteeRow = comparison.locator(".retirement-product-row").filter({ has: page.getByRole("heading", { name: "Beitragsgarantie", exact: true }) });

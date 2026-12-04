@@ -53,8 +53,8 @@ test("AP03B-01/09/10/12/17/18: six source-dated products, separate bank status, 
 
   const market = page.locator(".avd-market-status");
   await expect(market.getByText(/Produktmerkmale vorläufig.*Verfügbarkeit und Vertriebsfreigabe bei der Bank sind offen/)).toBeVisible();
-  await expect(grid.locator(".avd-cost-status").filter({ hasText: "Nicht verfügbar" })).toHaveCount(5);
-  await expect(card(page, "basis")).toContainText("Ca. 0,65 %");
+  await expect(grid.locator(".avd-cost-status").filter({ hasText: "Modellwert" })).toHaveCount(6);
+  await expect(card(page, "basis")).toContainText("0,65 % · Modellwert");
   await expect(card(page, "ruv-standard")).toContainText("Gesetzlicher Kostendeckel: 1 % p. a.");
   await expect(market.locator("time")).toHaveAttribute("datetime", "2026-12-04");
   await market.getByText("Quellen", { exact: true }).click();
@@ -72,13 +72,13 @@ test("AP03B-01/09/10/12/17/18: six source-dated products, separate bank status, 
     const domain = id.startsWith("ruv-") ? /https:\/\/www\.ruv\.de\// : /https:\/\/www\.union-investment\.de\//;
     for (const link of await product.getByRole("link").all()) await expect(link).toHaveAttribute("href", domain);
   }
-  await expect(card(page, "ruv-standard")).toContainText(/zwei vorgegebene[n]? ETFs/i);
+  await expect(card(page, "ruv-standard")).toContainText(/zwei passive ETFs/i);
 
-  await expect(card(page, "ruv-individuell")).toContainText("Elf aktive und passive ETFs");
+  await expect(card(page, "ruv-individuell")).toContainText("Elf ETFs (drei aktiv, acht passiv)");
   await expect(card(page, "ruv-individuell")).toContainText("Komfortportfolio");
-  await expect(card(page, "ruv-individuell")).toContainText("ISINs, TER und Gewichte der Komfortportfolios: Nicht verfügbar");
+  await expect(card(page, "ruv-individuell")).toContainText(/tarifbezogene Zuordnung konkreter ETF-Anteilklassen.*nicht freigegeben/);
   await expect(card(page, "ruv-garantie-80")).toContainText("Sicherungsvermögen");
-  await expect(card(page, "ruv-garantie-80")).toContainText("ETF-Teil");
+  await expect(card(page, "ruv-garantie-80")).toContainText("Fondsanteil");
   await expect(grid).not.toContainText(/\bTarifkennung\s*[:–-]\s*[A-Z]{2,5}\b|\b[A-Z]{2}[A-Z0-9]{10}\b|\b0\s*%\s*(?:Effektivkosten|Kosten)/);
   await expect(grid.getByRole("combobox")).toHaveCount(0);
   await expect(grid.getByRole("spinbutton")).toHaveCount(0);
@@ -131,7 +131,7 @@ test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three colu
   await expect(card(page, "garantie")).toContainText("100 % der eingezahlten Beiträge und Zulagen");
   await expect(card(page, "ruv-garantie-80")).toContainText("80 % der eingezahlten Beiträge und Zulagen");
   await expect(card(page, "ruv-garantie-80")).toContainText("Zum Auszahlbeginn");
-  await expect(card(page, "ruv-garantie-80")).toContainText("jederzeitiger 80-%-Depotboden ist nicht zugesagt");
+  await expect(card(page, "ruv-garantie-80")).toContainText("Der Vertragswert kann während der Laufzeit schwanken.");
 
   await select(page, "pro").check();
   await expect(button(page, "Direktvergleich öffnen")).toBeDisabled();
@@ -142,7 +142,7 @@ test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three colu
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "pro")).toContainText("Beitragsgarantie (Muss) · Nein");
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "pro")).toContainText("Auszahlung (Muss) · Nein");
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-individuell")).toContainText("Anlagegestaltung (Wunsch) · Ja");
-  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-individuell")).toContainText("Auszahlung (Muss) · Offen");
+  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-individuell")).toContainText("Auszahlung (Muss) · Ja");
   await expect(cell(page, "Lebenslange Rente", "pro")).toContainText("Nein");
   await expect(cell(page, "Lebenslange Rente", "ruv-individuell")).toContainText("Ja");
 
@@ -159,8 +159,8 @@ test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three colu
   await button(page, "Direktvergleich öffnen").click();
   await expect(headings()).toHaveText([productNames.pro, productNames["ruv-individuell"], productNames["ruv-garantie-80"]]);
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Beitragsgarantie (Muss) · Ja");
-  await expect(cell(page, "Freie ETF-Auswahl", "ruv-garantie-80")).toContainText("Tarifabhängig");
-  await expect(cell(page, "Mindestvertragslaufzeit", "ruv-garantie-80")).toContainText("Nicht verfügbar");
+  await expect(cell(page, "Freie ETF-Auswahl", "ruv-garantie-80")).toContainText("Ja");
+  await expect(cell(page, "Mindestvertragslaufzeit", "ruv-garantie-80")).toContainText("Mindestens zwei Jahre.");
   await comparison(page).getByRole("button", { name: "UniVorsorge Pro abwählen" }).click();
   await expect(comparison(page).getByRole("heading", { level: 2 })).toBeFocused();
   await expect(headings()).toHaveCount(2);
@@ -183,7 +183,7 @@ test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three colu
   await expect(page.locator(".retirement-product-grid").getByRole("heading")).toHaveText(Object.values(productNames));
   await button(page, "Direktvergleich öffnen").click();
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Beitragsgarantie (Muss) · Nein");
-  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Anlagegestaltung (Wunsch) · Offen");
+  await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Anlagegestaltung (Wunsch) · Ja");
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "basis")).toContainText("Auszahlung (Wunsch) · Ja");
 });
 
@@ -264,13 +264,13 @@ for (const [preference, heading, status, value, kind] of [
     }
     await button(page, "Direktvergleich öffnen").click();
     await expect(row(page, "Lebenslange Rente").locator(".avd-compare-common")).toHaveCount(1);
-    await expect(row(page, "Lebenslange Rente")).toContainText("ein separater Anbieterwechsel");
+    await expect(row(page, "Lebenslange Rente")).toContainText("Ein separater Anbieterwechsel");
     await expect(row(page, "Auszahlplan").getByText("Ja, fondsgebunden", { exact: false })).toHaveCount(1);
     for (const id of unionIds) {
       const payoutDetails = comparison(page).getByText(`Details und Quellen · ${productNames[id]}`, { exact: true });
       await payoutDetails.click();
       const payouts = payoutDetails.locator("..");
-      await expect(payouts).toContainText("ein separater Anbieterwechsel und dessen Bedingungen vor Auszahlbeginn zu klären");
+      await expect(payouts).toContainText("Ein separater Anbieterwechsel vor dem Auszahlbeginn ist gesondert zu prüfen");
       await payouts.getByText("Herstellerquellen", { exact: true }).click();
       await expect(payouts.getByRole("link", { name: "Herstellerquelle zur Auszahlung" })).toHaveAttribute("href", /wie-funktioniert-die-auszahlung-aus-dem-altersvorsorgedepot$/);
       await expect(cell(page, "Abgleich mit Ihren Wünschen", id)).toContainText(`Auszahlung (${kind}) · ${status}`);
@@ -278,9 +278,9 @@ for (const [preference, heading, status, value, kind] of [
   });
 }
 
-for (const [preference, status, value, kind] of [
-  ["Lebenslange Rente", "Passt laut Ankündigung", "annuity", "Muss"],
-  ["Fondsauszahlplan", "Noch zu prüfen", "payoutPlan", "Wunsch"],
+for (const [preference, value, kind] of [
+  ["Lebenslange Rente", "annuity", "Muss"],
+  ["Fondsauszahlplan", "payoutPlan", "Wunsch"],
 ] as const) {
   test(`R85-N1-F06/F07/F08: R+V payout evidence and match for ${preference}`, async ({ page }) => {
     await openFinder(page);
@@ -289,23 +289,22 @@ for (const [preference, status, value, kind] of [
     if (value === "payoutPlan") await fundPlan(page).check();
     await matrixFromFinder(page, true);
     for (const id of ruvIds) {
-      await expect(card(page, id)).toContainText("Auszahlplan oder lebenslange Rente");
-      await expect(card(page, id)).not.toContainText("Fondsauszahlplan");
+      await expect(card(page, id)).toContainText("Fondsauszahlplan oder lebenslange Rente");
       await select(page, id).check();
     }
     await button(page, "Direktvergleich öffnen").click();
     await expect(row(page, "Lebenslange Rente").locator(".avd-compare-common")).toHaveCount(1);
     await expect(row(page, "Auszahlplan").locator(".avd-compare-common")).toHaveCount(1);
-    await expect(row(page, "Auszahlplan")).toContainText("Anlagemechanik im Auszahlplan: Nicht verfügbar");
-    await expect(cell(page, "Anlageaufteilung", "ruv-standard")).toContainText("Startgewichte offen");
+    await expect(row(page, "Auszahlplan")).toContainText("Fondsgebundener Auszahlplan zum Beginn wählbar");
+    await expect(cell(page, "Anlageaufteilung", "ruv-standard")).toContainText("zwei vorgegebene ETFs");
     for (const id of ruvIds) {
       const payoutDetails = comparison(page).getByText(`Details und Quellen · ${productNames[id]}`, { exact: true });
       await payoutDetails.click();
       const payouts = payoutDetails.locator("..");
-      await expect(payouts).toContainText("Anlagemechanik im Auszahlplan: Nicht verfügbar");
+      await expect(payouts).toContainText("Fondsgebundener Auszahlplan zum Beginn wählbar");
       await payouts.getByText("Herstellerquellen", { exact: true }).click();
       await expect(payouts.getByRole("link", { name: "Herstellerquelle zur Auszahlung" })).toHaveAttribute("href", "https://www.ruv.de/altersvorsorge/private-rentenversicherung/altersvorsorgedepot");
-      await expect(cell(page, "Abgleich mit Ihren Wünschen", id)).toContainText(`Auszahlung (${kind}) · ${status === "Noch zu prüfen" ? "Offen" : "Ja"}`);
+      await expect(cell(page, "Abgleich mit Ihren Wünschen", id)).toContainText(`Auszahlung (${kind}) · Ja`);
     }
   });
 }

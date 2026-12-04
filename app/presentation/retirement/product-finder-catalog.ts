@@ -1,22 +1,17 @@
 import { AvdError } from "../../domain/retirement/avd-data";
 import type { ModelCatalog } from "../../domain/retirement/model-catalog";
-import { productChannelAllowed } from "../../domain/retirement/premium-products";
-import type { PremiumWorkspace } from "./premium-product-configuration";
-import { products, type FeatureStatus, type Product } from "./product-finder-data";
+import type { PremiumProductPath } from "./premium-product-configuration";
+import type { FeatureStatus, Product } from "./product-finder-data";
 
 const prefix = "A3.";
 const statuses: readonly FeatureStatus[] = ["supported", "conditional", "absent", "unknown", "unavailable"];
 const descriptions = ["investment", "managementApproach", "etfSelection", "design", "allocation", "management",
   "switches", "fundDetails", "risk", "minimumTerm", "earliestPayout", "payoutTerm", "costDetails"] as const;
 
-/** The trusted host supplies the workspace before rendering. Only its current
- * product and tariff records may enrich the A3 screen. No export input is created. */
-export function finderProducts(workspace: PremiumWorkspace | null, catalog: ModelCatalog | null): readonly Product[] {
-  if (!workspace?.rights.screen.allowed || !catalog
-    || workspace.scope === "public" && !productChannelAllowed(catalog, "display")) return products;
-
-  return products.map(base => {
-    const paths = workspace.paths.filter(path => path.selection === base.id);
+/** Resolve only current, scoped product and tariff records from an already authorised catalog. */
+export function projectFinderProducts(baseline: readonly Product[], catalog: ModelCatalog, modelPaths: readonly PremiumProductPath[] = []): readonly Product[] {
+  return baseline.map(base => {
+    const paths = modelPaths.filter(path => path.selection === base.id);
     const [path] = paths;
     if (path && paths.some(item => item.product.product.hash !== path.product.product.hash
       || item.product.tariff.hash !== path.product.tariff.hash)) return base;
@@ -32,9 +27,8 @@ export function finderProducts(workspace: PremiumWorkspace | null, catalog: Mode
       if (!tariff || tariff.data.product.hash !== product.hash) return base;
       const refs = new Map([...product.data.features, ...tariff.data.accessRules].map(ref => [ref.hash, ref]));
       const records = [...refs.values()].map(ref => catalog.get(ref, "A3 parameter"))
-        .filter(record => record.data.name.startsWith(prefix)
-          && (record.data.tariffId === null || record.data.tariffId === tariff.id));
-      if (!records.length) return base;
+        .filter(record => record.data.tariffId === null || record.data.tariffId === tariff.id);
+      if (!records.some(record => record.data.name.startsWith(prefix))) return base;
       const param = (name: string) => {
         const matches = records.filter(record => record.data.name === prefix + name);
         return matches.length === 1 ? matches[0].data : undefined;
@@ -59,6 +53,24 @@ export function finderProducts(workspace: PremiumWorkspace | null, catalog: Mode
       const maximum = number("annualMaximum", "eur");
       const annualCost = number("plannedCost", "annual_ratio");
       const costQualifier = string("costQualifier");
+      const workingCost = records.find(({ data }) => data.name === "Effektivkosten K1"
+        && data.value.class === "A" && data.unit === "annual_ratio")?.data.value.value;
+      const percent = new Intl.NumberFormat("de-DE", { style: "percent", minimumFractionDigits: 2 });
+      const guarantee = product.data.guarantee;
+      const rate = guarantee.kind === "contribution_guarantee"
+        ? catalog.get(guarantee.rate, "A3 guarantee").data.value.value : null;
+      const target = records.find(({ data }) => data.name === "Wertsicherungsziel")?.data.value.value;
+      const protection = rate === .8 || rate === 1 ? {
+        kind: "guarantee", level: rate === .8 ? 80 : 100,
+        basis: percent.format(rate).replace(",00", "") + " der eingezahlten Beiträge und Zulagen"
+          + (guarantee.kind === "contribution_guarantee" && guarantee.basis === "own_grants_and_extra" ? " sowie Zuzahlungen" : ""),
+        date: "Beginn der Auszahlphase",
+        commitment: "Stichtagsgarantie laut Ankündigung. Der Vertragswert kann während der Laufzeit schwanken.",
+      } as const : typeof target === "number" ? {
+        kind: "target", rate: target, basis: percent.format(target).replace(",00", "") + " des Kapitals zu Beginn der Stabilisierungsphase",
+        date: "Ziel für das Ende der Ansparphase",
+        commitment: "Wertsicherungsziel ohne Beitragsgarantie. Der Zielwert kann unterschritten werden.",
+      } as const : base.protection;
       const scope = string("scope");
       const payoutDetails = string("payoutPlan");
       const annuityDetails = string("annuity");
@@ -73,13 +85,15 @@ export function finderProducts(workspace: PremiumWorkspace | null, catalog: Mode
         && data.value.class === "B" && typeof data.value.value === "string"
         ? [{ label: data.name.slice("A3.Detail.".length), value: data.value.value }] : []);
       return {
-        ...base, ...text,
+        ...base, ...text, name: product.data.name, protection,
         weight: status("weight", base.weight), etf: status("etf", base.etf), model: status("model", base.model),
         stabilization: status("stabilization", base.stabilization),
         canSkipStabilization: status("canSkipStabilization", base.canSkipStabilization),
         etfScope: scope === "fund" || scope === "whole" ? scope : base.etfScope,
-        cost: annualCost === undefined || !costQualifier ? base.cost
-          : costQualifier + " " + new Intl.NumberFormat("de-DE", { style: "percent", minimumFractionDigits: 2 }).format(annualCost),
+        cost: typeof workingCost === "number" ? percent.format(workingCost) + " · Modellwert" : base.cost,
+        costNote: string("costNote") ?? base.costNote,
+        costDetails: [annualCost !== undefined && costQualifier ? "Herstellerangabe: " + costQualifier.toLowerCase() + " " + percent.format(annualCost) + " p. a." : null,
+          string("costDetails") ?? base.costDetails].filter(Boolean).join(" ") || undefined,
         plan: payoutDetails ? { kind: tariff.data.payouts.includes("fund_plan") ? "fund" : base.plan.kind,
           status: toPayout[status("payoutPlanStatus", "unknown")], description: payoutDetails } : base.plan,
         annuity: annuityDetails ? { status: toPayout[status("annuityStatus", "unknown")], description: annuityDetails } : base.annuity,

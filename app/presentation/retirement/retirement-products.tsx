@@ -27,7 +27,7 @@ function Guarantee({ product }: { product: Product }) {
 
 function ProtectionTarget({ product }: { product: Product }) {
   if (product.protection.kind !== "target") return <>Kein separates Ziel ausgewiesen</>;
-  return <><strong>80 % Wertsicherungsziel</strong><small>{product.protection.basis}. Zielwert kann unterschritten werden.</small></>;
+  return <><strong>{new Intl.NumberFormat("de-DE", { style: "percent" }).format(product.protection.rate)} Wertsicherungsziel</strong><small>{product.protection.basis}. Zielwert kann unterschritten werden.</small></>;
 }
 
 function PayoutSummary({ product }: { product: Product }) {
@@ -127,7 +127,7 @@ const comparisonRows: readonly {
     {product.etfScope === "fund" && <small>Nur im ETF-Anteil</small>}</> },
   { title: "Freie ETF-Auswahl", content: ({ product }) => <>{featureLabels[product.etf]}
     {product.etfSelection && <small>{product.etfSelection}</small>}
-    {product.etfScope === "fund" && <small>Nur im ETF-Anteil. Umfang offen.</small>}</> },
+    {product.etfScope === "fund" && <small>Nur im ETF-Anteil.</small>}</> },
   { title: "Anlageaufteilung", content: ({ product }) => product.allocation },
   { title: "Beitragsgarantie", sharedFacts: ["no_announced_contribution_guarantee"], content: ({ product }) => <>
     <Guarantee product={product} />
