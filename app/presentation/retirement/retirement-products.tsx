@@ -1,183 +1,178 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  comparisonLimit, deathBenefit, featureLabels, payoutLabels, preferenceMatches, productFinderSourceDate,
-  productPayoutSource, productQuestions, products, productSources, sharedComparisonFacts, type SharedComparisonFact, type FinderContext, type ProductCriteria, type ProductId, type ProductQuestionKey,
+  comparisonLimit, deathBenefit, emptyProductCriteria, productFinderSourceDate, productPayoutSource, productQuestions,
+  products, productSources, sharedComparisonFacts, type SharedComparisonFact, type FinderContext, type Product,
+  type ProductCriteria, type ProductId, type ProductQuestionKey,
 } from "./product-finder-data";
+import { criteriaSummary, effectiveProductCriteria, evaluateFinder, finderQuestions, fitLabels, type Candidate } from "./product-finder";
 
-import { criteriaSummary, effectiveProductCriteria, evaluateFinder, finderQuestions, suggestedProducts } from "./product-finder";
+export type ProductFinderStep = "entry" | "finder" | "cards" | "comparison";
+const featureLabels = { supported: "Ja", absent: "Nein", conditional: "Tarifabhängig", unknown: "Offen" };
+const payoutLabels = { public: "Ja", absent: "Nein", conditional: "Tarifabhängig", open: "Offen" };
+const criterionLabels = { requirement: "Muss", wish: "Wunsch", term: "Produktvoraussetzung" };
+const unavailableCosts = "Noch nicht verfügbar";
 
-type Product = typeof products[number];
-export type ProductFinderStep = ProductQuestionKey | "entry" | "cards" | "comparison" | "results";
+function Guarantee({ product }: { product: Product }) {
+  const protection = product.protection;
+  if (protection.kind === "open") return <>Offen</>;
+  if (protection.kind !== "guarantee") return <>Keine Beitragsgarantie</>;
+  return <><strong>{protection.basis}</strong><small>Zum Auszahlbeginn</small></>;
+}
 
-function Payouts({ product }: { product: Product }) {
-  const source = productPayoutSource(product);
-  return <>
-    <ul className="retirement-product-facts">
-      <li><strong>Lebenslange Rente: {payoutLabels[product.annuity.status]}.</strong> {product.annuity.description}</li>
-      <li><strong>{product.plan.kind === "fund" ? "Fondsauszahlplan" : "Auszahlplan"}: {payoutLabels[product.plan.status]}.</strong> {product.plan.description}</li>
-    </ul>
-    <a href={source.url}>Herstellerquelle zur Auszahlung</a>
+function ProtectionTarget({ product }: { product: Product }) {
+  if (product.protection.kind !== "target") return <>Kein separates Ziel ausgewiesen</>;
+  return <><strong>80 % Wertsicherungsziel</strong><small>{product.protection.basis}. Zielwert kann unterschritten werden.</small></>;
+}
+
+function PayoutSummary({ product }: { product: Product }) {
+  const plan = product.plan.kind === "fund" ? "Fondsauszahlplan" : "Auszahlplan";
+  if (product.plan.status !== "public" || !["public", "absent"].includes(product.annuity.status)) {
+    return <>{plan} · {payoutLabels[product.plan.status]}<small>Lebenslange Rente · {payoutLabels[product.annuity.status]}</small></>;
+  }
+  return <>{plan}
+    {product.annuity.status === "public" && <> oder lebenslange Rente</>}
+    {product.annuity.status === "absent" && <small>Keine lebenslange Rente</small>}
   </>;
 }
 
-function Preferences({ product, answers }: { product: Product; answers: ProductCriteria }) {
-  const matches = preferenceMatches(product, answers);
-  const rows = [
-    ["Schutz", matches.protection],
-    ["Anlage", matches.investment],
-    ["Auszahlung", matches.payout],
-    ["Stabilisierung", matches.stabilization],
-  ] as const;
-  const unionCombinationMissing = answers.payout === "both" && product.annuity.status === "absent" && product.plan.kind === "fund";
-  return <ul className="retirement-product-facts">
-    {rows.map(([label, match]) => match && <li key={label}>{label}: <strong>{featureLabels[match]}</strong>
-      {label === "Auszahlung" && unionCombinationMissing && <>. Union sieht hier nur den Fondsauszahlplan vor.</>}
+function PreferenceChecks({ candidate }: { candidate: Candidate }) {
+  const checks = candidate.criteria.filter(check => check.kind !== "term" || check.status !== "supported");
+  if (!checks.length) return <p>Ohne konkrete Präferenz</p>;
+  return <ul className="avd-match-checks">
+    {checks.map(check => <li key={check.label}>
+      <strong>{check.label} ({criterionLabels[check.kind]}) · {featureLabels[check.status]}</strong>
+      {check.status !== "supported" && <small>{check.detail}</small>}
     </li>)}
   </ul>;
 }
 
-function ProtectionSummary({ product }: { product: Product }) {
-  const protection = product.protection;
-  if (protection.kind === "none") return <>Keine Beitragsgarantie angekündigt</>;
-  if (protection.kind === "target") return <><strong>80 % Wertsicherungsziel</strong><small>Vom Kapital zu Beginn der Stabilisierungsphase. Keine Beitragsgarantie.</small></>;
-  if (protection.kind === "guarantee") return <><strong>{protection.basis}</strong><small>Garantie zum Auszahlbeginn angekündigt.</small></>;
-  return <>Schutz noch offen</>;
-}
-
-function PayoutSummary({ product }: { product: Product }) {
-  const annuity = product.annuity.status;
-  const plan = product.plan.kind === "fund" ? "Fondsauszahlplan" : "Auszahlplan";
-  if (product.plan.status === "public" && annuity === "public") {
-    return <><span>Lebenslange Rente oder {plan}</span><small>Beide angekündigt</small></>;
-  }
-  if (product.plan.status === "public" && annuity === "absent") {
-    return <><span>{plan}</span><small>Angekündigt · keine lebenslange Rente</small></>;
-  }
-  return <><span>{plan}</span><small>{payoutLabels[product.plan.status]}</small><small>Lebenslange Rente: {payoutLabels[annuity]}</small></>;
-}
-
-function ProductDetails({ product, answers, advisor, hasWishes }: {
-  product: Product; answers: ProductCriteria; advisor: boolean; hasWishes: boolean;
-}) {
-  const { basis, date, commitment } = product.protection;
+function ProductDetails({ product, advisor }: { product: Product; advisor: boolean }) {
+  const payoutSource = productPayoutSource(product);
   return <div className="avd-product-detail-body">
     <dl>
-      <div><dt>Anlage</dt><dd>{product.investment}</dd></div>
-      <div><dt>Gestaltung</dt><dd>{product.design}</dd></div>
-      <div><dt>Schutz zum Ablauf</dt><dd>{commitment} Bezugsgröße: {basis}. Zeitpunkt: {date}.</dd></div>
-      <div><dt>Vorteil</dt><dd>{product.benefit}</dd></div>
-      <div><dt>Risiko</dt><dd>{product.risk}</dd></div>
-      <div><dt>Auszahlung</dt><dd><Payouts product={product} /></dd></div>
-      {productDetailRows.map(([label, field]) => <div key={field}><dt>{label}</dt><dd>{product[field]}</dd></div>)}
       <div><dt>Anlagebausteine</dt><dd>{product.fundDetails}</dd></div>
-      <div><dt>Todesfall</dt><dd>{deathBenefit(product)}</dd></div>
-      {hasWishes && <div><dt>Ihre Wünsche</dt><dd><Preferences product={product} answers={answers} /></dd></div>}
+      <div><dt>Todesfall und Vererbbarkeit</dt><dd>{deathBenefit(product)}</dd></div>
+      <div><dt>Risiko und Tarifbesonderheiten</dt><dd>{product.risk}</dd></div>
+      <div><dt>Mindestvertragslaufzeit</dt><dd>{product.minimumTerm}</dd></div>
+      <div><dt>Auszahlungsbedingungen</dt><dd>{product.annuity.description} {product.plan.description}</dd></div>
+      {product.protection.kind === "guarantee" && <div><dt>Garantiestichtag</dt><dd>{product.protection.commitment}</dd></div>}
     </dl>
-    <div hidden={!advisor}>
-      <details className="retirement-help">
-        <summary>Fachliche Anlagedetails und Kostenstatus</summary>
-        <p>Endgültige Tarif- und Zertifizierungsunterlagen vor der Beratung prüfen. Vergleichbare Effektivkosten sind für diese Ansicht offen.</p>
-      </details>
-    </div>
-    <ul className="retirement-product-facts">
-      {productSources(product).map(source => <li key={source.url}><a href={source.url}>{source.label}</a></li>)}
-    </ul>
+    {advisor && <details className="retirement-help">
+      <summary>Fachliche Anlagedetails und Kostenstatus</summary>
+      <p>Endgültige Tarif- und Zertifizierungsunterlagen vor der Beratung prüfen. Vergleichbare Effektivkosten sind für diese Ansicht offen.</p>
+    </details>}
+    <details className="retirement-help">
+      <summary>Herstellerquellen</summary>
+      <ul className="retirement-product-facts">
+        {productSources(product).map(source => <li key={source.url}><a href={source.url}>{source.label}</a></li>)}
+        <li><a href={payoutSource.url}>Herstellerquelle zur Auszahlung</a></li>
+      </ul>
+    </details>
   </div>;
 }
 
-function ProductCard({ product, answers, advisor, hasWishes, checked, countId, toggle }: {
-  product: Product; answers: ProductCriteria; advisor: boolean; hasWishes: boolean; checked: boolean; countId: string; toggle: () => void;
+function FitLabel({ candidate }: { candidate: Candidate }) {
+  const hasEvidence = candidate.criteria.some(check => check.kind !== "term" && check.status === "supported");
+  return <span className="avd-fit-label" data-fit={candidate.fit}>
+    {candidate.fit === "partial" && hasEvidence ? "Teilweise passend" : fitLabels[candidate.fit]}
+  </span>;
+}
+
+function ProductCard({ candidate, advisor, checked, countId, showFit, toggle }: {
+  candidate: Candidate; advisor: boolean; checked: boolean; countId: string; showFit: boolean; toggle: () => void;
 }) {
+  const { product } = candidate;
   return <article className="retirement-product avd-product-row" data-testid={`product-${product.id}`}>
-    <div className="avd-product-identity"><p>{product.provider}</p><h3>{product.name}</h3></div>
-    <div className="avd-product-fact"><span>Anlage</span><div><strong>{product.investment}</strong><small>{product.design}</small></div></div>
-    <div className="avd-product-fact"><span>Schutz zum Ablauf</span><div><ProtectionSummary product={product} /></div></div>
+    <div className="avd-product-identity"><p>{product.provider}</p><h3>{product.name}</h3>
+      {showFit && <FitLabel candidate={candidate} />}
+    </div>
+    <div className="avd-product-fact"><span>Anlage &amp; Gestaltung</span><div><strong>{product.investment}</strong><small>{product.design}</small></div></div>
+    <div className="avd-product-fact"><span>Beitragsgarantie &amp; Wertsicherung</span><div>
+      <Guarantee product={product} />
+      {product.protection.kind === "target" && <div className="avd-value-target"><ProtectionTarget product={product} /></div>}
+    </div></div>
     <div className="avd-product-fact"><span>Auszahlung</span><div><PayoutSummary product={product} /></div></div>
+    <div className="avd-product-fact avd-cost-status"><span>Effektivkosten p. a.</span><div>{unavailableCosts}</div></div>
     <div className="avd-product-pick">
       <label className="retirement-checkbox">
         <input type="checkbox" checked={checked} aria-describedby={countId} onChange={toggle}
-          aria-label={product.name + " für Detailvergleich auswählen"} />Vergleichen
+          aria-label={`${product.name} auswählen`} />{checked ? "Ausgewählt" : "Produkt auswählen"}
       </label>
     </div>
+    {showFit && candidate.criteria.length > 0 && <details className="retirement-help avd-product-match">
+      <summary>Wunschabgleich</summary><PreferenceChecks candidate={candidate} />
+    </details>}
     <details className="retirement-help avd-product-detail">
       <summary aria-label={`Details und Quellen zu ${product.name}`}>Details</summary>
-      <ProductDetails product={product} answers={answers} advisor={advisor} hasWishes={hasWishes} />
+      <ProductDetails product={product} advisor={advisor} />
     </details>
   </article>;
 }
 
-function CompareProtection({ product }: { product: Product }) {
-  return <>
-    <ProtectionSummary product={product} />
-    {product.protection.kind === "target" && <small>Ziel zum Ende der Ansparphase. Der Wert kann unterschritten werden.</small>}
-    {product.protection.kind === "guarantee" && <small>{product.protection.level === 80
-      ? "Die Garantie gilt erst zum Auszahlbeginn. Der Vertragswert kann vorher schwanken."
-      : "Die endgültigen Vertragsbedingungen entscheiden."}</small>}
-  </>;
-}
-
-function ComparePayout({ product }: { product: Product }) {
-  return <>
-    <PayoutSummary product={product} />
-    {product.plan.kind === "fund" && product.annuity.status === "absent" && <small>Keine Übertragung an einen Versicherer zum Auszahlbeginn innerhalb des Produkts.</small>}
-    {product.plan.kind === "generic" && <small>Rentenhöhe offen. Ein Fondsauszahlplan ist nicht bestätigt.</small>}
-  </>;
-}
-
-const productDetailRows = [
-  ["Anlageaufteilung", "allocation"],
-  ["Ablaufmanagement", "management"],
-  ["Umschichtungen", "switches"],
-  ["Mindestvertragslaufzeit", "minimumTerm"],
-  ["Auszahlungsdauer", "payoutTerm"],
-] as const;
-
 const comparisonRows: readonly {
   title: string; sharedFacts?: readonly SharedComparisonFact[]; wishesOnly?: boolean;
-  content: (product: Product, answers: ProductCriteria) => ReactNode;
+  content: (candidate: Candidate) => ReactNode;
 }[] = [
-  { title: "Anlage und ETF-Auswahl", content: product => <>
-    <strong>{product.investment}</strong><small>{product.design}</small>
-    <small>Eigene ETF-Auswahl: {product.etf === "supported" ? "Angekündigt" : featureLabels[product.etf]}</small>
+  { title: "Anlage & Gestaltung", content: ({ product }) => <>{product.investment}<small>{product.design}</small></> },
+  { title: "Managementansatz", content: ({ product }) => product.managementApproach ?? "Offen" },
+  { title: "Eigene Gewichtung", content: ({ product }) => <>{featureLabels[product.weight]}
+    {product.etfScope === "fund" && <small>Nur im ETF-Anteil</small>}</> },
+  { title: "Freie ETF-Auswahl", content: ({ product }) => <>{featureLabels[product.etf]}
+    {product.etfSelection && <small>{product.etfSelection}</small>}
+    {product.etfScope === "fund" && <small>Nur im ETF-Anteil. Umfang offen.</small>}</> },
+  { title: "Anlageaufteilung", content: ({ product }) => product.allocation },
+  { title: "Beitragsgarantie", sharedFacts: ["no_announced_contribution_guarantee"], content: ({ product }) => <>
+    <Guarantee product={product} />
+    {product.protection.kind === "guarantee" && <small>{product.protection.commitment}</small>}
   </> },
-  { title: "Schutz zum Ablauf", sharedFacts: ["no_announced_contribution_guarantee"], content: product => <CompareProtection product={product} /> },
-  { title: "Auszahlungsarten", sharedFacts: ["union_fund_payout_without_annuity", "ruv_annuity_or_payout_plan"],
-    content: product => <ComparePayout product={product} /> },
-  { title: "Vorteile und Risiken", content: product => <><p><strong>Vorteil</strong> {product.benefit}</p><p><strong>Risiko</strong> {product.risk}</p></> },
-  ...productDetailRows.map(([title, field]) => ({ title, content: (product: Product) => product[field] })),
-  { title: "Abgleich mit Ihren Wünschen", wishesOnly: true, content: (product, answers) => <Preferences product={product} answers={answers} /> },
+  { title: "Wertsicherungsziel", content: ({ product }) => <ProtectionTarget product={product} /> },
+  { title: "Effektivkosten p. a.", content: () => unavailableCosts },
+  { title: "Ablaufmanagement", content: ({ product }) => product.management },
+  { title: "Umschichtungen", content: ({ product }) => product.switches },
+  { title: "Lebenslange Rente", sharedFacts: ["union_fund_payout_without_annuity", "ruv_annuity_or_payout_plan"],
+    content: ({ product }) => <>{payoutLabels[product.annuity.status]}<small>{product.annuity.description}</small></> },
+  { title: "Auszahlplan", sharedFacts: ["union_fund_payout_without_annuity", "ruv_annuity_or_payout_plan"],
+    content: ({ product }) => <>{product.plan.kind === "fund" && product.plan.status === "public" ? "Ja, fondsgebunden" : payoutLabels[product.plan.status]}
+      <small>{product.plan.description}</small></> },
+  { title: "Auszahlungsdauer", content: ({ product }) => product.payoutTerm },
+  { title: "Mindestvertragslaufzeit", content: ({ product }) => product.minimumTerm },
+  { title: "Frühester Auszahlungstermin", content: ({ product }) => product.earliestPayout },
+  { title: "Abgleich mit Ihren Wünschen", wishesOnly: true, content: candidate => <>
+    <FitLabel candidate={candidate} /><PreferenceChecks candidate={candidate} />
+  </> },
 ];
 
-const manufacturerSources = [...new Map(products.flatMap(product => [...productSources(product), productPayoutSource(product)])
-  .map(source => [source.url, source])).values()];
+const manufacturerSources = [...new Map(
+  products.flatMap(product => [...productSources(product), productPayoutSource(product)])
+    .map(source => [source.url, source])
+).values()];
 
 function MarketStatus() {
-  return <div className="avd-market-status">
-    <strong>Herstellerangaben geprüft am <time dateTime={productFinderSourceDate}>{productFinderSourceDate.split("-").reverse().join(".")}</time></strong>
-    <span>Produkte angekündigt · Verfügbarkeit bei der Bank offen · Vergleichbare Effektivkosten offen</span>
+  return <footer className="avd-market-status">
+    <strong>Herstellerstand <time dateTime={productFinderSourceDate}>{productFinderSourceDate.split("-").reverse().join(".")}</time></strong>
+    <span>Produktmerkmale vorläufig. Verfügbarkeit und Vertriebsfreigabe bei der Bank sind offen. Die Auswahl dient der Orientierung.</span>
     <details className="retirement-help">
       <summary>Quellen</summary>
       <ul className="retirement-product-facts">
         {manufacturerSources.map(source => <li key={source.url}><a href={source.url}>{source.label}</a></li>)}
       </ul>
     </details>
-  </div>;
+  </footer>;
 }
 
-function ProductComparison({ selected, answers, advisor, hasWishes, toggle }: {
-  selected: readonly Product[]; answers: ProductCriteria; advisor: boolean; hasWishes: boolean; toggle: (product: Product) => void;
+function ProductComparison({ selected, advisor, showFit, toggle }: {
+  selected: readonly Candidate[]; advisor: boolean; showFit: boolean; toggle: (product: Product) => void;
 }) {
   const [differences, setDifferences] = useState(false);
-  const sharedFacts = sharedComparisonFacts(selected);
-  const rows = comparisonRows.filter(row => !row.wishesOnly || hasWishes).map(row => ({
+  const sharedFacts = sharedComparisonFacts(selected.map(({ product }) => product));
+  const rows = comparisonRows.filter(row => !row.wishesOnly || showFit).map(row => ({
     ...row, shared: row.sharedFacts?.some(fact => sharedFacts.includes(fact)),
   }));
   return <div className="retirement-product-matrix avd-direct-compare" data-columns={selected.length}>
-    <MarketStatus />
     {selected.length >= 2 && <label className="retirement-checkbox avd-difference-toggle"><input type="checkbox" checked={differences}
-      onChange={e => setDifferences(e.target.checked)} />Nur Unterschiede anzeigen</label>}
+      onChange={event => setDifferences(event.target.checked)} />Nur Unterschiede anzeigen</label>}
     {selected.length > 0 && <ul className="retirement-product-columns retirement-product-selection" aria-label="Gewählte Alternativen">
-      {selected.map(product => <li key={product.id}>
+      {selected.map(({ product }) => <li key={product.id}>
         <strong>{product.name}</strong>
         <button aria-label={`${product.name} abwählen`} onClick={() => toggle(product)}>Abwählen</button>
       </li>)}
@@ -185,46 +180,112 @@ function ProductComparison({ selected, answers, advisor, hasWishes, toggle }: {
     {selected.length >= 2 && <>
       {rows.filter(row => !differences || !row.shared).map(row => <section key={row.title} className="retirement-product-row">
         <h3>{row.title}</h3>
-        {row.shared ? <div className="avd-compare-common">{row.content(selected[0], answers)}</div>
+        {row.shared ? <div className="avd-compare-common">{row.content(selected[0])}</div>
           : <dl className="retirement-product-columns">
-            {selected.map(product => <div key={product.id}>
-              <dt>{product.name}</dt><dd>{row.content(product, answers)}</dd>
+            {selected.map(candidate => <div key={candidate.product.id}>
+              <dt>{candidate.product.name}</dt><dd>{row.content(candidate)}</dd>
             </div>)}
           </dl>}
       </section>)}
-      {differences && sharedFacts.length > 0 && <div className="avd-shared-facts">
-        <h3>Das haben die Produkte gemeinsam</h3>
-        <ul>{rows.filter(row => row.shared).map(row => <li key={row.title}>{row.content(selected[0], answers)}</li>)}</ul>
-      </div>}
+      {differences && sharedFacts.length > 0 && <details className="avd-shared-facts retirement-help">
+        <summary>Gemeinsame Merkmale ansehen</summary>
+        <ul>{rows.filter(row => row.shared).map(row => <li key={row.title}><strong>{row.title}</strong> {row.content(selected[0])}</li>)}</ul>
+      </details>}
       <div className="retirement-product-columns avd-compare-sources">
-        {selected.map(product => <details className="retirement-help" key={product.id}>
-          <summary>Details und Quellen · {product.name}</summary>
-          <ProductDetails product={product} answers={answers} advisor={advisor} hasWishes={hasWishes} />
+        {selected.map(candidate => <details className="retirement-help" key={candidate.product.id}>
+          <summary>Details und Quellen · {candidate.product.name}</summary>
+          <ProductDetails product={candidate.product} advisor={advisor} />
         </details>)}
       </div>
     </>}
   </div>;
 }
 
-type FinderResult = ReturnType<typeof evaluateFinder>;
-const criterionLabels = { requirement: "Muss", wish: "Wunsch", term: "Produktvoraussetzung" } as const;
+const questionHelp: Record<ProductQuestionKey, (answers: ProductCriteria) => string> = {
+  protection: ({ protection }) => protection === "exclude" ? "Produkte mit Beitragsgarantie werden ausgeschlossen."
+    : protection === "atLeast80" || protection === "full"
+      ? "Die Garantie gilt für Beiträge und Zulagen zum Auszahlbeginn. Das Vertragsvermögen kann vorher schwanken."
+      : "Eine Beitragsgarantie schützt Beiträge und Zulagen zu einem vereinbarten Stichtag.",
+  investment: ({ investment }) => investment === "weight" ? "Sie legen die Anteile der vorgegebenen Bausteine fest."
+    : investment === "etf" ? "Sie stellen die Anlage aus mehreren verfügbaren ETFs zusammen."
+    : "Sie können eine fertige Strategie nutzen oder die Anlage selbst gestalten.",
+  payout: ({ payout }) => payout === "compare" ? "Rente und Auszahlplan dürfen aus unterschiedlichen Produkten stammen. Der Vergleichswunsch allein löst keine Vorauswahl aus."
+    : payout === "annuity" ? "Ein Produkt ohne lebenslange Rente erfüllt diese Voraussetzung nicht."
+    : payout === "payoutPlan" || payout === "plan" ? "Eine Verrentung ist freiwillig. Der Plan wird als Wunsch abgeglichen."
+    : payout === "bothOptions" || payout === "bothFund" ? "Die Wahl zwischen Rente und Auszahlplan muss innerhalb desselben Produkts möglich sein."
+    : payout === "both" ? "Sie wünschen sich eine lebenslange Rente und einen Fondsauszahlplan im selben Produkt."
+    : "Eine Rente läuft lebenslang. Ein Auszahlplan zahlt Guthaben über einen begrenzten Zeitraum aus.",
+  scope: () => "Bei Produkten mit Sicherungsvermögen kann die eigene Gestaltung auf den Fondsanteil begrenzt sein.",
+  stabilization: () => "Ein Lebenszyklusmodell kann die Aktienquote vor der Auszahlung senken. Ein Wertsicherungsziel kann unterschritten werden. Eine Beitragsgarantie gilt zum Stichtag.",
+};
 
-function FinderGroup({ title, candidates, selected, toggle, countId, collapsed = false }: {
-  title: string; candidates: FinderResult["main"]; selected: readonly ProductId[];
-  toggle: (product: Product) => void; countId: string; collapsed?: boolean;
+function FinderInputs({ answers, keys, change }: {
+  answers: ProductCriteria; keys: readonly ProductQuestionKey[]; change: (answers: ProductCriteria) => void;
 }) {
-  if (!candidates.length) return null;
-  const content = <div className="avd-finder-results">{candidates.map(({ product, criteria }) => <article key={product.id}>
-    <h4>{product.name}</h4>
-    <p>{product.benefit}</p>
-    {criteria.length > 0 && <ul className="retirement-product-facts">{criteria.map(({ label, detail, status, kind }) =>
-      <li key={label}><strong>{label} ({criterionLabels[kind]}) · {featureLabels[status]}:</strong> {detail}</li>)}</ul>}
-    <p><strong>Einschränkung:</strong> {product.risk}</p>
-    <label className="retirement-checkbox"><input type="checkbox" checked={selected.includes(product.id)}
-      aria-describedby={countId} aria-label={`${product.name} übernehmen`} onChange={() => toggle(product)} />Übernehmen</label>
-  </article>)}</div>;
-  return collapsed ? <details className="retirement-help avd-finder-group"><summary>{title} ({candidates.length})</summary>{content}</details>
-    : <section className="avd-finder-group"><h3>{title}</h3>{content}</section>;
+  const prefix = useId();
+  return <div className="avd-finder-inputs">
+    <h3>Ihre Wünsche</h3>
+    {keys.map(key => {
+      const question = productQuestions.find(item => item.key === key)!;
+      const id = `${prefix}-${key}`;
+      const value = answers[key];
+      const choice = value === "none" ? "open" : value === "plan" ? "payoutPlan"
+        : value === "bothFund" ? "bothOptions" : value || "open";
+      const secondary = key === "payout" && (choice === "payoutPlan" || choice === "bothOptions");
+      return <div className="avd-finder-field" key={key} data-follow-up={key === "scope" || undefined}>
+        <label htmlFor={id}>{question.title}</label>
+        <select id={id} value={choice} aria-describedby={`${id}-help`}
+          onChange={event => change({ ...answers, [key]: event.target.value === "open" ? "" : event.target.value })}>
+          {question.options.filter(([option]) => option === "both" ? value === "both" : !["none", "plan", "bothFund"].includes(option))
+            .map(([option, label]) => <option key={option} value={option}>{label}</option>)}
+        </select>
+        <small id={`${id}-help`}>{questionHelp[key](answers)}</small>
+        {key === "investment" && value && value !== "open" && <label className="retirement-checkbox avd-finder-required">
+          <input type="checkbox" checked={answers.investmentRequired}
+            onChange={event => change({ ...answers, investmentRequired: event.target.checked })} />
+          Diese Anlagegestaltung ist Voraussetzung
+        </label>}
+        {secondary && <label className="retirement-checkbox avd-finder-required">
+          <input type="checkbox" checked={value === "plan" || value === "bothFund"}
+            onChange={event => change({ ...answers, payout: event.target.checked
+              ? choice === "bothOptions" ? "bothFund" : "plan" : choice })} />
+          Der Auszahlplan {choice === "bothOptions" ? "muss" : "soll"} fondsgebunden sein
+        </label>}
+      </div>;
+    })}
+    <button className="secondary" onClick={() => change(emptyProductCriteria)}>Wünsche zurücksetzen</button>
+  </div>;
+}
+
+type FinderResult = ReturnType<typeof evaluateFinder>;
+
+function FinderSummary({ result, answers, openMatrix }: {
+  result: FinderResult; answers: ProductCriteria; openMatrix: () => void;
+}) {
+  const partial = result.alternatives.filter(candidate => candidate.fit === "partial"
+    && candidate.criteria.some(check => check.kind !== "term" && check.status === "supported"));
+  const highlights = result.main.length ? result.main : partial;
+  const remainingPartials = result.alternatives.filter(candidate => candidate.fit === "partial" && !highlights.includes(candidate)).length;
+  return <aside className="avd-finder-summary" aria-label="Produktauswertung">
+    <h3>Produktauswertung</h3>
+    <div aria-live="polite" aria-atomic="true">
+      <p className="avd-finder-outcome">{result.main.length ? `${result.main.length} vollständig passend`
+        : result.hasPreference ? "Keine vollständige Übereinstimmung" : "Ohne konkrete Präferenz"}</p>
+      {!result.hasPreference && <p>{answers.payout === "compare"
+        ? "Die Übersicht zeigt lebenslange Rente und Auszahlplan je Produkt."
+        : "Wählen Sie, was Ihnen wichtig ist. Sie können auch direkt alle sechs Produkte ansehen."}</p>}
+      {highlights.length > 0 && <ul className="avd-finder-highlights">
+        {highlights.map(candidate => <li key={candidate.product.id}><strong>{candidate.product.name}</strong><FitLabel candidate={candidate} /></li>)}
+      </ul>}
+      {result.main.length > comparisonLimit && <p>Wählen Sie bis zu drei der gleichwertigen Treffer selbst aus.</p>}
+      {(result.review.length > 0 || result.unfit.length > 0 || remainingPartials > 0) && <p className="avd-finder-totals">
+        {remainingPartials > 0 && <span>{remainingPartials} mit Wunschabweichung</span>}
+        {result.review.length > 0 && <span>{result.review.length} zu prüfen</span>}
+        {result.unfit.length > 0 && <span>{result.unfit.length} mit nicht erfüllter Voraussetzung</span>}
+      </p>}
+    </div>
+    <button className="primary" onClick={openMatrix}>Zur Produktübersicht <span aria-hidden="true">→</span></button>
+  </aside>;
 }
 
 export function RetirementProducts({ selected, toggleSelection, answers, changeAnswers, context, step, navigate, advisor,
@@ -238,8 +299,8 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
   navigate: (step: ProductFinderStep) => void;
   advisor: boolean;
   configuration: ReactNode;
-  selectionMode: "untouched" | "automatic" | "manual";
-  applySuggestion: (replaceManual?: boolean) => void;
+  selectionMode: "automatic" | "manual";
+  applySuggestion: () => void;
   back: () => void;
   next: () => void;
 }) {
@@ -247,14 +308,13 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
   const heading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
   const [refused, setRefused] = useState("");
-  const question = productQuestions.find(item => item.key === step);
   const questionKeys = finderQuestions(answers, context);
-  const currentQuestion = questionKeys.indexOf(step as ProductQuestionKey);
   const retainedAnswers = effectiveProductCriteria(answers, context);
+  const result = evaluateFinder(retainedAnswers, context);
   const countId = `${prefix}-count`;
-  const selectedProducts = products.filter(product => selected.includes(product.id));
-  const summary = criteriaSummary(retainedAnswers);
-  const hasWishes = summary.length > 0;
+  const selectedProducts = result.candidates.filter(({ product }) => selected.includes(product.id));
+  const summary = criteriaSummary(retainedAnswers, questionKeys, true);
+  const finderUsed = result.hasPreference || retainedAnswers.payout === "compare";
   useEffect(() => {
     if (moveFocus.current) {
       heading.current?.focus();
@@ -268,11 +328,6 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
     navigate(target);
   }
 
-  function showResults() {
-    applySuggestion();
-    move("results");
-  }
-
   function toggle(product: Product) {
     if (!toggleSelection(product.id)) {
       setRefused(`${product.name} wurde nicht ausgewählt. Wählen Sie zuerst ein anderes Produkt ab.`);
@@ -282,113 +337,81 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
     setRefused("");
   }
 
-  const countText = selected.length < 2
-    ? (step === "comparison" ? "Zur Produktauswahl und mindestens zwei Produkte wählen." : "Wählen Sie zwei oder drei Produkte für den Direktvergleich.")
-    : `${selected.length} von höchstens ${comparisonLimit} Produkten ausgewählt.`;
-  const result = evaluateFinder(answers, context);
-  const proposed = suggestedProducts(result);
-  const groups = { selected, toggle, countId };
+  const countText = selected.length === 0 ? "0 Produkte ausgewählt."
+    : selected.length === 1 ? "Ein Produkt ausgewählt." : `${selected.length} von höchstens ${comparisonLimit} Produkten ausgewählt.`;
+  const titles = { entry: "Wie möchten Sie starten?", finder: "Passendes Produkt finden",
+    cards: "Sechs Produkte im Überblick", comparison: "Ihre Produkte im Vergleich" };
 
-  return <div className="retirement-products">
-    {step === "entry" ? <section aria-labelledby={`${prefix}-entry`}>
-      <h2 ref={heading} tabIndex={-1} id={`${prefix}-entry`}>Wie möchten Sie starten?</h2>
-      <div className="avd-finder-entries">
-        <button aria-label="Passendes Produkt finden" onClick={() => move("protection")}><strong>Passendes Produkt finden</strong><span>Wünsche angeben und begründete Vorschläge erhalten</span><span aria-hidden="true">→</span></button>
-        <button aria-label="Produkte direkt vergleichen" onClick={() => move("cards")}><strong>Produkte direkt vergleichen</strong><span>Alle sechs Produkte ansehen und selbst auswählen</span><span aria-hidden="true">→</span></button>
+  return <div className="retirement-products avd-a3">
+    <section aria-labelledby={`${prefix}-products`}>
+      <div className="avd-product-header">
+        <h2 ref={heading} tabIndex={-1} id={`${prefix}-products`}>{titles[step]}</h2>
+        {step !== "entry" && <div className="retirement-product-actions">
+          {step === "comparison" && <button onClick={() => move("cards")}>Zurück zur Produktauswahl</button>}
+          {step === "cards" && <button onClick={() => move("finder")}>{finderUsed ? "Wünsche ändern" : "Passendes Produkt finden"}</button>}
+          <button onClick={() => move("entry")}>A3-Einstieg</button>
+        </div>}
       </div>
-      <MarketStatus />
-      <div className="retirement-product-actions">
-        <button onClick={back}>Zurück zu Sparen & Förderung</button>
-        <button onClick={next}>Weiter zur Kapitalentwicklung</button>
-      </div>
-    </section> : question ? <section className="panel retirement-product-question">
-      <h2 ref={heading} tabIndex={-1} id={`${prefix}-question`}>{question.title}</h2>
-      <fieldset aria-labelledby={`${prefix}-question`}>
-        {question.options.map(([value, label]) => <label key={value} className="retirement-checkbox">
-          <input type="radio" name={`${prefix}-${question.key}`} value={value} checked={answers[question.key] === value}
-            onChange={() => changeAnswers({ ...answers, [question.key]: value })} />
-          {label}
-        </label>)}
-      </fieldset>
-      {question.key === "investment" && answers.investment && answers.investment !== "open" && <label className="retirement-checkbox avd-finder-required">
-        <input type="checkbox" checked={answers.investmentRequired}
-          onChange={event => changeAnswers({ ...answers, investmentRequired: event.target.checked })} />
-        Diese Anlagegestaltung ist Voraussetzung
-      </label>}
-      {question.key === "scope" && <p className="avd-note">Wenn der Umfang offen bleibt, kann auch ein gestaltbarer Fondsanteil berücksichtigt werden.</p>}
-      {question.key === "stabilization" && <p className="avd-note">Hier geht es um eine Senkung des Anlagerisikos vor der Auszahlung, etwa durch ein Lebenszyklusmodell.</p>}
-      <div className="retirement-product-actions">
-        <button onClick={() => move(questionKeys[currentQuestion - 1] ?? "entry")}>Zurück</button>
-        {currentQuestion >= 0 && questionKeys[currentQuestion + 1]
-          ? <button className="primary" onClick={() => move(questionKeys[currentQuestion + 1])}>Weiter</button>
-          : <button className="primary" onClick={showResults}>Ergebnis anzeigen</button>}
-        <button className="secondary" onClick={() => move("cards")}>Alle Produkte ansehen</button>
-      </div>
-    </section> : <>
-      <section aria-labelledby={`${prefix}-products`}>
-        <div className="avd-product-header">
-          <h2 ref={heading} tabIndex={-1} id={`${prefix}-products`}>{step === "comparison" ? "Ihre Produkte im Vergleich"
-            : step === "results" ? "Ergebnis der Produktfindung" : "Sechs Produkte im Überblick"}</h2>
-          <div className="retirement-product-actions">
-            {step === "comparison" ? <button onClick={() => move("cards")}>Zurück zur Produktauswahl</button> : <>
-              <button onClick={() => move("protection")}>{hasWishes ? "Wünsche ändern" : "Passendes Produkt finden"}</button>
-              {step === "results" && <button onClick={() => move("cards")}>Alle sechs Produkte ansehen</button>}
-              {step === "cards" && (hasWishes || selectionMode === "automatic") && <button onClick={showResults}>Finder-Ergebnis</button>}
-            </>}
-            <button onClick={() => move("entry")}>A3-Einstieg</button>
-          </div>
-        </div>
+      {step === "entry" ? <div className="avd-finder-entries">
+        <button aria-label="Passendes Produkt finden" onClick={() => move("finder")}>
+          <strong>Passendes Produkt finden</strong><span>Ihre Wünsche eingeben und sofort sehen, welche Produkte dazu passen.</span>
+          <b>Finder öffnen <span aria-hidden="true">→</span></b>
+        </button>
+        <button aria-label="Produkte vergleichen" onClick={() => move("cards")}>
+          <strong>Produkte vergleichen</strong><span>Alle sechs Produkte im Überblick und bis zu drei im Direktvergleich.</span>
+          <b>Produktübersicht öffnen <span aria-hidden="true">→</span></b>
+        </button>
+      </div> : <>
+        {step === "finder" ? <div className="avd-finder-layout">
+          <FinderInputs answers={retainedAnswers} keys={questionKeys} change={changeAnswers} />
+          <FinderSummary result={result} answers={retainedAnswers} openMatrix={() => move("cards")} />
+        </div> : finderUsed && <details className="retirement-help avd-product-wishes">
+          <summary>Ihre Wünsche</summary>
+          <ul className="retirement-product-facts">{summary.map(label => <li key={label}>{label}</li>)}</ul>
+          <button onClick={() => move("finder")}>Wünsche direkt ändern</button>
+        </details>}
+        {context.firstYearContribution !== undefined && context.firstYearContribution < 12000 && <p className="avd-note">
+          Die geplanten Eigenbeiträge im ersten Beitragsjahr liegen unter 120 €. R+V nennt diesen jährlichen Mindestbetrag.
+        </p>}
+        {selectionMode === "manual" && <div className="avd-manual-selection">
+          <span>Manuelle Auswahl{selected.length > 0 && ". Ihre Auswahl bleibt bei Änderungen erhalten."}</span>
+          <button onClick={applySuggestion}>Zur automatischen Auswahl</button>
+          {selectedProducts.some(candidate => !["full", "orientation"].includes(candidate.fit)) &&
+            <ul className="retirement-product-facts">{selectedProducts.filter(candidate => !["full", "orientation"].includes(candidate.fit))
+              .map(candidate => <li key={candidate.product.id}>{candidate.product.name} · <FitLabel candidate={candidate} /></li>)}</ul>}
+        </div>}
         <div className="avd-product-command">
-          {step !== "comparison" && hasWishes && <details className="retirement-help avd-product-wishes">
-            <summary>Ihre Wünsche</summary><ul className="retirement-product-facts">
-              {summary.map(label => <li key={label}>{label}</li>)}
-            </ul>
-          </details>}
           <div className="retirement-product-toolbar">
-            <p id={countId} role="status" aria-atomic="true">{selected.length === 1 && "Ein Produkt ausgewählt. "}{countText}{refused && ` ${refused}`}</p>
-            {step !== "comparison" && <button className="primary" disabled={selected.length < 2} aria-describedby={countId}
-              onClick={() => move("comparison")}>Direktvergleich öffnen</button>}
-            {step === "results" && selected.length > 0 && <button className="primary" onClick={next}>Weiter zur Kapitalentwicklung</button>}
+            <p id={countId} role="status" aria-atomic="true">{countText}
+              {selectionMode === "automatic" && selected.length > 0 && " Automatisch vorausgewählt."}
+              {refused && ` ${refused}`}
+            </p>
+            {step !== "comparison" && <button className={step === "cards" ? "primary" : "secondary"}
+              disabled={selected.length < 2} aria-describedby={countId} onClick={() => move("comparison")}>Direktvergleich öffnen</button>}
           </div>
         </div>
-        {step === "comparison" ? <ProductComparison selected={selectedProducts} answers={retainedAnswers} advisor={advisor} hasWishes={hasWishes} toggle={toggle} />
-          : step === "results" ? <>
-            <MarketStatus />
-            <p className="avd-note">Qualitative Orientierung anhand der Herstellerankündigungen. Für eine Anlageempfehlung sind Geeignetheit und endgültige Tarifbedingungen separat zu prüfen.</p>
-            {context.firstYearContribution !== undefined && context.firstYearContribution < 12000 && <p className="avd-note">
-              Die geplanten Eigenbeiträge im ersten Beitragsjahr liegen unter 120 €. R+V nennt diesen jährlichen Mindestbetrag. Prüfen Sie diesen Punkt bei R+V-Alternativen.
-            </p>}
-            {result.hasCriteria && result.main.length === 0 && <p className="avd-note">
-              Kein belegter Haupttreffer für diese Kombination. Prüfen Sie die offenen Merkmale oder passen Sie Ihre Wünsche an.
-            </p>}
-            {!result.hasCriteria && <p className="avd-note">Ohne Auswahlkriterien stehen die Produkte gleichwertig zur Orientierung.</p>}
-            {result.main.length > comparisonLimit && <p className="avd-note">Mehr als drei passende Produkte. Wählen Sie selbst bis zu drei zur Übernahme aus.</p>}
-            {selectionMode === "manual" && <p className="avd-note avd-manual-selection">Ihre manuelle Auswahl bleibt bestehen. Prüfen Sie sie anhand des aktuellen Ergebnisses.
-              {proposed.length > 0 && <button onClick={() => applySuggestion(true)}>Vorschlag übernehmen</button>}
-            </p>}
-            {selectionMode === "automatic" && proposed.length > 0 && <p className="avd-note">Die vorgeschlagene Auswahl ist vorausgewählt und kann geändert werden.</p>}
-            <FinderGroup title={result.main.length > 1 ? "Passende Alternativen" : "Passendes Produkt"} candidates={result.main} {...groups} />
-            <FinderGroup title={result.hasCriteria ? "Weitere Alternativen" : "Produkte im Überblick"} candidates={result.alternatives} {...groups} collapsed={result.main.length > 0} />
-            <FinderGroup title="Prüfbedürftige Alternativen" candidates={result.review} {...groups} />
-            <FinderGroup title="Muss-Kriterien oder Produktvoraussetzungen nicht erfüllt" candidates={result.unfit} {...groups} collapsed />
-          </> : <div className="avd-product-sheet">
-            <MarketStatus />
-            <div className="avd-product-column-headings" aria-hidden="true"><span>Produkt</span><span>Anlage & Gestaltung</span><span>Schutz zum Ablauf</span><span>Auszahlung</span><span>Auswahl</span></div>
-            <div className="retirement-product-grid avd-product-overview">
-              {[...new Set(products.map(product => product.group))].map(group => <section key={group} aria-label={group}>
-                <p className="avd-product-group">{group}</p>
-                {products.filter(product => product.group === group).map(product => <ProductCard key={product.id}
-                  product={product} answers={retainedAnswers} advisor={advisor} hasWishes={hasWishes}
-                  checked={selected.includes(product.id)} countId={countId} toggle={() => toggle(product)} />)}
-              </section>)}
-            </div>
-          </div>}
-        {configuration}
-        <div className="retirement-product-actions">
-          {step === "cards" && <button onClick={back}>Zurück zu Sparen & Förderung</button>}
-          {(step !== "results" || selected.length === 0) && <button className="primary" onClick={next}>Weiter zur Kapitalentwicklung</button>}
-        </div>
-      </section>
-    </>}
+        {step === "comparison" && <ProductComparison selected={selectedProducts} advisor={advisor} showFit={result.hasCriteria} toggle={toggle} />}
+        {step === "cards" && <div className="avd-product-sheet">
+          <div className="avd-product-column-headings" aria-hidden="true">
+            <span>Produkt</span><span>Anlage &amp; Gestaltung</span><span>Beitragsgarantie &amp; Wertsicherung</span>
+            <span>Auszahlung</span><span>Effektivkosten p. a.</span><span>Auswahl</span>
+          </div>
+          <div className="retirement-product-grid avd-product-overview">
+            {[...new Set(result.candidates.map(({ product }) => product.group))].map(group => <section key={group} aria-label={group}>
+              <p className="avd-product-group">{group}</p>
+              {result.candidates.filter(({ product }) => product.group === group).map(candidate => <ProductCard key={candidate.product.id}
+                candidate={candidate} advisor={advisor} showFit={result.hasCriteria}
+                checked={selected.includes(candidate.product.id)} countId={countId} toggle={() => toggle(candidate.product)} />)}
+            </section>)}
+          </div>
+        </div>}
+        {(step === "cards" || step === "comparison") && configuration}
+        <MarketStatus />
+      </>}
+      <div className="retirement-product-actions avd-a3-footer">
+        {(step === "entry" || step === "cards") && <button onClick={back}>Zurück zu Sparen &amp; Förderung</button>}
+        <button className={step === "entry" ? "secondary" : "primary"} onClick={next}>Weiter zur Kapitalentwicklung</button>
+      </div>
+    </section>
   </div>;
 }

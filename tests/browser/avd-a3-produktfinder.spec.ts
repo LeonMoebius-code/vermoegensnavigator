@@ -4,7 +4,7 @@ import { emptyProductCriteria, products, sharedComparisonFacts, type ProductCrit
 import { evaluateFinder, finderQuestions, suggestedProducts } from "../../app/presentation/retirement/product-finder";
 
 const ids = (entries: ReturnType<typeof evaluateFinder>["main"]) => entries.map(({ product }) => product.id);
-const choice = (page: Page, name: string) => page.getByRole("radio", { name, exact: true });
+const choose = (page: Page, criterion: string, value: string) => page.getByLabel(criterion, { exact: true }).selectOption(value);
 const press = (page: Page, name: string) => retirementButton(page, name).click();
 
 async function openA3(page: Page) {
@@ -16,7 +16,7 @@ async function openA3(page: Page) {
 
 test("AVD-A3-F01: hard criteria, wishes, unknown evidence, equality and timeline", () => {
   const criteria = (input: Partial<ProductCriteria>) => ({ ...emptyProductCriteria, ...input });
-  const result = (input: Partial<ProductCriteria>) => evaluateFinder(criteria(input), {});
+  const result = (input: Partial<ProductCriteria>) => evaluateFinder(criteria(input), { start: "2027-01", payout: "2032-01" });
   const scoped = { protection: "atLeast80", payout: "annuity", investment: "etf", investmentRequired: true, scope: "fund" } as const;
   expect(ids(result(scoped).main)).toEqual([]);
   expect(ids(result(scoped).review)).toEqual(["ruv-garantie-80"]);
@@ -35,7 +35,7 @@ test("AVD-A3-F01: hard criteria, wishes, unknown evidence, equality and timeline
   expect(ids(result({ stabilization: "yes" }).main)).toEqual(["basis", "pro"]);
   expect(ids(result({ stabilization: "no" }).main)).toEqual(["basis"]);
   expect(finderQuestions(criteria({ protection: "full", investment: "etf" }), {})).toEqual(["protection", "investment", "payout"]);
-  expect(finderQuestions(criteria(scoped), {})).toEqual(["protection", "investment", "payout", "scope"]);
+  expect(finderQuestions(criteria(scoped), {})).toEqual(["protection", "investment", "scope", "payout"]);
   expect(finderQuestions(criteria({ payout: "annuity" }), {})).not.toContain("stabilization");
   const short = evaluateFinder(criteria({ protection: "full" }), { start: "2027-01", payout: "2031-12" });
   expect(short.main).toEqual([]);
@@ -64,27 +64,27 @@ test("AVD-A3-F03: qualified alternative, scope, manual takeover and A4 handoff o
   await page.setViewportSize({ width: 390, height: 900 });
   await openA3(page);
   await expect(retirementButton(page, "Passendes Produkt finden")).toBeVisible();
-  await expect(retirementButton(page, "Produkte direkt vergleichen")).toBeVisible();
+  await expect(retirementButton(page, "Produkte vergleichen")).toBeVisible();
   await press(page, "Passendes Produkt finden");
-  await choice(page, "Mindestens 80 % der Beiträge und Zulagen").check();
-  await press(page, "Weiter");
-  await choice(page, "Eigene Auswahl aus dem ETF-Angebot").check();
+  await choose(page, "Beitragsgarantie", "atLeast80");
+  await choose(page, "Anlagegestaltung", "etf");
   await page.getByRole("checkbox", { name: "Diese Anlagegestaltung ist Voraussetzung" }).check();
-  await press(page, "Weiter");
-  await choice(page, "Eine lebenslange Rente muss möglich sein").check();
-  await press(page, "Weiter");
-  await choice(page, "Der Fondsanteil genügt").check();
-  await press(page, "Ergebnis anzeigen");
-  await expect(page.getByText("Kein belegter Haupttreffer", { exact: false })).toBeVisible();
-  const qualified = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "R+V-AltersvorsorgeGarantie 80" }) });
-  await expect(qualified).toContainText("Anlage (Muss) · Tarifabhängig");
+  await choose(page, "Auszahlung", "annuity");
+  await choose(page, "Umfang der eigenen Gestaltung", "fund");
+  await expect(page.getByText("Keine vollständige Übereinstimmung")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: info.outputPath("03-finder-aktiv-mobil.png"), fullPage: true });
+  await press(page, "Zur Produktübersicht");
+  const qualified = page.getByTestId("product-ruv-garantie-80");
+  await expect(qualified).toContainText("Zu prüfen");
+  await qualified.getByText("Wunschabgleich").click();
+  await expect(qualified).toContainText("Anlagegestaltung (Muss) · Tarifabhängig");
   await expect(qualified.getByRole("checkbox")).not.toBeChecked();
   await press(page, "Berateransicht");
-  await expect(qualified).toContainText("Auszahlung (Muss) · Passt laut Ankündigung");
+  await expect(qualified).toContainText("Auszahlung (Muss) · Ja");
   await press(page, "Kundenansicht");
-  await expect(page.getByRole("heading", { name: "Prüfbedürftige Alternativen" })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: info.outputPath("03-finder-ergebnis-mobil.png"), fullPage: true });
+  await expect(qualified.locator(".avd-fit-label")).toHaveText("Zu prüfen");
   await qualified.getByRole("checkbox").check();
   await press(page, "Weiter zur Kapitalentwicklung");
   const handoff = page.getByText("Produktwünsche aus A3", { exact: true });
@@ -100,45 +100,40 @@ test("AVD-A3-F03: qualified alternative, scope, manual takeover and A4 handoff o
 test("AVD-A3-F04: equal entries, manual comparison and dynamic automatic selection", async ({ page }, info) => {
   await openA3(page);
   await page.screenshot({ path: info.outputPath("01-a3-einstiege.png"), fullPage: true });
-  await press(page, "Produkte direkt vergleichen");
+  await press(page, "Produkte vergleichen");
   const matrix = page.getByRole("region", { name: "Sechs Produkte im Überblick" });
   await expect(matrix.getByRole("article")).toHaveCount(6);
   await expect(matrix.getByRole("checkbox", { checked: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("02-produktmatrix.png"), fullPage: true });
   await press(page, "A3-Einstieg");
   await press(page, "Passendes Produkt finden");
-  await choice(page, "Eine Beitragsgarantie ist mir nicht wichtig").check();
-  await press(page, "Weiter");
-  await press(page, "Weiter");
-  await choice(page, "Eine lebenslange Rente muss möglich sein").check();
-  await press(page, "Ergebnis anzeigen");
-  const selection = page.getByRole("checkbox", { name: /übernehmen$/ });
-  await expect(selection).toHaveCount(3);
-  for (const checkbox of await selection.all()) await expect(checkbox).toBeChecked();
+  await expect(page.getByText("Ohne konkrete Präferenz", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox")).toHaveCount(4);
+  await expect(page.locator(".avd-product-row")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("03-finder-neutral.png"), fullPage: true });
+  await choose(page, "Auszahlung", "annuity");
+  await expect(page.getByText("3 vollständig passend", { exact: true })).toBeVisible();
+  await expect(page.getByText(/3 von höchstens 3 Produkte.*Automatisch vorausgewählt/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("04-finder-aktiv.png"), fullPage: true });
   await press(page, "Direktvergleich öffnen");
   await expect(page.getByRole("heading", { name: "Auszahlungsdauer" })).toBeVisible();
-  await page.screenshot({ path: info.outputPath("04-direktvergleich.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("05-direktvergleich.png"), fullPage: true });
   await press(page, "Zurück zur Produktauswahl");
   await press(page, "Wünsche ändern");
-  await choice(page, "100 % der Beiträge und Zulagen").check();
-  await press(page, "Weiter");
-  await press(page, "Weiter");
-  await press(page, "Ergebnis anzeigen");
-  await expect(page.getByText("Kein belegter Haupttreffer", { exact: false })).toBeVisible();
+  await choose(page, "Beitragsgarantie", "full");
+  await expect(page.getByText("Keine vollständige Übereinstimmung")).toBeVisible();
   await expect(page.getByRole("button", { name: "Direktvergleich öffnen" })).toBeDisabled();
-  await press(page, "Alle sechs Produkte ansehen");
+  await press(page, "Zur Produktübersicht");
   await expect(matrix.getByRole("checkbox", { checked: true })).toHaveCount(0);
   await matrix.getByTestId("product-garantie").getByRole("checkbox").check();
-  await press(page, "Finder-Ergebnis");
-  await expect(page.getByText(/Ihre manuelle Auswahl bleibt bestehen/)).toBeVisible();
   await press(page, "Wünsche ändern");
-  await press(page, "Weiter");
-  await press(page, "Weiter");
-  await choice(page, "Noch offen").check();
-  await press(page, "Ergebnis anzeigen");
-  await expect(page.getByText("Die vorgeschlagene Auswahl ist vorausgewählt und kann geändert werden.")).toHaveCount(0);
-  await press(page, "Vorschlag übernehmen");
-  await expect(page.getByText("Die vorgeschlagene Auswahl ist vorausgewählt und kann geändert werden.")).toBeVisible();
+  await expect(page.locator(".avd-manual-selection")).toContainText("Voraussetzung nicht erfüllt");
+  await press(page, "Wünsche zurücksetzen");
+  await expect(page.getByText("Ein Produkt ausgewählt.")).toBeVisible();
+  await choose(page, "Auszahlung", "annuity");
+  await expect(page.getByText("Ein Produkt ausgewählt.")).toBeVisible();
+  await press(page, "Zur automatischen Auswahl");
+  await expect(page.getByText(/3 von höchstens 3 Produkte.*Automatisch vorausgewählt/)).toBeVisible();
   await enterStep(page, "A2");
   await retirementInput(page, "Monatsrate in Euro").fill("5");
   await enterStep(page, "A3");
@@ -183,7 +178,8 @@ test("AVD-A3-N1-01: term eligibility does not replace customer preference eviden
 
   const openWish = assess({ protection: "atLeast80", payout: "plan", investment: "etf" }, january);
   expect(ids(openWish.review)).toEqual(["ruv-garantie-80"]);
-  expect(suggestedProducts(openWish)).toEqual(["garantie"]);
+  expect(ids(openWish.alternatives)).toEqual(["garantie"]);
+  expect(suggestedProducts(openWish)).toEqual([]);
   const mixedWishes = assess({ payout: "both", investment: "etf" }, january);
   expect(ids(mixedWishes.review)).toContain("ruv-individuell");
   expect(suggestedProducts(mixedWishes)).toEqual([]);
@@ -209,26 +205,19 @@ test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and
   await setPayout("2032-01");
   await enterStep(page, "A3");
   await press(page, "Passendes Produkt finden");
-  await press(page, "Weiter");
-  await press(page, "Weiter");
-  await choice(page, "Beide Auszahlungsarten prüfen").check();
-  await press(page, "Weiter");
-  await press(page, "Ergebnis anzeigen");
-  await expect(page.getByText(/Kein belegter Haupttreffer/)).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: /übernehmen$/, checked: true })).toHaveCount(0);
+  await choose(page, "Auszahlung", "bothOptions");
+  await page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ }).check();
+  await expect(page.getByText("Keine vollständige Übereinstimmung")).toBeVisible();
+  await expect(page.getByText("0 Produkte ausgewählt.")).toBeVisible();
   await enterStep(page, "A4");
   const handoff = page.getByText("Produktwünsche aus A3", { exact: true });
   await handoff.click();
   await expect(handoff.locator("..")).not.toContainText("Übernommen:");
 
   await enterStep(page, "A3");
-  await press(page, "Wünsche ändern");
-  await press(page, "Weiter");
-  await press(page, "Weiter");
-  await choice(page, "Fondsauszahlplan").check();
-  await press(page, "Weiter");
-  await press(page, "Ergebnis anzeigen");
-  await expect(page.getByRole("checkbox", { name: /übernehmen$/, checked: true })).toHaveCount(3);
+  await choose(page, "Auszahlung", "payoutPlan");
+  await page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ }).check();
+  await expect(page.getByText(/3 von höchstens 3 Produkte.*Automatisch vorausgewählt/)).toBeVisible();
   await press(page, "Weiter zur Kapitalentwicklung");
   await handoff.click();
   await expect(handoff.locator("..")).toContainText("Übernommen: UniVorsorge Basis, UniVorsorge Pro, UniVorsorge Garantie");
@@ -238,13 +227,62 @@ test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and
   await expect(page.getByText("Produkte im Vergleich · 0 von 3")).toBeVisible();
 
   await enterStep(page, "A3");
-  await expect(page.getByRole("heading", { name: "Prüfbedürftige Alternativen" })).toBeVisible();
-  const manual = page.getByRole("checkbox", { name: "R+V-AltersvorsorgeDepot individuell übernehmen", exact: true });
+  await expect(page.getByText("3 zu prüfen")).toBeVisible();
+  await press(page, "Zur Produktübersicht");
+  const manual = page.getByTestId("product-basis").getByRole("checkbox");
   await expect(manual).not.toBeChecked();
   await manual.check();
+  await press(page, "Berateransicht");
+  await expect(manual).toBeChecked();
+  await press(page, "Kundenansicht");
   await press(page, "Weiter zur Kapitalentwicklung");
   await handoff.click();
-  await expect(handoff.locator("..")).toContainText("Übernommen: R+V-AltersvorsorgeDepot individuell");
+  await expect(handoff.locator("..")).toContainText("Übernommen: UniVorsorge Basis");
+  await expect(page.getByText(/Manuelle Auswahl.*UniVorsorge Basis.*Voraussetzung nicht erfüllt/)).toBeVisible();
   await setPayout("2032-01");
-  await expect(handoff.locator("..")).toContainText("Übernommen: R+V-AltersvorsorgeDepot individuell");
+  await expect(handoff.locator("..")).toContainText("Übernommen: UniVorsorge Basis");
+  await expect(page.getByText(/Manuelle Auswahl.*UniVorsorge Basis.*Voraussetzung nicht erfüllt/)).toHaveCount(0);
+});
+
+test("AVD-A3-P01: comparison intent, explicit payout requirements and strict combined matches", () => {
+  const assess = (input: Partial<ProductCriteria>, payout?: string) =>
+    evaluateFinder({ ...emptyProductCriteria, ...input }, { start: "2027-01", payout });
+  const date = "2032-01";
+  expect(suggestedProducts(assess({ payout: "compare" }, date))).toEqual([]);
+  expect(assess({ payout: "compare" }, date).candidates.every(candidate => candidate.fit === "orientation")).toBe(true);
+  expect(suggestedProducts(assess({ payout: "bothOptions" }, date)))
+    .toEqual(["ruv-standard", "ruv-individuell", "ruv-garantie-80"]);
+  expect(assess({ payout: "bothFund" }, date).review).toHaveLength(3);
+  expect(suggestedProducts(assess({ payout: "bothFund" }, date))).toEqual([]);
+  const partial = assess({ investment: "weight", payout: "compare", stabilization: "no" }, date);
+  expect(suggestedProducts(partial)).toEqual(["basis"]);
+  expect(partial.candidates.find(candidate => candidate.product.id === "ruv-garantie-80")?.criteria.map(check => check.status))
+    .toEqual(["conditional", "absent"]);
+  const strict = assess({ investment: "weight", payout: "both", stabilization: "no" }, date);
+  expect(strict.candidates.find(candidate => candidate.product.id === "basis")?.fit).toBe("partial");
+  expect(suggestedProducts(strict)).toEqual([]);
+  const mixed = assess({ investment: "weight", payout: "bothOptions", stabilization: "no" }, date);
+  expect(suggestedProducts(mixed)).toEqual(["ruv-standard", "ruv-individuell"]);
+  expect(mixed.candidates.every(candidate => candidate.criteria.every(check => check.label !== "Risikoreduzierung"))).toBe(true);
+  const tooMany = assess({ protection: "exclude" }, date);
+  expect(tooMany.main).toHaveLength(4);
+  expect(suggestedProducts(tooMany)).toEqual([]);
+  expect(suggestedProducts(assess({ protection: "full", payout: "plan" }))).toEqual([]);
+});
+
+test("AVD-A3-P02: fund and scope follow-ups clear when no longer applicable", async ({ page }) => {
+  await openA3(page);
+  await press(page, "Passendes Produkt finden");
+  await choose(page, "Anlagegestaltung", "etf");
+  await choose(page, "Umfang der eigenen Gestaltung", "whole");
+  await choose(page, "Beitragsgarantie", "full");
+  await expect(page.getByLabel("Umfang der eigenen Gestaltung")).toHaveCount(0);
+  await choose(page, "Beitragsgarantie", "open");
+  await expect(page.getByLabel("Umfang der eigenen Gestaltung")).toHaveValue("open");
+  await choose(page, "Auszahlung", "bothOptions");
+  await page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ }).check();
+  await choose(page, "Auszahlung", "compare");
+  await expect(page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ })).toHaveCount(0);
+  await choose(page, "Auszahlung", "payoutPlan");
+  await expect(page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ })).not.toBeChecked();
 });

@@ -195,7 +195,7 @@ for (const children of [1, 2]) test(`A2 Polish HOLD: only disputed child funding
   await retirementButton(page, "Kundenansicht").click();
   await assertDisputed();
   await enterStep(page, "A3");
-  await retirementButton(page, "Produkte direkt vergleichen").click();
+  await retirementButton(page, "Produkte vergleichen").click();
   for (const id of ["basis", "ruv-garantie-80"]) await page.getByTestId(`product-${id}`).getByRole("checkbox").check();
   await retirementButton(page, "Direktvergleich öffnen").click();
   await retirementButton(page, "Berateransicht").click();

@@ -33,9 +33,9 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   await entry(page);
   await button(page, "A3 Produktvergleich").click();
   await expect(page.getByRole("heading", { name: "Produkte für Ihre Altersvorsorge", exact: true })).toBeFocused();
-  await button(page, "Produkte direkt vergleichen").click();
+  await button(page, "Produkte vergleichen").click();
   const cards = page.locator(".retirement-product-grid");
-  const select = (name: string) => cards.getByRole("checkbox", { name: `${name} für Detailvergleich auswählen`, exact: true });
+  const select = (name: string) => cards.getByRole("checkbox", { name: `${name} auswählen`, exact: true });
   await expect(cards.getByRole("article")).toHaveCount(6);
   for (const name of ["Basis", "Pro", "Garantie"]) {
     await expect(cards.getByRole("heading", { name: `UniVorsorge ${name}`, exact: true })).toBeVisible();
@@ -48,9 +48,12 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   await expect(page.getByRole("status").filter({ hasText: "von höchstens" })).toContainText("wurde nicht ausgewählt");
   await button(page, "Direktvergleich öffnen").click();
   const comparison = page.getByRole("region", { name: "Ihre Produkte im Vergleich" });
-  await expect(comparison.getByText(/Vergleichbare Effektivkosten offen/)).toBeVisible();
-  await expect(comparison.getByText(/Produkte angekündigt/)).toBeVisible();
-  await expect(comparison.getByText("Die Garantie gilt erst zum Auszahlbeginn. Der Vertragswert kann vorher schwanken.")).toBeVisible();
+  await expect(comparison.getByRole("heading", { name: "Effektivkosten p. a." })).toBeVisible();
+  await expect(comparison.getByText("Noch nicht verfügbar", { exact: true })).toHaveCount(3);
+  await expect(comparison.getByText(/Produktmerkmale vorläufig/)).toBeVisible();
+  await expect(comparison.getByText("Zum Auszahlbeginn", { exact: true })).toBeVisible();
+  const guaranteeRow = comparison.locator(".retirement-product-row").filter({ has: page.getByRole("heading", { name: "Beitragsgarantie", exact: true }) });
+  await expect(guaranteeRow.getByText(/Der Vertragswert kann während der Laufzeit schwanken/)).toBeVisible();
   await button(page, "A4 Kapitalentwicklung").click();
   await zeroForm(page);
   await calculate(page);
@@ -76,7 +79,7 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
 
   await button(page, "A3 Produktvergleich").click();
   await button(page, "Passendes Produkt finden").click();
-  await page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" }).check();
+  await page.getByLabel("Beitragsgarantie", { exact: true }).selectOption("atLeast80");
   await button(page, "A4 Kapitalentwicklung").click();
   await noResult(page);
   await expect(page.getByText(/Die bisherige Vorschau ist veraltet/)).toBeVisible();
@@ -292,9 +295,9 @@ for (const change of ["product", "orientation"] as const) {
     await button(page, "A3 Produktvergleich").click();
     if (change === "orientation") {
       await button(page, "Passendes Produkt finden").click();
-      await page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" }).check();
+      await page.getByLabel("Beitragsgarantie", { exact: true }).selectOption("atLeast80");
     } else {
-      await button(page, "Produkte direkt vergleichen").click();
+      await button(page, "Produkte vergleichen").click();
       await page.getByTestId("product-basis").getByRole("checkbox").check();
     }
     await button(page, "A4 Kapitalentwicklung").click();
@@ -322,13 +325,13 @@ test("R85-N1-N05/N08: same orientation preserves A4 until explicitly switching t
   await a4(page);
   await button(page, "A3 Produktvergleich").click();
   await button(page, "Passendes Produkt finden").click();
-  const preferred = page.getByRole("radio", { name: "Mindestens 80 % der Beiträge und Zulagen" });
-  await preferred.check();
+  const preferred = page.getByLabel("Beitragsgarantie", { exact: true });
+  await preferred.selectOption("atLeast80");
   await button(page, "A4 Kapitalentwicklung").click();
   await n1CapitalSetup(page);
   await button(page, "A3 Produktvergleich").click();
-  await expect(preferred).toBeChecked();
-  await preferred.click();
+  await expect(preferred).toHaveValue("atLeast80");
+  await preferred.selectOption("atLeast80");
   await button(page, "A4 Kapitalentwicklung").click();
   await expect(n1Value(page)).toHaveText("300,00 €");
   for (const label of n1Confirmations) await expect(input(page, label)).toBeChecked();

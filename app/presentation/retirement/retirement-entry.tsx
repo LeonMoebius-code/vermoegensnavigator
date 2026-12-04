@@ -8,7 +8,7 @@ import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId
 import { emptyRiesterJourney, RiesterJourney } from "./riester-journey";
 import { RetirementProducts, type ProductFinderStep } from "./retirement-products";
 import { emptyProductCriteria, nextProductSelection, products, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
-import { criteriaSummary, effectiveProductCriteria, evaluateFinder, nextProductCriteria, suggestedProducts } from "./product-finder";
+import { criteriaSummary, effectiveProductCriteria, evaluateFinder, finderQuestions, fitLabels, nextProductCriteria, suggestedProducts } from "./product-finder";
 import { RetirementCapital, type CapitalView } from "./retirement-capital";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, runCustomerCapital, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { RetirementAdvisorFunding } from "./retirement-advisor-funding";
@@ -34,7 +34,7 @@ import { FundingEvidencePanel } from "./premium-funding-evidence-panel";
 const emptyFinder = {
   selected: [] as readonly ProductId[],
   answers: emptyProductCriteria,
-  mode: "untouched" as "untouched" | "automatic" | "manual",
+  mode: "automatic" as "automatic" | "manual",
 };
 
 export interface RetirementNavigation { confirmDiscard: () => boolean }
@@ -250,14 +250,13 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     nextProductSelection(suggestedProducts(evaluateFinder(answers, context)), selected) ?? selected;
   const changeProductAnswers = (input: ProductCriteria) => {
     const current = currentFinder.current;
-    const answers = nextProductCriteria(input, current.answers);
+    const answers = nextProductCriteria(input, current.answers, finderContext);
     if (!answers || answers === current.answers) return;
     const selected = current.mode === "automatic" ? suggestedSelection(answers, current.selected, finderContext) : current.selected;
     changeFinder({ ...current, answers, selected });
   };
-  const applyProductSuggestion = (replaceManual = false) => {
+  const applyProductSuggestion = () => {
     const current = currentFinder.current;
-    if (current.mode === "manual" && !replaceManual) return;
     const selected = suggestedSelection(current.answers, current.selected, finderContext);
     changeFinder({ ...current, selected, mode: "automatic" });
   };
@@ -342,19 +341,21 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const finderStart = activePaymentBasis.timeline?.contributions.kind === "regular"
     ? activePaymentBasis.timeline.contributions.first : undefined;
   const finderPayout = activePaymentBasis.timeline?.payoutStart?.month;
-  const finderContext: FinderContext = {
-    start: finderStart,
-    payout: finderPayout,
-    firstYearContribution: !fundingEvidence && finderStart && payments.status === "valid" ? payments.total : undefined,
-  };
-  // A changed date can invalidate an automatic selection even when the answers are unchanged.
+  const firstYearContribution = !fundingEvidence && finderStart && payments.status === "valid" ? payments.total : undefined;
+  const finderContext: FinderContext = { start: finderStart, payout: finderPayout, firstYearContribution };
+  // Date edits can retire a follow-up and invalidate an automatic selection.
   useEffect(() => {
     const current = currentFinder.current;
-    if (current.mode !== "automatic") return;
-    const selected = suggestedSelection(current.answers, current.selected, { start: finderStart, payout: finderPayout });
-    if (selected !== current.selected) changeFinder({ ...current, selected });
-  }, [finderStart, finderPayout]);
-  const finderPreferences = criteriaSummary(effectiveProductCriteria(productFinder.answers, finderContext));
+    const context = { start: finderStart, payout: finderPayout, firstYearContribution };
+    const answers = effectiveProductCriteria(current.answers, context);
+    const selected = current.mode === "automatic" ? suggestedSelection(answers, current.selected, context) : current.selected;
+    if (answers !== current.answers || selected !== current.selected) changeFinder({ ...current, answers, selected });
+  }, [finderStart, finderPayout, firstYearContribution]);
+  const finderPreferences = criteriaSummary(productFinder.answers, finderQuestions(productFinder.answers, finderContext));
+  const selectedFinderConflicts = step === "a4" && productFinder.mode === "manual"
+    ? evaluateFinder(productFinder.answers, finderContext).candidates.filter(candidate =>
+      productFinder.selected.includes(candidate.product.id) && candidate.fit !== "full" && candidate.fit !== "orientation")
+    : [];
   const multipleContracts = answers.otherContract || plan.evidence.contract === "multiple";
   const activeSelection = activePaymentBasis.effective && premiumTiming.mode !== "holdings_only" && !multipleContracts
     ? matchingFunding(activePaymentBasis.effective, premiumFunding, activePaymentBasis.timeline) : null;
@@ -487,9 +488,12 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         changeAnswers={changeProductAnswers} context={finderContext} step={productStep} navigate={setProductStep} advisor={advisor}
         selectionMode={productFinder.mode} applySuggestion={applyProductSuggestion}
         configuration={configureProducts(true)} back={() => navigateA("a2")} next={() => navigateA("a4")} /> : <>
-        {finderPreferences.length > 0 && <details className="retirement-help avd-finder-handoff">
+        {selectedFinderConflicts.length > 0 && <p className="avd-note">
+          Manuelle Auswahl · {selectedFinderConflicts.map(({ product, fit }) => `${product.name}: ${fitLabels[fit]}`).join(" · ")}
+        </p>}
+        {(finderPreferences.length > 0 || productFinder.selected.length > 0) && <details className="retirement-help avd-finder-handoff">
           <summary>Produktwünsche aus A3</summary>
-          <ul>{finderPreferences.map(preference => <li key={preference}>{preference}</li>)}</ul>
+          {finderPreferences.length > 0 && <ul>{finderPreferences.map(preference => <li key={preference}>{preference}</li>)}</ul>}
           {productFinder.selected.length > 0 && <p>Übernommen: {products.filter(product => productFinder.selected.includes(product.id)).map(product => product.name).join(", ")}</p>}
           <button onClick={() => navigateA("a3")}>Zur Produktfindung</button>
         </details>}
