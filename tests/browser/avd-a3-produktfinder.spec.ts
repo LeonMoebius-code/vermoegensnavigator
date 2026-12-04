@@ -262,8 +262,11 @@ test("AVD-A3-P01: comparison intent, explicit payout requirements and strict com
   expect(strict.candidates.find(candidate => candidate.product.id === "basis")?.fit).toBe("partial");
   expect(suggestedProducts(strict)).toEqual([]);
   const mixed = assess({ investment: "weight", payout: "bothOptions", stabilization: "no" }, date);
-  expect(suggestedProducts(mixed)).toEqual(["ruv-standard", "ruv-individuell"]);
-  expect(mixed.candidates.every(candidate => candidate.criteria.every(check => check.label !== "Risikoreduzierung"))).toBe(true);
+  expect(suggestedProducts(mixed)).toEqual([]);
+  expect(mixed.review.map(({ product }) => product.id)).toEqual(["ruv-standard", "ruv-individuell", "ruv-garantie-80"]);
+  expect(mixed.review.map(candidate => candidate.criteria.find(check => check.label === "Risikoreduzierung")?.status))
+    .toEqual(["unknown", "unknown", "absent"]);
+  expect(assess({ investment: "model", scope: "whole" }, date)).toEqual(assess({ investment: "model" }, date));
   const tooMany = assess({ protection: "exclude" }, date);
   expect(tooMany.main).toHaveLength(4);
   expect(suggestedProducts(tooMany)).toEqual([]);
@@ -277,7 +280,33 @@ test("AVD-A3-P02: fund and scope follow-ups clear when no longer applicable", as
   await choose(page, "Umfang der eigenen Gestaltung", "whole");
   await choose(page, "Beitragsgarantie", "full");
   await expect(page.getByLabel("Umfang der eigenen Gestaltung")).toHaveCount(0);
-  await choose(page, "Beitragsgarantie", "open");
+  await press(page, "Zur Produktübersicht");
+  const scopeSummary = "Umfang der eigenen Gestaltung · Das gesamte Vertragsvermögen";
+  await page.getByText("Ihre Wünsche", { exact: true }).click();
+  await expect(page.getByText(scopeSummary, { exact: true })).toBeVisible();
+  await press(page, "Weiter zur Kapitalentwicklung");
+  await page.getByText("Produktwünsche aus A3", { exact: true }).click();
+  await expect(page.locator(".avd-finder-handoff").getByText(scopeSummary, { exact: true })).toBeVisible();
+
+  await enterStep(page, "A3");
+  await press(page, "Wünsche ändern");
+  await choose(page, "Beitragsgarantie", "atLeast80");
+  await expect(page.getByLabel("Umfang der eigenen Gestaltung")).toHaveValue("whole");
+  await choose(page, "Anlagegestaltung", "weight");
+  await expect(page.getByLabel("Umfang der eigenen Gestaltung")).toHaveValue("whole");
+  await press(page, "Zur Produktübersicht");
+  const limited = page.getByTestId("product-ruv-garantie-80");
+  await limited.getByText("Wunschabgleich").click();
+  await expect(limited).toContainText("Eigene Gestaltung nur im Fondsanteil.");
+
+  await press(page, "Wünsche ändern");
+  await choose(page, "Anlagegestaltung", "model");
+  await expect(page.getByLabel("Umfang der eigenen Gestaltung")).toHaveCount(0);
+  await press(page, "Zur Produktübersicht");
+  await page.getByText("Ihre Wünsche", { exact: true }).click();
+  await expect(page.getByText(scopeSummary, { exact: true })).toHaveCount(0);
+  await press(page, "Wünsche ändern");
+  await choose(page, "Anlagegestaltung", "etf");
   await expect(page.getByLabel("Umfang der eigenen Gestaltung")).toHaveValue("open");
   await choose(page, "Auszahlung", "bothOptions");
   await page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ }).check();
@@ -285,4 +314,64 @@ test("AVD-A3-P02: fund and scope follow-ups clear when no longer applicable", as
   await expect(page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ })).toHaveCount(0);
   await choose(page, "Auszahlung", "payoutPlan");
   await expect(page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ })).not.toBeChecked();
+});
+
+test("AVD-A3-HOLD-01: payout dates hide and restore a previously stated stabilization wish", async ({ page }) => {
+  await openA3(page);
+  await enterStep(page, "A4");
+  const dates = page.getByText("Sparende und Auszahlbeginn", { exact: true });
+  const payout = retirementInput(page, "Angenommener Auszahlbeginn");
+  const setPayout = async (value: string) => {
+    if (!await payout.isVisible()) await dates.click();
+    await payout.fill(value);
+  };
+  const handoff = page.locator(".avd-finder-handoff");
+  const openHandoff = async () => {
+    if (await handoff.getAttribute("open") === null) await handoff.locator("summary").click();
+  };
+  const wish = "Automatische Risikoreduzierung · Automatisches Ablaufmanagement gewünscht";
+  const stabilization = page.getByLabel("Automatische Risikoreduzierung", { exact: true });
+
+  await setPayout("2032-01");
+  await enterStep(page, "A3");
+  await press(page, "Passendes Produkt finden");
+  await choose(page, "Anlagegestaltung", "weight");
+  await choose(page, "Automatische Risikoreduzierung", "yes");
+  await press(page, "Weiter zur Kapitalentwicklung");
+  await openHandoff();
+  await expect(handoff).toContainText("Übernommen: UniVorsorge Basis");
+  await expect(handoff.getByText(wish, { exact: true })).toBeVisible();
+
+  await setPayout("2028-12");
+  await expect(handoff).not.toContainText("Übernommen:");
+  await expect(handoff.getByText(wish, { exact: true })).toBeVisible();
+  await enterStep(page, "A3");
+  await expect(stabilization).toHaveCount(0);
+  await expect(page.getByText("Keine vollständige Übereinstimmung")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "0 Produkte ausgewählt." })).toBeVisible();
+  await press(page, "Zur Produktübersicht");
+  await page.getByText("Ihre Wünsche", { exact: true }).click();
+  await expect(page.getByText(wish, { exact: true })).toBeVisible();
+  const standard = page.getByTestId("product-ruv-standard");
+  await standard.getByText("Wunschabgleich").click();
+  await expect(standard).toContainText("Risikoreduzierung (Wunsch) · Offen");
+
+  await press(page, "Weiter zur Kapitalentwicklung");
+  await setPayout("2032-01");
+  await openHandoff();
+  await expect(handoff).toContainText("Übernommen: UniVorsorge Basis");
+  await enterStep(page, "A3");
+  await press(page, "Wünsche ändern");
+  await expect(stabilization).toHaveValue("yes");
+  await press(page, "Zur Produktübersicht");
+  await page.getByTestId("product-basis").getByRole("checkbox").uncheck();
+  await standard.getByRole("checkbox").check();
+  await press(page, "Weiter zur Kapitalentwicklung");
+  await openHandoff();
+  for (const month of ["2028-12", "2032-01"]) {
+    await setPayout(month);
+    await expect(handoff).toContainText("Übernommen: R+V-AltersvorsorgeDepot standard");
+    await expect(handoff.getByText(wish, { exact: true })).toBeVisible();
+    await expect(page.getByText(/Manuelle Auswahl.*R\+V-AltersvorsorgeDepot standard.*Zu prüfen/)).toBeVisible();
+  }
 });

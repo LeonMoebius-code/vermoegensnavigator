@@ -13,17 +13,21 @@ export type Candidate = { product: Product; criteria: Criterion[]; fit: Fit };
 const isExcluded = (criteria: Criterion[]) => criteria.some(check => check.kind !== "wish" && check.status === "absent");
 const isOpen = (check: Criterion) => check.status === "conditional" || check.status === "unknown";
 const payoutRequired = (payout: ProductCriteria["payout"]) => payout === "annuity" || payout === "bothOptions" || payout === "bothFund";
+const hasCustomScope = (investment: ProductCriteria["investment"]) => investment === "etf" || investment === "weight";
 
 function preferenceLabel(key: ProductQuestionKey, value: string) {
   const question = productQuestions.find(item => item.key === key);
   return question?.options.find(([option]) => option === value)?.[1];
 }
 
-export function criteriaSummary(answers: ProductCriteria, keys: readonly ProductQuestionKey[], includeNeutral = false) {
+export function criteriaSummary(answers: ProductCriteria, visibleQuestions: readonly ProductQuestionKey[] = []) {
+  const keys: ProductQuestionKey[] = ["protection", "investment", "scope", "payout", "stabilization"];
   return keys.flatMap(key => {
+    if (key === "scope" && !hasCustomScope(answers.investment)) return [];
     const value = answers[key];
     const label = preferenceLabel(key, value || "open");
-    if (!label || (!includeNeutral && (!value || value === "open" || value === "none"))) return [];
+    const neutral = !value || value === "open" || value === "none";
+    if (!label || (neutral && !visibleQuestions.includes(key))) return [];
     const required = (key === "investment" || key === "scope") && answers.investmentRequired
       || key === "payout" && payoutRequired(answers.payout)
       || key === "protection" && value !== "" && value !== "open" && value !== "none";
@@ -63,7 +67,8 @@ function candidateFor(product: Product, answers: ProductCriteria, context: Finde
     detail: product.protection.kind === "guarantee"
       ? `${product.protection.basis} zum Auszahlbeginn.` : product.protection.commitment });
   if (match.investment) criteria.push({ label: "Anlagegestaltung", status: match.investment, kind: answers.investmentRequired ? "requirement" : "wish",
-    detail: answers.scope === "whole" && product.etfScope === "fund" ? "Eigene Gestaltung nur im Fondsanteil." : product.design });
+    detail: hasCustomScope(answers.investment) && answers.scope === "whole" && product.etfScope === "fund"
+      ? "Eigene Gestaltung nur im Fondsanteil." : product.design });
   if (match.payout) criteria.push({ label: "Auszahlung", status: match.payout,
     kind: payoutRequired(answers.payout) ? "requirement" : "wish",
     detail: answers.payout === "annuity" ? product.annuity.description
@@ -82,36 +87,27 @@ export function finderQuestions(answers: ProductCriteria, context: FinderContext
   const possible = (criteria: ProductCriteria) => products.filter(product =>
     candidateFor(product, criteria, context).fit !== "blocked");
   const keys: ProductQuestionKey[] = ["protection", "investment"];
-  if ((answers.investment === "etf" || answers.investment === "weight") && possible(withoutFollowUps).some(product =>
+  if (hasCustomScope(answers.investment) && possible(withoutFollowUps).some(product =>
     product.etfScope === "fund" && preferenceMatches(product, withoutFollowUps).investment !== "absent")) keys.push("scope");
   keys.push("payout");
-  const remaining = possible({ ...withoutFollowUps, scope: keys.includes("scope") ? answers.scope : "" });
+  const remaining = possible({ ...answers, stabilization: "" });
   const stabilizationDiffers = remaining.some(product => product.stabilization === "supported" || product.canSkipStabilization === "supported")
     && new Set(remaining.map(product => `${product.stabilization}/${product.canSkipStabilization}`)).size > 1;
   if (stabilizationDiffers) keys.push("stabilization");
   return keys;
 }
 
-export function effectiveProductCriteria(answers: ProductCriteria, context: FinderContext): ProductCriteria {
-  const keys = finderQuestions(answers, context);
-  const scope = keys.includes("scope") ? answers.scope : "";
-  const stabilization = keys.includes("stabilization") ? answers.stabilization : "";
-  return scope === answers.scope && stabilization === answers.stabilization ? answers : { ...answers, scope, stabilization };
-}
-
-export function nextProductCriteria(input: ProductCriteria, current: ProductCriteria, context: FinderContext): ProductCriteria | null {
+export function nextProductCriteria(input: ProductCriteria, current: ProductCriteria): ProductCriteria | null {
   const answers = nextProductAnswers(input, current);
   if (!answers || typeof input.investmentRequired !== "boolean") return null;
   const sameInvestment = answers.investment === current.investment;
   const investmentRequired = sameInvestment && answers.investment !== "" && answers.investment !== "open" && input.investmentRequired;
-  if (answers === current && investmentRequired === current.investmentRequired) return effectiveProductCriteria(current, context);
-  const next = { ...answers, protection: answers.protection === "none" ? "open" as const : answers.protection,
-    investmentRequired, scope: sameInvestment ? answers.scope : "" as const };
-  return effectiveProductCriteria(next, context);
+  const scope = hasCustomScope(answers.investment) ? answers.scope : "";
+  if (answers === current && investmentRequired === current.investmentRequired && scope === current.scope) return current;
+  return { ...answers, protection: answers.protection === "none" ? "open" : answers.protection, investmentRequired, scope };
 }
 
-export function evaluateFinder(input: ProductCriteria, context: FinderContext) {
-  const answers = effectiveProductCriteria(input, context);
+export function evaluateFinder(answers: ProductCriteria, context: FinderContext) {
   const candidates = products.map(product => candidateFor(product, answers, context));
   const hasPreference = candidates.some(candidate => candidate.criteria.some(check => check.kind !== "term"));
   return {

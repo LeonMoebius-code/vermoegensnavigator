@@ -4,7 +4,7 @@ import {
   products, productSources, sharedComparisonFacts, type SharedComparisonFact, type FinderContext, type Product,
   type ProductCriteria, type ProductId, type ProductQuestionKey,
 } from "./product-finder-data";
-import { criteriaSummary, effectiveProductCriteria, evaluateFinder, finderQuestions, fitLabels, type Candidate } from "./product-finder";
+import { criteriaSummary, evaluateFinder, finderQuestions, fitLabels, type Candidate } from "./product-finder";
 
 export type ProductFinderStep = "entry" | "finder" | "cards" | "comparison";
 const featureLabels = { supported: "Ja", absent: "Nein", conditional: "Tarifabhängig", unknown: "Offen" };
@@ -309,12 +309,11 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
   const moveFocus = useRef(false);
   const [refused, setRefused] = useState("");
   const questionKeys = finderQuestions(answers, context);
-  const retainedAnswers = effectiveProductCriteria(answers, context);
-  const result = evaluateFinder(retainedAnswers, context);
+  const result = evaluateFinder(answers, context);
   const countId = `${prefix}-count`;
   const selectedProducts = result.candidates.filter(({ product }) => selected.includes(product.id));
-  const summary = criteriaSummary(retainedAnswers, questionKeys, true);
-  const finderUsed = result.hasPreference || retainedAnswers.payout === "compare";
+  const summary = criteriaSummary(answers, questionKeys);
+  const finderUsed = result.hasPreference || answers.payout === "compare";
   useEffect(() => {
     if (moveFocus.current) {
       heading.current?.focus();
@@ -363,8 +362,8 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
         </button>
       </div> : <>
         {step === "finder" ? <div className="avd-finder-layout">
-          <FinderInputs answers={retainedAnswers} keys={questionKeys} change={changeAnswers} />
-          <FinderSummary result={result} answers={retainedAnswers} openMatrix={() => move("cards")} />
+          <FinderInputs answers={answers} keys={questionKeys} change={changeAnswers} />
+          <FinderSummary result={result} answers={answers} openMatrix={() => move("cards")} />
         </div> : finderUsed && <details className="retirement-help avd-product-wishes">
           <summary>Ihre Wünsche</summary>
           <ul className="retirement-product-facts">{summary.map(label => <li key={label}>{label}</li>)}</ul>

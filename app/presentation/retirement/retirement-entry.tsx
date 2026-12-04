@@ -8,7 +8,7 @@ import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId
 import { emptyRiesterJourney, RiesterJourney } from "./riester-journey";
 import { RetirementProducts, type ProductFinderStep } from "./retirement-products";
 import { emptyProductCriteria, nextProductSelection, products, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
-import { criteriaSummary, effectiveProductCriteria, evaluateFinder, finderQuestions, fitLabels, nextProductCriteria, suggestedProducts } from "./product-finder";
+import { criteriaSummary, evaluateFinder, fitLabels, nextProductCriteria, suggestedProducts } from "./product-finder";
 import { RetirementCapital, type CapitalView } from "./retirement-capital";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, runCustomerCapital, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { RetirementAdvisorFunding } from "./retirement-advisor-funding";
@@ -250,7 +250,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     nextProductSelection(suggestedProducts(evaluateFinder(answers, context)), selected) ?? selected;
   const changeProductAnswers = (input: ProductCriteria) => {
     const current = currentFinder.current;
-    const answers = nextProductCriteria(input, current.answers, finderContext);
+    const answers = nextProductCriteria(input, current.answers);
     if (!answers || answers === current.answers) return;
     const selected = current.mode === "automatic" ? suggestedSelection(answers, current.selected, finderContext) : current.selected;
     changeFinder({ ...current, answers, selected });
@@ -343,15 +343,15 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const finderPayout = activePaymentBasis.timeline?.payoutStart?.month;
   const firstYearContribution = !fundingEvidence && finderStart && payments.status === "valid" ? payments.total : undefined;
   const finderContext: FinderContext = { start: finderStart, payout: finderPayout, firstYearContribution };
-  // Date edits can retire a follow-up and invalidate an automatic selection.
+  // Timeline edits recheck automatic matches against the stored wishes.
   useEffect(() => {
     const current = currentFinder.current;
+    if (current.mode !== "automatic") return;
     const context = { start: finderStart, payout: finderPayout, firstYearContribution };
-    const answers = effectiveProductCriteria(current.answers, context);
-    const selected = current.mode === "automatic" ? suggestedSelection(answers, current.selected, context) : current.selected;
-    if (answers !== current.answers || selected !== current.selected) changeFinder({ ...current, answers, selected });
+    const selected = suggestedSelection(current.answers, current.selected, context);
+    if (selected !== current.selected) changeFinder({ ...current, selected });
   }, [finderStart, finderPayout, firstYearContribution]);
-  const finderPreferences = criteriaSummary(productFinder.answers, finderQuestions(productFinder.answers, finderContext));
+  const finderPreferences = criteriaSummary(productFinder.answers);
   const selectedFinderConflicts = step === "a4" && productFinder.mode === "manual"
     ? evaluateFinder(productFinder.answers, finderContext).candidates.filter(candidate =>
       productFinder.selected.includes(candidate.product.id) && candidate.fit !== "full" && candidate.fit !== "orientation")
