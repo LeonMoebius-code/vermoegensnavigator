@@ -1,0 +1,111 @@
+import { expect, test } from "@playwright/test";
+import { modelCatalog } from "../../app/domain/retirement/model-catalog";
+import { reference } from "../../app/domain/retirement/identity-contract";
+import { PUBLIC_MODEL_RIGHTS } from "../../app/domain/retirement/premium-session";
+import { emptyCustomerPlan } from "../../app/presentation/retirement/customer-plan-adapter";
+import { finderProducts } from "../../app/presentation/retirement/product-finder-catalog";
+import { evaluateFinder, suggestedProducts, termChecks } from "../../app/presentation/retirement/product-finder";
+import { emptyProductCriteria, products } from "../../app/presentation/retirement/product-finder-data";
+import { finderTiming } from "../../app/presentation/retirement/product-finder-timing";
+import { DEFAULT_TIMELINE_DRAFT } from "../../app/presentation/retirement/premium-timeline";
+import { record, reseal, syntheticCatalog } from "./avd-catalog-fixture";
+import { syntheticPremiumWorkspace } from "./avd-r88-fixtures";
+import { enterStep, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
+
+test("AVD-A3-FACTS-01: an authorised synthetic catalog contributes facts and bounded eligibility", () => {
+  const data = syntheticCatalog(true);
+  const tariff = record(data, "synthetic-tariff-1", "tariff");
+  const source = record(data, "synthetic-tariff-terms", "source");
+  const field = record(data, "synthetic-fixed-fee", "parameter");
+  const add = (name: string, value: string | number, unit: "text" | "months") => {
+    const parameter = { ...field, id: "fixture-" + name, data: { ...field.data, name: "A3." + name, unit,
+      models: [], value: { ...field.data.value, class: "B" as const, value } },
+    citations: [{ source: reference(source), locator: "Synthetic evidence" }] };
+    data.records.push(parameter);
+    data.current.push(reference(parameter));
+    tariff.data.accessRules.push(reference(parameter));
+  };
+  add("minimumMonths", 47, "months");
+  add("canSkipStabilization", "supported", "text");
+  add("management", "Synthetic display value", "text");
+  const sealed = reseal(data);
+  const current = modelCatalog(sealed, "internal");
+  const host = syntheticPremiumWorkspace();
+  const active = { ...host, rights: PUBLIC_MODEL_RIGHTS, catalog: sealed, paths: [
+    { ...host.paths[0], selection: "ruv-standard" as const, product: {
+      product: reference(record(sealed, "synthetic-product-1", "product")),
+      tariff: reference(record(sealed, "synthetic-tariff-1", "tariff")),
+    } },
+  ] };
+  const matched = finderProducts(active, current);
+  const standard = matched.find(product => product.id === "ruv-standard")!;
+  expect(standard.management).toEqual("Synthetic display value");
+  expect(standard.canSkipStabilization).toEqual("supported");
+  const start = "2030-01";
+  expect(termChecks(standard, { start, payout: ["2033-10", "2033-12"] }, true)[0].status).toBe("unknown");
+  expect(termChecks(standard, { start, payout: ["2033-12", "2034-01"] }, true)[0].status).toBe("supported");
+  expect(termChecks(standard, { start, payout: ["2032-12", "2033-11"] }, true)[0].status).toBe("absent");
+  const wishes = { ...emptyProductCriteria, stabilization: "no" as const };
+  expect(suggestedProducts(evaluateFinder(wishes, { start, payout: "2034-01" }, matched))).toEqual(["ruv-standard"]);
+  const denied = finderProducts({ ...active, rights: { ...PUBLIC_MODEL_RIGHTS, screen: { allowed: false, version: "denied" } } }, current);
+  expect(denied).toBe(products);
+  expect(finderProducts({ ...active, scope: "public" }, current)).toBe(products);
+  expect(suggestedProducts(evaluateFinder(wishes, { start, payout: "2034-01" }, denied))).toEqual([]);
+});
+
+test("AVD-A3-FACTS-02: no birth-month precision or fabricated contract start enters an A3 date check", () => {
+  const draft = emptyCustomerPlan();
+  const plan = { ...draft, birthYear: "1990", capital: { ...draft.capital, start: "2030-02", end: "2040-04" } };
+  const ageTiming = { ...DEFAULT_TIMELINE_DRAFT, mode: "end_age", valuationEnd: "2060-01" } as const;
+  expect(finderTiming(plan, ageTiming, false)).toMatchObject({ payout: ["2057-01", "2057-12"], payoutAge: 67 });
+  expect(finderTiming(plan, { ...ageTiming, payoutMonth: "2055-02" }, false))
+    .toMatchObject({ payout: "2055-02", payoutSource: "explicit" });
+  expect(finderTiming(plan, { ...ageTiming, payoutMonth: "2055-13" }, false)).not.toHaveProperty("payout");
+  expect(finderTiming(plan, { ...DEFAULT_TIMELINE_DRAFT, directEnd: true, payoutMonth: "2040-04" }, false))
+    .toMatchObject({ timingIssue: expect.stringContaining("überschneidet") });
+  expect(finderTiming(plan, { ...DEFAULT_TIMELINE_DRAFT, valuationEnd: "2050-06" }, true))
+    .toMatchObject({ start: undefined, payout: "2040-05", payoutSource: "model" });
+});
+
+test("AVD-A3-FACTS-03: model payout from A2, staged display and preserved manual handoff", async ({ page }, info) => {
+  await page.goto("./");
+  await page.locator(".sidebar nav").getByRole("button", { name: "Altersvorsorge" }).click();
+  const press = (name: string) => retirementButton(page, name).click();
+  await press("Neue Altersvorsorge planen");
+  await enterStep(page, "A1");
+  await retirementInput(page, "Geburtsjahr (optional)").fill("1990");
+  await enterStep(page, "A2");
+  await enterStep(page, "A3");
+  await press("Passendes Produkt finden");
+  await expect(page.getByText("Modellierter Auszahlbeginn 01/2057. Grundlage ist das Sparende aus A2.")).toBeVisible();
+  await page.getByLabel("Auszahlung", { exact: true }).selectOption("payoutPlan");
+  await expect(page.getByText("3 vollständig passend", { exact: true })).toBeVisible();
+  await press("Zur Produktübersicht");
+  const basis = page.getByTestId("product-basis");
+  const standard = page.getByTestId("product-ruv-standard");
+  await expect(basis).toContainText("Ca. 0,65 %");
+  await expect(standard).toContainText("Gesetzlicher Kostendeckel: 1 % p. a.");
+  await expect(standard.getByRole("checkbox")).not.toBeChecked();
+  await page.screenshot({ path: info.outputPath("A3-Produktuebersicht.png"), fullPage: true });
+  await basis.getByRole("checkbox").uncheck();
+  await standard.getByRole("checkbox").check();
+  await press("Weiter zur Kapitalentwicklung");
+  const handoff = page.locator(".avd-finder-handoff");
+  await handoff.locator("summary").click();
+  await expect(handoff).toContainText("R+V-AltersvorsorgeDepot standard");
+  await page.getByText("Sparende und Auszahlbeginn", { exact: true }).click();
+  await retirementInput(page, "Angenommener Auszahlbeginn").fill("2050-01");
+  await expect(handoff).toContainText("R+V-AltersvorsorgeDepot standard");
+  await expect(page.getByText(/Manuelle Auswahl.*R\+V-AltersvorsorgeDepot standard.*Zu prüfen/)).toBeVisible();
+  await press("Berateransicht");
+  await expect(handoff).toContainText("R+V-AltersvorsorgeDepot standard");
+  await press("Kundenansicht");
+  await expect(handoff).toContainText("R+V-AltersvorsorgeDepot standard");
+  await enterStep(page, "A3");
+  await press("Wünsche ändern");
+  await page.getByLabel("Auszahlung", { exact: true }).selectOption("annuity");
+  await expect(page.getByText("3 zu prüfen")).toBeVisible();
+  await expect(page.locator(".avd-manual-selection")).toContainText("Manuelle Auswahl");
+  await press("Zur automatischen Auswahl");
+  await expect(page.getByText("0 Produkte ausgewählt.")).toBeVisible();
+});

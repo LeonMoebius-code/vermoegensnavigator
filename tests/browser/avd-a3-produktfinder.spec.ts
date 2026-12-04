@@ -3,6 +3,7 @@ import { enterStep, retirementButton, retirementInput } from "./ap04b-ux2-helper
 import { emptyProductCriteria, products, sharedComparisonFacts, type ProductCriteria } from "../../app/presentation/retirement/product-finder-data";
 import { evaluateFinder, finderQuestions, suggestedProducts } from "../../app/presentation/retirement/product-finder";
 
+const birth = ["1963-01", "1963-01"] as const;
 const ids = (entries: ReturnType<typeof evaluateFinder>["main"]) => entries.map(({ product }) => product.id);
 const choose = (page: Page, criterion: string, value: string) => page.getByLabel(criterion, { exact: true }).selectOption(value);
 const press = (page: Page, name: string) => retirementButton(page, name).click();
@@ -16,31 +17,32 @@ async function openA3(page: Page) {
 
 test("AVD-A3-F01: hard criteria, wishes, unknown evidence, equality and timeline", () => {
   const criteria = (input: Partial<ProductCriteria>) => ({ ...emptyProductCriteria, ...input });
-  const result = (input: Partial<ProductCriteria>) => evaluateFinder(criteria(input), { start: "2027-01", payout: "2032-01" });
+  const result = (input: Partial<ProductCriteria>) => evaluateFinder(criteria(input), { start: "2027-01", payout: "2032-01", birth });
   const scoped = { protection: "atLeast80", payout: "annuity", investment: "etf", investmentRequired: true, scope: "fund" } as const;
   expect(ids(result(scoped).main)).toEqual([]);
   expect(ids(result(scoped).review)).toEqual(["ruv-garantie-80"]);
-  expect(result(scoped).review[0].criteria.map(check => check.status)).toEqual(["supported", "conditional", "supported"]);
+  expect(result(scoped).review[0].criteria.map(check => check.status)).toEqual(["supported", "conditional", "supported", "unavailable"]);
   expect(result({ ...scoped, scope: "whole" }).review).toEqual([]);
   expect(result({ ...scoped, scope: "whole" }).unfit).toHaveLength(6);
   expect(result({ protection: "full", payout: "annuity" }).unfit).toHaveLength(6);
-  expect(ids(result({ protection: "atLeast80" }).main)).toEqual(["garantie", "ruv-garantie-80"]);
+  expect(ids(result({ protection: "atLeast80" }).main)).toEqual(["garantie"]);
   expect(ids(result({ protection: "none" }).alternatives)).toEqual(products.map(product => product.id));
   const guaranteedExcluded = result({ protection: "exclude" });
-  expect(ids(guaranteedExcluded.main)).toEqual(["basis", "ruv-standard", "pro", "ruv-individuell"]);
-  expect(suggestedProducts(guaranteedExcluded)).toEqual([]);
+  expect(ids(guaranteedExcluded.main)).toEqual(["basis", "pro"]);
+  expect(ids(guaranteedExcluded.review)).toEqual(["ruv-standard", "ruv-individuell"]);
   expect(ids(result({ investment: "weight", investmentRequired: true, scope: "whole" }).main))
-    .toEqual(["basis", "ruv-standard", "ruv-individuell"]);
-  expect(ids(result({ investment: "etf" }).main)).toEqual(["ruv-individuell"]);
+    .toEqual(["basis"]);
+  expect(ids(result({ investment: "etf" }).main)).toEqual([]);
+  expect(ids(result({ investment: "etf" }).review)).toEqual(["ruv-individuell", "ruv-garantie-80"]);
   expect(ids(result({ stabilization: "yes" }).main)).toEqual(["basis", "pro"]);
   expect(ids(result({ stabilization: "no" }).main)).toEqual(["basis"]);
   expect(finderQuestions(criteria({ protection: "full", investment: "etf" }), {})).toEqual(["protection", "investment", "payout"]);
   expect(finderQuestions(criteria(scoped), {})).toEqual(["protection", "investment", "scope", "payout"]);
   expect(finderQuestions(criteria({ payout: "annuity" }), {})).not.toContain("stabilization");
-  const short = evaluateFinder(criteria({ protection: "full" }), { start: "2027-01", payout: "2031-12" });
+  const short = evaluateFinder(criteria({ protection: "full" }), { start: "2027-01", payout: "2031-12", birth });
   expect(short.main).toEqual([]);
-  expect(short.unfit.find(({ product }) => product.id === "garantie")?.criteria.at(-1)?.status).toBe("absent");
-  const exact = evaluateFinder(criteria({ protection: "full" }), { start: "2027-01", payout: "2032-01" });
+  expect(short.unfit.find(({ product }) => product.id === "garantie")?.criteria.find(check => check.label === "Mindestvertragslaufzeit")?.status).toBe("absent");
+  const exact = evaluateFinder(criteria({ protection: "full" }), { start: "2027-01", payout: "2032-01", birth });
   expect(ids(exact.main)).toEqual(["garantie"]);
 });
 
@@ -112,6 +114,13 @@ test("AVD-A3-F04: equal entries, manual comparison and dynamic automatic selecti
   await expect(page.locator(".avd-product-row")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("03-finder-neutral.png"), fullPage: true });
   await choose(page, "Auszahlung", "annuity");
+  await expect(page.getByText("Keine vollständige Übereinstimmung")).toBeVisible();
+  await expect(page.getByText("3 zu prüfen")).toBeVisible();
+  await enterStep(page, "A1");
+  await retirementInput(page, "Geburtsjahr (optional)").fill("2004");
+  await enterStep(page, "A2");
+  await enterStep(page, "A3");
+  await choose(page, "Auszahlung", "payoutPlan");
   await expect(page.getByText("3 vollständig passend", { exact: true })).toBeVisible();
   await expect(page.getByText(/3 von höchstens 3 Produkte.*Automatisch vorausgewählt/)).toBeVisible();
   await page.screenshot({ path: info.outputPath("04-finder-aktiv.png"), fullPage: true });
@@ -121,6 +130,7 @@ test("AVD-A3-F04: equal entries, manual comparison and dynamic automatic selecti
   await press(page, "Zurück zur Produktauswahl");
   await press(page, "Wünsche ändern");
   await choose(page, "Beitragsgarantie", "full");
+  await choose(page, "Auszahlung", "annuity");
   await expect(page.getByText("Keine vollständige Übereinstimmung")).toBeVisible();
   await expect(page.getByRole("button", { name: "Direktvergleich öffnen" })).toBeDisabled();
   await press(page, "Zur Produktübersicht");
@@ -130,7 +140,7 @@ test("AVD-A3-F04: equal entries, manual comparison and dynamic automatic selecti
   await expect(page.locator(".avd-manual-selection")).toContainText("Voraussetzung nicht erfüllt");
   await press(page, "Wünsche zurücksetzen");
   await expect(page.getByText("Ein Produkt ausgewählt.")).toBeVisible();
-  await choose(page, "Auszahlung", "annuity");
+  await choose(page, "Auszahlung", "payoutPlan");
   await expect(page.getByText("Ein Produkt ausgewählt.")).toBeVisible();
   await press(page, "Zur automatischen Auswahl");
   await expect(page.getByText(/3 von höchstens 3 Produkte.*Automatisch vorausgewählt/)).toBeVisible();
@@ -142,7 +152,7 @@ test("AVD-A3-F04: equal entries, manual comparison and dynamic automatic selecti
 
 test("AVD-A3-N1-01: term eligibility does not replace customer preference evidence", () => {
   const assess = (input: Partial<ProductCriteria>, payout: string, start: string | null = "2027-01") =>
-    evaluateFinder({ ...emptyProductCriteria, ...input }, { start: start ?? undefined, payout });
+    evaluateFinder({ ...emptyProductCriteria, ...input }, { start: start ?? undefined, payout, birth });
   const january = "2032-01";
   const december = "2028-12";
 
@@ -153,8 +163,8 @@ test("AVD-A3-N1-01: term eligibility does not replace customer preference eviden
   expect(suggestedProducts(wishesOnly)).toEqual([]);
 
   const etfWish = assess({ investment: "etf" }, january);
-  expect(ids(etfWish.review)).toEqual(["ruv-garantie-80"]);
-  expect(suggestedProducts(etfWish)).toEqual(["ruv-individuell"]);
+  expect(ids(etfWish.review)).toEqual(["ruv-individuell", "ruv-garantie-80"]);
+  expect(suggestedProducts(etfWish)).toEqual([]);
 
   const noWishes = assess({}, january);
   expect(noWishes.hasCriteria).toBe(false);
@@ -185,7 +195,9 @@ test("AVD-A3-N1-01: term eligibility does not replace customer preference eviden
   expect(suggestedProducts(mixedWishes)).toEqual([]);
 
   const eligibleWithConfirmedWish = assess({ investment: "etf", payout: "payoutPlan" }, december);
-  expect(suggestedProducts(eligibleWithConfirmedWish)).toEqual(["ruv-individuell"]);
+  expect(suggestedProducts(eligibleWithConfirmedWish)).toEqual([]);
+  expect(eligibleWithConfirmedWish.review.find(({ product }) => product.id === "ruv-individuell")?.criteria)
+    .toContainEqual(expect.objectContaining({ kind: "term", status: "unavailable" }));
   const invalidMust = assess({ protection: "full", investment: "etf", investmentRequired: true, payout: "plan" }, january);
   expect(invalidMust.unfit).toHaveLength(6);
   const unknownStart = assess({ protection: "full", payout: "plan" }, january, null);
@@ -195,6 +207,8 @@ test("AVD-A3-N1-01: term eligibility does not replace customer preference eviden
 
 test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and preserves manual choice", async ({ page }) => {
   await openA3(page);
+  await enterStep(page, "A1");
+  await retirementInput(page, "Geburtsjahr (optional)").fill("1963");
   await enterStep(page, "A4");
   const dates = page.getByText("Sparende und Auszahlbeginn", { exact: true });
   const payout = retirementInput(page, "Angenommener Auszahlbeginn");
@@ -246,18 +260,18 @@ test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and
 
 test("AVD-A3-P01: comparison intent, explicit payout requirements and strict combined matches", () => {
   const assess = (input: Partial<ProductCriteria>, payout?: string) =>
-    evaluateFinder({ ...emptyProductCriteria, ...input }, { start: "2027-01", payout });
+    evaluateFinder({ ...emptyProductCriteria, ...input }, { start: "2027-01", payout, birth });
   const date = "2032-01";
   expect(suggestedProducts(assess({ payout: "compare" }, date))).toEqual([]);
   expect(assess({ payout: "compare" }, date).candidates.every(candidate => candidate.fit === "orientation")).toBe(true);
   expect(suggestedProducts(assess({ payout: "bothOptions" }, date)))
-    .toEqual(["ruv-standard", "ruv-individuell", "ruv-garantie-80"]);
+    .toEqual([]);
   expect(assess({ payout: "bothFund" }, date).review).toHaveLength(3);
   expect(suggestedProducts(assess({ payout: "bothFund" }, date))).toEqual([]);
   const partial = assess({ investment: "weight", payout: "compare", stabilization: "no" }, date);
   expect(suggestedProducts(partial)).toEqual(["basis"]);
   expect(partial.candidates.find(candidate => candidate.product.id === "ruv-garantie-80")?.criteria.map(check => check.status))
-    .toEqual(["conditional", "absent"]);
+    .toEqual(["conditional", "unknown", "unavailable"]);
   const strict = assess({ investment: "weight", payout: "both", stabilization: "no" }, date);
   expect(strict.candidates.find(candidate => candidate.product.id === "basis")?.fit).toBe("partial");
   expect(suggestedProducts(strict)).toEqual([]);
@@ -265,11 +279,11 @@ test("AVD-A3-P01: comparison intent, explicit payout requirements and strict com
   expect(suggestedProducts(mixed)).toEqual([]);
   expect(mixed.review.map(({ product }) => product.id)).toEqual(["ruv-standard", "ruv-individuell", "ruv-garantie-80"]);
   expect(mixed.review.map(candidate => candidate.criteria.find(check => check.label === "Risikoreduzierung")?.status))
-    .toEqual(["unknown", "unknown", "absent"]);
+    .toEqual(["unknown", "unknown", "unknown"]);
   expect(assess({ investment: "model", scope: "whole" }, date)).toEqual(assess({ investment: "model" }, date));
   const tooMany = assess({ protection: "exclude" }, date);
-  expect(tooMany.main).toHaveLength(4);
-  expect(suggestedProducts(tooMany)).toEqual([]);
+  expect(tooMany.main).toHaveLength(2);
+  expect(tooMany.review).toHaveLength(2);
   expect(suggestedProducts(assess({ protection: "full", payout: "plan" }))).toEqual([]);
 });
 
@@ -318,6 +332,8 @@ test("AVD-A3-P02: fund and scope follow-ups clear when no longer applicable", as
 
 test("AVD-A3-HOLD-01: payout dates hide and restore a previously stated stabilization wish", async ({ page }) => {
   await openA3(page);
+  await enterStep(page, "A1");
+  await retirementInput(page, "Geburtsjahr (optional)").fill("1963");
   await enterStep(page, "A4");
   const dates = page.getByText("Sparende und Auszahlbeginn", { exact: true });
   const payout = retirementInput(page, "Angenommener Auszahlbeginn");

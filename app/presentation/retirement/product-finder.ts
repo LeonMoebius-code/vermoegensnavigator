@@ -1,3 +1,4 @@
+import { monthIndex } from "../../domain/retirement/premium-calendar";
 import {
   comparisonLimit, nextProductAnswers, preferenceMatches, productQuestions, products,
   type FeatureStatus, type FinderContext, type Product, type ProductCriteria, type ProductId, type ProductQuestionKey,
@@ -11,7 +12,7 @@ export const fitLabels: Record<Fit, string> = {
 };
 export type Candidate = { product: Product; criteria: Criterion[]; fit: Fit };
 const isExcluded = (criteria: Criterion[]) => criteria.some(check => check.kind !== "wish" && check.status === "absent");
-const isOpen = (check: Criterion) => check.status === "conditional" || check.status === "unknown";
+const isOpen = (check: Criterion) => check.status === "conditional" || check.status === "unknown" || check.status === "unavailable";
 const payoutRequired = (payout: ProductCriteria["payout"]) => payout === "annuity" || payout === "bothOptions" || payout === "bothFund";
 const hasCustomScope = (investment: ProductCriteria["investment"]) => investment === "etf" || investment === "weight";
 
@@ -36,28 +37,70 @@ export function criteriaSummary(answers: ProductCriteria, visibleQuestions: read
   });
 }
 
-function termChecks(product: Product, { start, payout, firstYearContribution }: FinderContext, hasPreference: boolean): Criterion[] {
+function rangeStatus(low: number, high: number, minimum = -Infinity, maximum = Infinity): FeatureStatus {
+  if (low >= minimum && high <= maximum) return "supported";
+  return high < minimum || low > maximum ? "absent" : "unknown";
+}
+
+export function termChecks(product: Product, context: FinderContext, hasPreference: boolean): Criterion[] {
+  const { start, payout, birth, payoutAge, timingIssue, firstYearContribution, fullContributionYear } = context;
   const checks: Criterion[] = [];
-  if (product.provider === "R+V" && firstYearContribution !== undefined && firstYearContribution < 12000) {
-    checks.push({ label: "Mindestbeitrag", kind: "term", status: "conditional",
-      detail: "R+V nennt 120 € jährlich. Prüfen Sie den geplanten Eigenbeitrag im ersten Beitragsjahr." });
-  }
+  const add = (label: string, status: FeatureStatus, detail: string) => {
+    checks.push({ label, kind: "term", status, detail });
+  };
+  if (timingIssue) add("Geplanter Auszahlbeginn", "unknown", timingIssue);
   const rule = product.termRule;
   if (!rule) return checks;
-  const label = "Geplanter Auszahlbeginn";
+
+  if (firstYearContribution !== undefined) {
+    if (rule.annualMaximumCents !== undefined && firstYearContribution > rule.annualMaximumCents) {
+      add("Tariflicher Höchstbeitrag", "absent", "Die geplanten Eigenbeiträge überschreiten den tariflichen Jahreshöchstbeitrag.");
+    }
+    if (rule.firstYearMinimumCents !== undefined && firstYearContribution < rule.firstYearMinimumCents) {
+      add("Tariflicher Mindestbeitrag", fullContributionYear ? "absent" : "conditional",
+        "Den Mindestbeitrag anhand der eindeutig zugeordneten Eigenbeiträge des Beitragsjahrs prüfen.");
+    }
+  }
+
+  if (rule.durationUnavailable && hasPreference) {
+    add("Mindestvertragslaufzeit", "unavailable", "Nicht verfügbar");
+  }
   if (!payout) {
-    if (hasPreference) checks.push({ label, kind: "term", status: "unknown", detail: product.earliestPayout + " Der geplante Monat ist offen." });
-    return checks;
+    if (!timingIssue && hasPreference && (rule.earliest || rule.months || rule.payoutAgeMin !== undefined || rule.payoutAgeMax !== undefined)) {
+      add("Geplanter Auszahlbeginn", "unknown", "Der geplante Auszahlbeginn ist offen.");
+    }
+  } else {
+    const [first, last] = typeof payout === "string" ? [payout, payout] : payout;
+    const low = monthIndex(first), high = monthIndex(last);
+    if (rule.earliest) {
+      const status = rangeStatus(low, high, monthIndex(rule.earliest));
+      add("Frühester Auszahlungstermin", status, status === "absent"
+        ? "Der geplante Auszahlbeginn liegt vor dem angekündigten Start der Auszahlphase."
+        : product.earliestPayout);
+    }
+    if (rule.months) {
+      const status = start ? rangeStatus(low - monthIndex(start), high - monthIndex(start), rule.months) : "unknown";
+      add("Mindestvertragslaufzeit", status, start ? product.minimumTerm : "Der maßgebliche Vertragsbeginn ist offen.");
+    }
+    if (rule.payoutAgeMin !== undefined || rule.payoutAgeMax !== undefined) {
+      const min = (rule.payoutAgeMin ?? -Infinity) * 12, max = (rule.payoutAgeMax ?? Infinity) * 12;
+      const ages = payoutAge !== undefined ? [payoutAge * 12, payoutAge * 12]
+        : birth ? [low - monthIndex(birth[1]), high - monthIndex(birth[0])] : null;
+      const status = !ages || (rule.reviewEarlierPayout && ages[0] < min)
+        || (rule.reviewUpperAgeBoundary && ages[0] <= max && ages[1] >= max)
+        ? "unknown" : rangeStatus(ages[0], ages[1], min, max);
+      if (hasPreference || status === "absent") add("Alter bei Auszahlbeginn", status,
+        status === "absent" ? "Das Alter bei Auszahlbeginn liegt außerhalb des angekündigten Altersfensters."
+          : "Das Alter bei Auszahlbeginn anhand des Geburts- und Auszahlmonats prüfen.");
+    }
   }
-  if (rule.earliest && payout < rule.earliest) {
-    return [...checks, { label, kind: "term", status: "absent", detail: "Der geplante Auszahlbeginn liegt vor dem angekündigten Start der Auszahlphase." }];
+  if (rule.entryAgeMin !== undefined || rule.entryAgeMax !== undefined) {
+    const status = start && birth ? rangeStatus(monthIndex(start) - monthIndex(birth[1]),
+      monthIndex(start) - monthIndex(birth[0]), (rule.entryAgeMin ?? -Infinity) * 12,
+      (rule.entryAgeMax ?? Infinity) * 12 + 11) : "unknown";
+    if (hasPreference || status === "absent") add("Eintrittsalter", status, "Das tarifliche Eintrittsalter ist am Vertragsbeginn maßgeblich.");
   }
-  if (!rule.months) return checks;
-  if (!start) return [...checks, { label, kind: "term", status: "unknown", detail: product.minimumTerm + " Der geplante Sparbeginn ist offen." }];
-  const monthNumber = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
-  const fits = monthNumber(payout) - monthNumber(start) >= rule.months;
-  return [...checks, { label, kind: "term", status: fits ? "supported" : "absent",
-    detail: fits ? "Der Plan berücksichtigt die angekündigte Fünfjahresfrist." : "Der Plan unterschreitet die angekündigte Fünfjahresfrist." }];
+  return checks;
 }
 
 function candidateFor(product: Product, answers: ProductCriteria, context: FinderContext): Candidate {
@@ -77,14 +120,16 @@ function candidateFor(product: Product, answers: ProductCriteria, context: Finde
   if (match.stabilization) criteria.push({ label: "Risikoreduzierung", status: match.stabilization, kind: "wish", detail: product.management });
   const hasPreference = criteria.length > 0;
   criteria.push(...termChecks(product, context, hasPreference));
-  const fit = isExcluded(criteria) ? "blocked" : criteria.some(isOpen) ? "review"
-    : criteria.some(check => check.status === "absent") ? "partial" : hasPreference ? "full" : "orientation";
+  const wishMiss = criteria.some(check => check.kind === "wish" && check.status === "absent");
+  const needsReview = criteria.some(check => isOpen(check) && (check.kind !== "term" || !wishMiss));
+  const fit = isExcluded(criteria) ? "blocked" : needsReview ? "review"
+    : wishMiss ? "partial" : hasPreference ? "full" : "orientation";
   return { product, criteria, fit };
 }
 
-export function finderQuestions(answers: ProductCriteria, context: FinderContext): ProductQuestionKey[] {
+export function finderQuestions(answers: ProductCriteria, context: FinderContext, availableProducts: readonly Product[] = products): ProductQuestionKey[] {
   const withoutFollowUps = { ...answers, scope: "" as const, stabilization: "" as const };
-  const possible = (criteria: ProductCriteria) => products.filter(product =>
+  const possible = (criteria: ProductCriteria) => availableProducts.filter(product =>
     candidateFor(product, criteria, context).fit !== "blocked");
   const keys: ProductQuestionKey[] = ["protection", "investment"];
   if (hasCustomScope(answers.investment) && possible(withoutFollowUps).some(product =>
@@ -107,8 +152,8 @@ export function nextProductCriteria(input: ProductCriteria, current: ProductCrit
   return { ...answers, protection: answers.protection === "none" ? "open" : answers.protection, investmentRequired, scope };
 }
 
-export function evaluateFinder(answers: ProductCriteria, context: FinderContext) {
-  const candidates = products.map(product => candidateFor(product, answers, context));
+export function evaluateFinder(answers: ProductCriteria, context: FinderContext, availableProducts: readonly Product[] = products) {
+  const candidates = availableProducts.map(product => candidateFor(product, answers, context));
   const hasPreference = candidates.some(candidate => candidate.criteria.some(check => check.kind !== "term"));
   return {
     candidates,

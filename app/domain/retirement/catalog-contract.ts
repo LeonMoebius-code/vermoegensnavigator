@@ -71,7 +71,7 @@ export type ParameterData = {
   productId: string | null;
   tariffId: string | null;
   phase: "savings" | "payout" | null;
-  unit: "annual_ratio" | "ratio" | "eur" | "years" | "months" | "date";
+  unit: "annual_ratio" | "ratio" | "eur" | "years" | "months" | "date" | "text";
   value: ParameterValue;
   models: { model: Model; version: string }[];
   approval: "approved" | "proposed" | "open";

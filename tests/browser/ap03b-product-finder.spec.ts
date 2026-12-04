@@ -53,20 +53,22 @@ test("AP03B-01/09/10/12/17/18: six source-dated products, separate bank status, 
 
   const market = page.locator(".avd-market-status");
   await expect(market.getByText(/Produktmerkmale vorläufig.*Verfügbarkeit und Vertriebsfreigabe bei der Bank sind offen/)).toBeVisible();
-  await expect(grid.getByText("Noch nicht verfügbar", { exact: true })).toHaveCount(6);
-  await expect(market.locator("time")).toHaveAttribute("datetime", "2026-12-03");
+  await expect(grid.locator(".avd-cost-status").filter({ hasText: "Nicht verfügbar" })).toHaveCount(5);
+  await expect(card(page, "basis")).toContainText("Ca. 0,65 %");
+  await expect(card(page, "ruv-standard")).toContainText("Gesetzlicher Kostendeckel: 1 % p. a.");
+  await expect(market.locator("time")).toHaveAttribute("datetime", "2026-12-04");
   await market.getByText("Quellen", { exact: true }).click();
-  await expect(market.getByRole("link")).toHaveCount(6);
+  await expect(market.getByRole("link")).toHaveCount(7);
   await market.getByText("Quellen", { exact: true }).click();
   await button(page, "Berateransicht").click();
   for (const id of Object.keys(productNames) as ProductId[]) {
     const product = card(page, id);
     await product.locator("summary").filter({ hasText: /^Details$/ }).click();
     await product.getByText("Fachliche Anlagedetails und Kostenstatus").click();
-    await expect(product.getByText(/Vergleichbare Effektivkosten sind für diese Ansicht offen/)).toBeVisible();
+    await expect(product.getByText(/Endgültige Tarif- und Zertifizierungsunterlagen/)).toBeVisible();
     await expect(product.getByText("Mindestvertragslaufzeit", { exact: true })).toBeVisible();
     await product.getByText("Herstellerquellen", { exact: true }).click();
-    await expect(product.getByRole("link")).toHaveCount(id === "pro" || id === "garantie" ? 4 : 3);
+    await expect(product.getByRole("link")).toHaveCount(id.startsWith("ruv-") && id !== "ruv-standard" ? 3 : 4);
     const domain = id.startsWith("ruv-") ? /https:\/\/www\.ruv\.de\// : /https:\/\/www\.union-investment\.de\//;
     for (const link of await product.getByRole("link").all()) await expect(link).toHaveAttribute("href", domain);
   }
@@ -74,7 +76,7 @@ test("AP03B-01/09/10/12/17/18: six source-dated products, separate bank status, 
 
   await expect(card(page, "ruv-individuell")).toContainText("Elf aktive und passive ETFs");
   await expect(card(page, "ruv-individuell")).toContainText("Komfortportfolio");
-  await expect(card(page, "ruv-individuell")).toContainText("ISINs, TER und Gewichte der Komfortportfolios noch offen");
+  await expect(card(page, "ruv-individuell")).toContainText("ISINs, TER und Gewichte der Komfortportfolios: Nicht verfügbar");
   await expect(card(page, "ruv-garantie-80")).toContainText("Sicherungsvermögen");
   await expect(card(page, "ruv-garantie-80")).toContainText("ETF-Teil");
   await expect(grid).not.toContainText(/\bTarifkennung\s*[:–-]\s*[A-Z]{2,5}\b|\b[A-Z]{2}[A-Z0-9]{10}\b|\b0\s*%\s*(?:Effektivkosten|Kosten)/);
@@ -158,7 +160,7 @@ test("AP03B-03/04/05/06/07/08/11: explicit feature statuses, two then three colu
   await expect(headings()).toHaveText([productNames.pro, productNames["ruv-individuell"], productNames["ruv-garantie-80"]]);
   await expect(cell(page, "Abgleich mit Ihren Wünschen", "ruv-garantie-80")).toContainText("Beitragsgarantie (Muss) · Ja");
   await expect(cell(page, "Freie ETF-Auswahl", "ruv-garantie-80")).toContainText("Tarifabhängig");
-  await expect(cell(page, "Mindestvertragslaufzeit", "ruv-garantie-80")).toContainText("Tarifspezifische Mindestlaufzeit noch offen");
+  await expect(cell(page, "Mindestvertragslaufzeit", "ruv-garantie-80")).toContainText("Nicht verfügbar");
   await comparison(page).getByRole("button", { name: "UniVorsorge Pro abwählen" }).click();
   await expect(comparison(page).getByRole("heading", { level: 2 })).toBeFocused();
   await expect(headings()).toHaveCount(2);
@@ -262,13 +264,13 @@ for (const [preference, heading, status, value, kind] of [
     }
     await button(page, "Direktvergleich öffnen").click();
     await expect(row(page, "Lebenslange Rente").locator(".avd-compare-common")).toHaveCount(1);
-    await expect(row(page, "Lebenslange Rente")).toContainText("keine Übertragung an einen Versicherer");
+    await expect(row(page, "Lebenslange Rente")).toContainText("ein separater Anbieterwechsel");
     await expect(row(page, "Auszahlplan").getByText("Ja, fondsgebunden", { exact: false })).toHaveCount(1);
     for (const id of unionIds) {
       const payoutDetails = comparison(page).getByText(`Details und Quellen · ${productNames[id]}`, { exact: true });
       await payoutDetails.click();
       const payouts = payoutDetails.locator("..");
-      await expect(payouts).toContainText("auch keine Übertragung an einen Versicherer zum Beginn der Auszahlphase innerhalb des Produkts");
+      await expect(payouts).toContainText("ein separater Anbieterwechsel und dessen Bedingungen vor Auszahlbeginn zu klären");
       await payouts.getByText("Herstellerquellen", { exact: true }).click();
       await expect(payouts.getByRole("link", { name: "Herstellerquelle zur Auszahlung" })).toHaveAttribute("href", /wie-funktioniert-die-auszahlung-aus-dem-altersvorsorgedepot$/);
       await expect(cell(page, "Abgleich mit Ihren Wünschen", id)).toContainText(`Auszahlung (${kind}) · ${status}`);
@@ -294,13 +296,13 @@ for (const [preference, status, value, kind] of [
     await button(page, "Direktvergleich öffnen").click();
     await expect(row(page, "Lebenslange Rente").locator(".avd-compare-common")).toHaveCount(1);
     await expect(row(page, "Auszahlplan").locator(".avd-compare-common")).toHaveCount(1);
-    await expect(row(page, "Auszahlplan")).toContainText("Die Fondsmechanik ist öffentlich nicht belegt");
+    await expect(row(page, "Auszahlplan")).toContainText("Anlagemechanik im Auszahlplan: Nicht verfügbar");
     await expect(cell(page, "Anlageaufteilung", "ruv-standard")).toContainText("Startgewichte offen");
     for (const id of ruvIds) {
       const payoutDetails = comparison(page).getByText(`Details und Quellen · ${productNames[id]}`, { exact: true });
       await payoutDetails.click();
       const payouts = payoutDetails.locator("..");
-      await expect(payouts).toContainText("Die Fondsmechanik ist öffentlich nicht belegt");
+      await expect(payouts).toContainText("Anlagemechanik im Auszahlplan: Nicht verfügbar");
       await payouts.getByText("Herstellerquellen", { exact: true }).click();
       await expect(payouts.getByRole("link", { name: "Herstellerquelle zur Auszahlung" })).toHaveAttribute("href", "https://www.ruv.de/altersvorsorge/private-rentenversicherung/altersvorsorgedepot");
       await expect(cell(page, "Abgleich mit Ihren Wünschen", id)).toContainText(`Auszahlung (${kind}) · ${status === "Noch zu prüfen" ? "Offen" : "Ja"}`);
