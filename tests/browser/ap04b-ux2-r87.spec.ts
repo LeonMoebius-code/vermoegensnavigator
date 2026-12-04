@@ -384,7 +384,7 @@ test("R87-20 leerer A4-Start blockiert Neuberechnung und hinterlässt keine NaN-
 
 async function cards(page: Page) {
   await enterStep(page, "A3");
-  await button(page, "Produkte direkt vergleichen").click();
+  await button(page, "Produkte vergleichen").click();
   return page.locator(".retirement-product-grid").getByRole("checkbox");
 }
 
@@ -534,7 +534,7 @@ test("R87-31 echte A3-Batch schützt Dreiergrenze bei vier Produktaktionen vor d
   const labels = await checkboxes.evaluateAll(nodes => nodes.slice(0, 4).map(node => node.getAttribute("aria-label")));
   expect(labels).toHaveLength(4);
   expect(new Set(labels).size).toBe(4);
-  expect(labels.every(label => label?.endsWith("für Detailvergleich auswählen"))).toBe(true);
+  expect(labels.every(label => label?.endsWith("auswählen"))).toBe(true);
   await batch(page, labels.map(label => ({ control: label!, checked: true })));
   await expect(page.locator(".retirement-product-grid").getByRole("checkbox", { checked: true })).toHaveCount(3);
   await expect(checkboxes.nth(3)).not.toBeChecked();
