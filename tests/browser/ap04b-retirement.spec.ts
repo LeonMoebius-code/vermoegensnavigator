@@ -49,7 +49,11 @@ test("A4B-01: six qualitative products, max three, no hidden product simulation"
   await button(page, "Direktvergleich öffnen").click();
   const comparison = page.getByRole("region", { name: "Ihre Produkte im Vergleich" });
   await expect(comparison.getByRole("heading", { name: "Effektivkosten p. a." })).toBeVisible();
-  await expect(comparison.getByText("Noch nicht verfügbar", { exact: true })).toHaveCount(3);
+  const costs = comparison.locator(".retirement-product-row").filter({
+    has: page.getByRole("heading", { name: "Effektivkosten p. a.", exact: true }),
+  });
+  await expect(costs.getByText(/Modellwert/)).toHaveCount(3);
+  await expect(costs.getByText("0,65 % · Modellwert", { exact: true })).toBeVisible();
   await expect(comparison.getByText(/Produktmerkmale vorläufig/)).toBeVisible();
   await expect(comparison.getByText("Zum Auszahlbeginn", { exact: true })).toBeVisible();
   const guaranteeRow = comparison.locator(".retirement-product-row").filter({ has: page.getByRole("heading", { name: "Beitragsgarantie", exact: true }) });

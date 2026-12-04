@@ -7,7 +7,8 @@ import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId
   type Comparison, type NewScenario, type OldDraft, type OldField, type OldPreview, type NewPreview } from "./old-riester-adapter";
 import { emptyRiesterJourney, RiesterJourney } from "./riester-journey";
 import { RetirementProducts, type ProductFinderStep } from "./retirement-products";
-import { emptyProductCriteria, nextProductSelection, products, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
+import { emptyProductCriteria, finderProducts, nextProductSelection, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
+import { finderTiming } from "./product-finder-timing";
 import { criteriaSummary, evaluateFinder, fitLabels, nextProductCriteria, suggestedProducts } from "./product-finder";
 import { RetirementCapital, type CapitalView } from "./retirement-capital";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, runCustomerCapital, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
@@ -61,6 +62,7 @@ type Step = AStep | "choice" | "b1" | "b2";
 export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: PremiumWorkspace }>(function RetirementEntry({ workspace }, ref) {
   const catalog = useMemo(() => workspace ? modelCatalog(workspace.catalog, "internal") : null, [workspace?.catalog]);
   const allowedWorkspace = workspace && catalog && (workspace.scope === "internal" || productChannelAllowed(catalog, "display")) ? workspace : null;
+  const availableProducts = useMemo(() => finderProducts(allowedWorkspace, catalog), [allowedWorkspace, catalog]);
   const [step, setStep] = useState<Step>("choice");
   const [advisor, setAdvisor] = useState(false);
   const [plan, setPlan] = useState(emptyCustomerPlan);
@@ -247,7 +249,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     return true;
   };
   const suggestedSelection = (answers: ProductCriteria, selected: readonly ProductId[], context: FinderContext) =>
-    nextProductSelection(suggestedProducts(evaluateFinder(answers, context)), selected) ?? selected;
+    nextProductSelection(suggestedProducts(evaluateFinder(answers, context, availableProducts)), selected) ?? selected;
   const changeProductAnswers = (input: ProductCriteria) => {
     const current = currentFinder.current;
     const answers = nextProductCriteria(input, current.answers);
@@ -338,25 +340,22 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const dossierChoice = hypothesisBinding(plan, activePaymentBasis.timeline, fundingEvidence);
   const dossierActive = Boolean(dossierChoice && dossierChoice === fundingEvidence?.activation);
   const payments = activePaymentBasis.payments;
-  const finderStart = activePaymentBasis.timeline?.contributions.kind === "regular"
-    ? activePaymentBasis.timeline.contributions.first : undefined;
-  const finderPayout = activePaymentBasis.timeline?.payoutStart?.month;
-  const firstYearContribution = !fundingEvidence && finderStart && payments.status === "valid" ? payments.total : undefined;
-  const finderContext: FinderContext = { start: finderStart, payout: finderPayout, firstYearContribution };
+  const multipleContracts = answers.otherContract || plan.evidence.contract === "multiple";
+  const existingContract = Boolean(fundingEvidence) || multipleContracts || plan.evidence.regime === "old";
+  const finderContext = useMemo(() => finderTiming(plan, premiumTiming, existingContract),
+    [plan, premiumTiming, existingContract]);
   // Timeline edits recheck automatic matches against the stored wishes.
   useEffect(() => {
     const current = currentFinder.current;
     if (current.mode !== "automatic") return;
-    const context = { start: finderStart, payout: finderPayout, firstYearContribution };
-    const selected = suggestedSelection(current.answers, current.selected, context);
+    const selected = suggestedSelection(current.answers, current.selected, finderContext);
     if (selected !== current.selected) changeFinder({ ...current, selected });
-  }, [finderStart, finderPayout, firstYearContribution]);
+  }, [finderContext, availableProducts]);
   const finderPreferences = criteriaSummary(productFinder.answers);
   const selectedFinderConflicts = step === "a4" && productFinder.mode === "manual"
-    ? evaluateFinder(productFinder.answers, finderContext).candidates.filter(candidate =>
+    ? evaluateFinder(productFinder.answers, finderContext, availableProducts).candidates.filter(candidate =>
       productFinder.selected.includes(candidate.product.id) && candidate.fit !== "full" && candidate.fit !== "orientation")
     : [];
-  const multipleContracts = answers.otherContract || plan.evidence.contract === "multiple";
   const activeSelection = activePaymentBasis.effective && premiumTiming.mode !== "holdings_only" && !multipleContracts
     ? matchingFunding(activePaymentBasis.effective, premiumFunding, activePaymentBasis.timeline) : null;
   const check = fundingCheck(answers, plan.birthYear, paymentYear(plan.capital.start));
@@ -485,7 +484,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         </div>
       </>
       : step === "a3" ? <RetirementProducts selected={productFinder.selected} toggleSelection={toggleProduct} answers={productFinder.answers}
-        changeAnswers={changeProductAnswers} context={finderContext} step={productStep} navigate={setProductStep} advisor={advisor}
+        changeAnswers={changeProductAnswers} context={finderContext} availableProducts={availableProducts} step={productStep} navigate={setProductStep} advisor={advisor}
         selectionMode={productFinder.mode} applySuggestion={applyProductSuggestion}
         configuration={configureProducts(true)} back={() => navigateA("a2")} next={() => navigateA("a4")} /> : <>
         {selectedFinderConflicts.length > 0 && <p className="avd-note">
@@ -494,7 +493,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         {(finderPreferences.length > 0 || productFinder.selected.length > 0) && <details className="retirement-help avd-finder-handoff">
           <summary>Produktwünsche aus A3</summary>
           {finderPreferences.length > 0 && <ul>{finderPreferences.map(preference => <li key={preference}>{preference}</li>)}</ul>}
-          {productFinder.selected.length > 0 && <p>Übernommen: {products.filter(product => productFinder.selected.includes(product.id)).map(product => product.name).join(", ")}</p>}
+          {productFinder.selected.length > 0 && <p>Übernommen: {availableProducts.filter(product => productFinder.selected.includes(product.id)).map(product => product.name).join(", ")}</p>}
           <button onClick={() => navigateA("a3")}>Zur Produktfindung</button>
         </details>}
         <PremiumModelPanel headingRef={title} plan={plan} caseId={premiumId} caseRevision={premiumRevision} controller={premiumController}
