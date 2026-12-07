@@ -15,9 +15,13 @@ const percent = new Intl.NumberFormat("de-DE", { style: "percent", maximumFracti
 export const monthLabel = (month: string) => month.slice(5) + "/" + month.slice(0, 4);
 export const chartMoney = (cents: number) => money.format(cents / 100);
 
-function scaleFor(series: readonly ChartSeries[], isPercent: boolean) {
+function scaleFor(series: readonly ChartSeries[], isPercent: boolean, bandsUsePlotCoordinates: boolean) {
   if (isPercent) return { low: 0, high: 100, ticks: [0, 25, 50, 75, 100] };
-  const values = series.flatMap(line => [...line.values, ...line.band?.from ?? [], ...line.band?.to ?? []].filter(value => value !== null));
+  const values = series.flatMap(({ values, band }) => {
+    const coordinates = band ? [...band.from, ...band.to] : [];
+    return (bandsUsePlotCoordinates && band ? coordinates : [...values, ...coordinates])
+      .filter(value => value !== null);
+  });
   const min = Math.min(0, ...values), max = Math.max(0, ...values);
   const range = Math.max(max - min, 100);
   const unit = 10 ** Math.floor(Math.log10(range / 4));
@@ -55,7 +59,7 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
   const left = annual ? 69 : 65, right = width - (annual ? 9 : 22), top = 13, bottom = height - 30;
   const last = months.length - 1;
   const index = active === null ? null : Math.min(Math.max(active, 0), last);
-  const { low, high, ticks } = scaleFor(series, isPercent);
+  const { low, high, ticks } = scaleFor(series, isPercent, annual);
   const x = (i: number) => left + (right - left) * i / Math.max(1, last);
   const y = (value: number) => bottom - (bottom - top) * (value - low) / (high - low);
   const details = series.filter(line => line.detail !== false);

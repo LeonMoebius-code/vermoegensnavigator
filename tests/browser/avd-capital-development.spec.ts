@@ -127,6 +127,8 @@ test("A4.1: holdings retain opening capital, losses and input errors without a s
   await expect(capital(page)).toHaveText("9.000,00 €");
   await expect(capital(page, "own")).toHaveText("0,00 €");
   await expect(capital(page, "growth")).toHaveText("-1.000,00 €");
+  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true })
+    .locator("svg text").filter({ hasText: /^-/ })).toHaveCount(0);
   await retirementInput(page, "Kapital bewerten bis Monat").fill("2026-12");
   await expect(capital(page)).toHaveCount(0);
   await expect(page.getByText("Endkapital offen", { exact: true })).toBeVisible();
