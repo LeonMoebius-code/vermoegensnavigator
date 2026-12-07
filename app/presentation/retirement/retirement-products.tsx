@@ -28,7 +28,7 @@ function Guarantee({ product }: { product: Product }) {
 
 function ProtectionTarget({ product }: { product: Product }) {
   if (product.protection.kind !== "target") return <>Kein separates Ziel ausgewiesen</>;
-  return <><strong>{new Intl.NumberFormat("de-DE", { style: "percent" }).format(product.protection.rate)} Wertsicherungsziel</strong><small>{product.protection.basis}. Zielwert kann unterschritten werden.</small></>;
+  return <><strong>{new Intl.NumberFormat("de-DE", { style: "percent" }).format(product.protection.rate)} Wertsicherungsziel</strong><small>{product.protection.commitment}</small></>;
 }
 
 function PayoutSummary({ product }: { product: Product }) {

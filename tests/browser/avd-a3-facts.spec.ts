@@ -44,9 +44,11 @@ test("AVD-A3-FACTS-01: an authorised synthetic catalog contributes facts and bou
   expect(standard.canSkipStabilization).toEqual("supported");
   const start = "2030-01";
   const birth = ["1967-01", "1967-01"] as const;
-  expect(termChecks(standard, { start, payout: ["2033-10", "2033-12"] }, true)[0].status).toBe("unknown");
-  expect(termChecks(standard, { start, payout: ["2033-12", "2034-01"] }, true)[0].status).toBe("supported");
-  expect(termChecks(standard, { start, payout: ["2032-12", "2033-11"] }, true)[0].status).toBe("absent");
+  const duration = (payout: readonly [string, string]) => termChecks(standard, { start, payout }, true)
+    .find(check => check.label === "Mindestvertragslaufzeit")?.status;
+  expect(duration(["2033-10", "2033-12"])).toBe("unknown");
+  expect(duration(["2033-12", "2034-01"])).toBe("supported");
+  expect(duration(["2032-12", "2033-11"])).toBe("absent");
   const wishes = { ...emptyProductCriteria, stabilization: "no" as const };
   expect(suggestedProducts(evaluateFinder(wishes, { start, payout: "2034-01", birth }, matched)))
     .toEqual(["basis", "ruv-standard", "pro"]);

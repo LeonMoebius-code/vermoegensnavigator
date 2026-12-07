@@ -38,12 +38,13 @@ export function criteriaSummary(answers: ProductCriteria, visibleQuestions: read
 }
 
 function rangeStatus(low: number, high: number, minimum = -Infinity, maximum = Infinity): FeatureStatus {
+  if (low > high) return "unknown";
   if (low >= minimum && high <= maximum) return "supported";
   return high < minimum || low > maximum ? "absent" : "unknown";
 }
 
 export function termChecks(product: Product, context: FinderContext, hasPreference: boolean): Criterion[] {
-  const { start, payout, birth, payoutAge, timingIssue, firstYearContribution, fullContributionYear } = context;
+  const { start, existingContract, payout, birth, payoutAge, timingIssue, firstYearContribution, fullContributionYear } = context;
   const checks: Criterion[] = [];
   const add = (label: string, status: FeatureStatus, detail: string) => {
     checks.push({ label, kind: "term", status, detail });
@@ -51,6 +52,15 @@ export function termChecks(product: Product, context: FinderContext, hasPreferen
   if (timingIssue) add("Geplanter Auszahlbeginn", "unknown", timingIssue);
   const rule = product.termRule;
   if (!rule) return checks;
+
+  const startMonth = start ? monthIndex(start) : null;
+  if (rule.launchMonth && !existingContract && (startMonth !== null || hasPreference)) {
+    const status = startMonth === null ? "unknown" : rangeStatus(startMonth, startMonth, monthIndex(rule.launchMonth));
+    add("Frühester Vertragsbeginn", status, status === "absent"
+      ? "Der geplante Neuabschluss liegt vor der Markteinführung."
+      : status === "unknown" ? "Der geplante Beginn des Neuvertrags ist offen."
+        : "Der geplante Neuabschluss liegt ab der Markteinführung.");
+  }
 
   const validContribution = typeof firstYearContribution === "number"
     && Number.isSafeInteger(firstYearContribution) && firstYearContribution >= 0;
@@ -73,24 +83,26 @@ export function termChecks(product: Product, context: FinderContext, hasPreferen
   if (rule.durationUnavailable && hasPreference) {
     add("Mindestvertragslaufzeit", "unavailable", "Nicht verfügbar");
   }
-  if (!payout) {
-    if (!timingIssue && hasPreference && (rule.earliest || rule.months || rule.payoutAgeMin !== undefined || rule.payoutAgeMax !== undefined)) {
+  const payoutRange = typeof payout === "string" ? [payout, payout] as const : payout;
+  const payoutMonths = payoutRange ? [monthIndex(payoutRange[0]), monthIndex(payoutRange[1])] as const : null;
+  if (rule.earliest && (payoutMonths || hasPreference)) {
+    const status = payoutMonths ? rangeStatus(payoutMonths[0], payoutMonths[1], monthIndex(rule.earliest)) : "unknown";
+    add("Frühester Auszahlungstermin", status, status === "absent"
+      ? "Der geplante Auszahlbeginn liegt vor dem frühesten regulären Auszahlbeginn."
+      : product.earliestPayout);
+  }
+  if (rule.months && (payoutMonths || hasPreference)) {
+    const status = startMonth !== null && payoutMonths
+      ? rangeStatus(payoutMonths[0] - startMonth, payoutMonths[1] - startMonth, rule.months) : "unknown";
+    add("Mindestvertragslaufzeit", status, startMonth === null
+      ? "Der maßgebliche Vertragsbeginn ist offen." : product.minimumTerm);
+  }
+  if (rule.payoutAgeMin !== undefined || rule.payoutAgeMax !== undefined) {
+    if (!payoutMonths && !timingIssue && hasPreference && !rule.earliest && !rule.months) {
       add("Geplanter Auszahlbeginn", "unknown", "Der geplante Auszahlbeginn ist offen.");
     }
-  } else {
-    const [first, last] = typeof payout === "string" ? [payout, payout] : payout;
-    const low = monthIndex(first), high = monthIndex(last);
-    if (rule.earliest) {
-      const status = rangeStatus(low, high, monthIndex(rule.earliest));
-      add("Frühester Auszahlungstermin", status, status === "absent"
-        ? "Der geplante Auszahlbeginn liegt vor dem angekündigten Start der Auszahlphase."
-        : product.earliestPayout);
-    }
-    if (rule.months) {
-      const status = start ? rangeStatus(low - monthIndex(start), high - monthIndex(start), rule.months) : "unknown";
-      add("Mindestvertragslaufzeit", status, start ? product.minimumTerm : "Der maßgebliche Vertragsbeginn ist offen.");
-    }
-    if (rule.payoutAgeMin !== undefined || rule.payoutAgeMax !== undefined) {
+    if (payoutMonths) {
+      const [low, high] = payoutMonths;
       const min = (rule.payoutAgeMin ?? -Infinity) * 12, max = (rule.payoutAgeMax ?? Infinity) * 12;
       const ages = payoutAge !== undefined ? [payoutAge * 12, payoutAge * 12]
         : birth ? [low - monthIndex(birth[1]), high - monthIndex(birth[0])] : null;
