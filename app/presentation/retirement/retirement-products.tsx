@@ -13,7 +13,7 @@ const criterionLabels = { requirement: "Muss", wish: "Wunsch", term: "Produktvor
 const unavailableCosts = "Nicht verfügbar";
 
 function ProductCost({ product }: { product: Product }) {
-  return <>{product.cost ?? unavailableCosts}
+  return <><span>{product.cost ?? unavailableCosts}</span>
     {product.manufacturerCost && <small>Herstellerangabe · {product.manufacturerCost}</small>}
     {product.costNote && <small>{product.costNote}</small>}
   </>;
