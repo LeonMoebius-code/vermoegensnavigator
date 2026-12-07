@@ -60,6 +60,8 @@ export function projectFinderProducts(baseline: readonly Product[], catalog: Mod
       const rate = guarantee.kind === "contribution_guarantee"
         ? catalog.get(guarantee.rate, "A3 guarantee").data.value.value : null;
       const target = records.find(({ data }) => data.name === "Wertsicherungsziel")?.data.value.value;
+      const targetBasis = typeof target === "number"
+        ? percent.format(target).replace(",00", "") + " des Kapitals zu Beginn der Stabilisierungsphase" : "";
       const protection = rate === .8 || rate === 1 ? {
         kind: "guarantee", level: rate === .8 ? 80 : 100,
         basis: percent.format(rate).replace(",00", "") + " der eingezahlten Beiträge und Zulagen"
@@ -67,9 +69,9 @@ export function projectFinderProducts(baseline: readonly Product[], catalog: Mod
         date: "Beginn der Auszahlphase",
         commitment: "Stichtagsgarantie laut Ankündigung. Der Vertragswert kann während der Laufzeit schwanken.",
       } as const : typeof target === "number" ? {
-        kind: "target", rate: target, basis: percent.format(target).replace(",00", "") + " des Kapitals zu Beginn der Stabilisierungsphase",
+        kind: "target", rate: target, basis: targetBasis,
         date: "Ziel für das Ende der Ansparphase",
-        commitment: "Wertsicherungsziel ohne Beitragsgarantie. Der Zielwert kann unterschritten werden.",
+        commitment: string("Detail.Wertsicherungsziel") ?? `${targetBasis}. Der Zielwert kann unterschritten werden.`,
       } as const : base.protection;
       const scope = string("scope");
       const payoutDetails = string("payoutPlan");
@@ -91,9 +93,9 @@ export function projectFinderProducts(baseline: readonly Product[], catalog: Mod
         canSkipStabilization: status("canSkipStabilization", base.canSkipStabilization),
         etfScope: scope === "fund" || scope === "whole" ? scope : base.etfScope,
         cost: typeof workingCost === "number" ? percent.format(workingCost) + " · Modellwert" : base.cost,
+        manufacturerCost: annualCost !== undefined && costQualifier ? costQualifier + " " + percent.format(annualCost) + " p. a." : undefined,
         costNote: string("costNote") ?? base.costNote,
-        costDetails: [annualCost !== undefined && costQualifier ? "Herstellerangabe: " + costQualifier.toLowerCase() + " " + percent.format(annualCost) + " p. a." : null,
-          string("costDetails") ?? base.costDetails].filter(Boolean).join(" ") || undefined,
+        costDetails: string("costDetails") ?? base.costDetails,
         plan: payoutDetails ? { kind: tariff.data.payouts.includes("fund_plan") ? "fund" : base.plan.kind,
           status: toPayout[status("payoutPlanStatus", "unknown")], description: payoutDetails } : base.plan,
         annuity: annuityDetails ? { status: toPayout[status("annuityStatus", "unknown")], description: annuityDetails } : base.annuity,
@@ -106,6 +108,9 @@ export function projectFinderProducts(baseline: readonly Product[], catalog: Mod
           reviewEarlierPayout: string("reviewEarlierPayout") === "yes",
           reviewUpperAgeBoundary: string("reviewUpperAgeBoundary") === "yes",
           entryAgeMin: number("entryAgeMin", "years"), entryAgeMax: number("entryAgeMax", "years"),
+          launchMonth: string("launchDate")?.slice(0, 7) ?? base.termRule?.launchMonth,
+          launchEntryAgeMin: number("launchEntryAgeMin", "years"),
+          reviewMinorEntry: string("reviewMinorEntry") === "yes",
           firstYearMinimumCents: firstYearMinimum === undefined ? undefined : Math.round(firstYearMinimum * 100),
           annualMaximumCents: maximum === undefined ? undefined : Math.round(maximum * 100),
         },

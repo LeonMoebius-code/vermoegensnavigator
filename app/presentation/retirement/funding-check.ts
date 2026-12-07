@@ -52,8 +52,8 @@ export function occupationalQuestion(employment: Employment, year: string) {
   return employment in occupationalQuestions ? occupationalQuestions[employment as keyof typeof occupationalQuestions] : undefined;
 }
 
-const noEntryBonus = (employment: Employment) => employment === "self" || employment === "professional";
-const requiresUnder67 = (employment: Employment) => noEntryBonus(employment) || employment === "disability";
+const requiresUnder67 = (employment: Employment) =>
+  employment === "self" || employment === "professional" || employment === "disability";
 
 function directEntitlement(employment: Employment, condition: Answer, under67: Answer, year: string, ageDifference: number): boolean | null {
   switch (employment) {
@@ -94,9 +94,9 @@ export function fundingCheck(a: RetirementAnswers, birthYear: string, startYear:
   const bonusAge = ageDifference < 25 || ageDifference === 25 && a.birthdayAfterJanuaryFirst === "yes" ? true
     : ageDifference > 25 || ageDifference === 25 && a.birthdayAfterJanuaryFirst === "no" ? false : null;
   const secondaryEmployment = a.additionalEmployment === a.employment ? "" : a.additionalEmployment;
-  // A second basis matters if the first is insufficient, or if it could confer a bonus on a direct path that excludes it.
+  // An independent second basis can establish direct eligibility while the first is missing or unresolved.
   const needsAdditional = Boolean(rule && a.employment && a.employment !== "none" && (
-    primary === false || primary === true && noEntryBonus(a.employment) && bonusAge !== false && a.priorBonus !== "yes"
+    primary === false
     || primary === null && (a.employment === "other" || a.occupationalCondition === "unknown" || a.under67 === "unknown"
       || Boolean(secondaryEmployment && secondaryEmployment !== "none"))
   ));
@@ -109,10 +109,8 @@ export function fundingCheck(a: RetirementAnswers, birthYear: string, startYear:
     : needsPartner && a.partner === "new" ? "indirect" : "open";
   const eligible = status === "direct" || status === "indirect";
   const childCount = eligible ? assignedChildren(a) : null;
-  const bonusAllowed = primary === true && !noEntryBonus(a.employment) || secondary === true && !noEntryBonus(secondaryEmployment);
-  const bonusBasisOpen = primary === null && !noEntryBonus(a.employment) || secondary === null && !noEntryBonus(secondaryEmployment);
-  const bonusCents = status !== "direct" || bonusAge === false || a.priorBonus === "yes" || !bonusAllowed && !bonusBasisOpen ? 0
-    : bonusAllowed && bonusAge && a.priorBonus === "no" ? 20000 : null;
+  const bonusCents = status !== "direct" || bonusAge === false || a.priorBonus === "yes" ? 0
+    : bonusAge && a.priorBonus === "no" ? 20000 : null;
   const needsBirthYear = Number.isNaN(ageDifference) && (
     requiresUnder67(a.employment) && a.occupationalCondition === "yes"
     || needsAdditional && requiresUnder67(secondaryEmployment) && a.additionalCondition === "yes"
@@ -134,8 +132,8 @@ export function fundingCheck(a: RetirementAnswers, birthYear: string, startYear:
       : "Ergänzen Sie die Angaben unter Ihrer Berufsgruppe.";
   return {
     year: Number(a.year), rule, status, title: titles[status], message, eligible, childCount, bonusCents, needsHousehold, needsPartner,
-    needsBonusBirthday: bonusAllowed && ageDifference === 25 && a.priorBonus !== "yes",
-    needsBonusHistory: bonusAllowed && bonusAge === true,
+    needsBonusBirthday: status === "direct" && ageDifference === 25 && a.priorBonus !== "yes",
+    needsBonusHistory: status === "direct" && bonusAge === true,
     needsAdditional,
     needsAdditionalUnder67: needsAdditional && requiresUnder67(secondaryEmployment) && a.additionalCondition === "yes" && ageDifference === 67,
     needsUnder67: requiresUnder67(a.employment) && a.occupationalCondition === "yes" && ageDifference === 67,

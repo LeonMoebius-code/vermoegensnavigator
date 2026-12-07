@@ -302,7 +302,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
     const timing = currentTiming.current, plan = currentPlan.current;
     if (timing.mode !== "dated" || timing.directEnd || !validContributionYear(plan.birthYear)
       || Number(plan.birthYear) + Number(timing.endAge) <= Number(paymentYear(plan.capital.start))) return;
-    changeTiming({ ...timing, mode: "end_age", birthMonth: timing.birthMonth || "1" });
+    changeTiming({ ...timing, mode: "end_age", birthMonth: timing.birthMonth || "1",
+      birthMonthAssumed: !timing.birthMonth || Boolean(timing.birthMonthAssumed) });
   };
   const changeSavingsStart = (start: string) => {
     const year = paymentYear(start);

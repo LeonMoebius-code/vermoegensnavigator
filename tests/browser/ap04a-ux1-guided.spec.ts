@@ -34,7 +34,7 @@ test("A1 bonus uses January 1, prior receipt, legal age and the full minimum con
   expect(fundingCheck(foreign, "1980", "2027").status).toBe("ineligible");
   expect(fundingCheck({ ...foreign, year: "2028" }, "1980", "2028").status).toBe("direct");
   const self = { ...a, employment: "self", occupationalCondition: "yes", additionalEmployment: "none" } as const;
-  expect(fundingCheck(self, "2004", "2027").bonusCents).toBe(0);
+  expect(fundingCheck(self, "2004", "2027").bonusCents).toBe(20000);
   expect(fundingCheck(self, "1960", "2027").status).toBe("open");
   expect(fundingCheck({ ...self, under67: "yes" }, "1960", "2027").status).toBe("direct");
   expect(fundingCheck(self, "1959", "2027").needsHousehold).toBe(true);
@@ -59,9 +59,12 @@ test("A1 keeps conditional parallel grounds open and uses a qualifying insured b
   expect(fundingCheck({ ...exempt, additionalCondition: "no" }, "1985", "2027").status).toBe("ineligible");
   expect(fundingCheck({ ...exempt, additionalCondition: "yes" }, "1985", "2027").status).toBe("direct");
   const self = { ...emptyRetirementAnswers(), year: "2027", employment: "self", occupationalCondition: "yes", priorBonus: "no" } as const;
-  expect(fundingCheck(self, "2004", "2027")).toMatchObject({ status: "direct", needsAdditional: true, bonusCents: null });
-  expect(fundingCheck({ ...self, additionalEmployment: "none" }, "2004", "2027").bonusCents).toBe(0);
-  expect(fundingCheck({ ...self, additionalEmployment: "employee" }, "2004", "2027").bonusCents).toBe(20000);
+  expect(fundingCheck({ ...self, occupationalCondition: "unknown" }, "2004", "2027")).toMatchObject({
+    status: "open", needsAdditional: true, needsBonusHistory: false,
+  });
+  expect(fundingCheck({ ...self, occupationalCondition: "no", additionalEmployment: "none" }, "2004", "2027").bonusCents).toBe(0);
+  expect(fundingCheck({ ...self, occupationalCondition: "no", additionalEmployment: "employee" }, "2004", "2027").bonusCents).toBe(20000);
+  expect(fundingCheck(self, "2004", "2027")).toMatchObject({ status: "direct", needsAdditional: false, bonusCents: 20000 });
   expect(fundingCheck(self, "1985", "2027")).toMatchObject({ needsAdditional: false, bonusCents: 0 });
 });
 

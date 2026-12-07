@@ -155,7 +155,8 @@ export function CapitalDevelopmentPanel({ headingRef, plan, change, timing, chan
           : <label>Letzter Sparmonat<input type="month" value={capital.end} aria-invalid={error?.field === "end"}
               onChange={e => setField("end", e.target.value)} /></label>}
         {canUseAge && !holdings && <button type="button" className="avd-savings-link" onClick={() => changeTiming({
-          ...timing, mode: usingAge ? "dated" : "end_age", directEnd: usingAge, birthMonth: timing.birthMonth || "1", override: null,
+          ...timing, mode: usingAge ? "dated" : "end_age", directEnd: usingAge, birthMonth: timing.birthMonth || "1",
+          birthMonthAssumed: !timing.birthMonth || Boolean(timing.birthMonthAssumed), override: null,
         })}>{usingAge ? "Sparmonat direkt festlegen" : "Sparende aus Alter ableiten"}</button>}
         <details open={capital.oneOffEnabled || capital.initial !== "0" || undefined} className="avd-development-extra">
           <summary>Anfangsbestand und Einmalzahlung</summary>

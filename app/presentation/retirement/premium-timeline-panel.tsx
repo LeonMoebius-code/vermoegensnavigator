@@ -48,7 +48,7 @@ export function PremiumTimelinePanel({ plan, draft, change, compact = false, sha
         <label htmlFor={`${id}-age`}>Spar-Endalter</label><input id={`${id}-age`} inputMode="numeric" value={draft.endAge}
           onChange={e => change({ ...draft, endAge: e.target.value })} />
         <label htmlFor={`${id}-birth-month`}>Geburtsmonat als Modellannahme</label><select id={`${id}-birth-month`} value={draft.birthMonth}
-          onChange={e => change({ ...draft, birthMonth: e.target.value })}>
+          onChange={e => change({ ...draft, birthMonth: e.target.value, birthMonthAssumed: false })}>
           <option value="">Offen</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
         </select>
       </>}

@@ -44,9 +44,11 @@ test("AVD-A3-FACTS-01: an authorised synthetic catalog contributes facts and bou
   expect(standard.canSkipStabilization).toEqual("supported");
   const start = "2030-01";
   const birth = ["1967-01", "1967-01"] as const;
-  expect(termChecks(standard, { start, payout: ["2033-10", "2033-12"] }, true)[0].status).toBe("unknown");
-  expect(termChecks(standard, { start, payout: ["2033-12", "2034-01"] }, true)[0].status).toBe("supported");
-  expect(termChecks(standard, { start, payout: ["2032-12", "2033-11"] }, true)[0].status).toBe("absent");
+  const duration = (payout: readonly [string, string]) => termChecks(standard, { start, payout }, true)
+    .find(check => check.label === "Mindestvertragslaufzeit")?.status;
+  expect(duration(["2033-10", "2033-12"])).toBe("unknown");
+  expect(duration(["2033-12", "2034-01"])).toBe("supported");
+  expect(duration(["2032-12", "2033-11"])).toBe("absent");
   const wishes = { ...emptyProductCriteria, stabilization: "no" as const };
   expect(suggestedProducts(evaluateFinder(wishes, { start, payout: "2034-01", birth }, matched)))
     .toEqual(["basis", "ruv-standard", "pro"]);
@@ -57,9 +59,11 @@ test("AVD-A3-FACTS-01: an authorised synthetic catalog contributes facts and bou
   const release = publishedProductCatalog.catalog;
   expect(publicCatalog(release, "display").ok).toBe(true);
   expect(publicCatalog(release, "export").ok).toBe(false);
-  const modelCosts = release.records.filter(r => r.kind === "parameter" && r.data.name === "Effektivkosten K1");
+  const activeHashes = new Set(release.current.map(ref => ref.hash));
+  const activeRecords = release.records.filter(record => activeHashes.has(record.hash));
+  const modelCosts = activeRecords.filter(r => r.kind === "parameter" && r.data.name === "Effektivkosten K1");
   expect(modelCosts).toHaveLength(6);
-  expect(release.records.filter(record => record.kind === "cost" && record.data.mode === "K1")).toHaveLength(12);
+  expect(activeRecords.filter(record => record.kind === "cost" && record.data.mode === "K1")).toHaveLength(12);
 });
 
 test("AVD-A3-FACTS-02: no birth-month precision or fabricated contract start enters an A3 date check", () => {
@@ -121,7 +125,7 @@ test("AVD-A3-FACTS-03: model payout from A2, staged display and preserved manual
   await expect(page.getByText("Modellierter Auszahlbeginn 01/2057. Grundlage ist das Sparende aus A2.")).toBeVisible();
   await page.getByLabel("Auszahlung", { exact: true }).selectOption("payoutPlan");
   await page.getByLabel("Automatische Risikoreduzierung", { exact: true }).selectOption("no");
-  await expect(page.getByText("2 vollständig passend", { exact: true })).toBeVisible();
+  await expect(page.getByText("3 vollständig passend", { exact: true })).toBeVisible();
   await press("Zur Produktübersicht");
   const baseline = page.getByTestId("product-basis");
   const standard = page.getByTestId("product-ruv-standard");
@@ -139,10 +143,11 @@ test("AVD-A3-FACTS-03: model payout from A2, staged display and preserved manual
   await expect(individual.getByText("ETF-Anlageklassen", { exact: true })).toBeVisible();
   await expect(individual.getByText(/Komfortportfolio · Illustration/)).toBeVisible();
   await expect(individual.getByText(/tarifbezogene Zuordnung konkreter ETF-Anteilklassen.*nicht freigegeben/)).toBeVisible();
-  await expect(standard.getByRole("checkbox")).not.toBeChecked();
+  await expect(standard.getByRole("checkbox")).toBeChecked();
   await page.screenshot({ path: info.outputPath("A3-Produktuebersicht.png"), fullPage: true });
   await baseline.getByRole("checkbox").uncheck();
-  await standard.getByRole("checkbox").check();
+  await page.getByTestId("product-pro").getByRole("checkbox").uncheck();
+  await expect(standard.getByRole("checkbox")).toBeChecked();
   await press("Weiter zur Kapitalentwicklung");
   await press("Wirtschaftlicher Vergleich");
   const handoff = page.locator(".avd-finder-handoff");

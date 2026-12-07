@@ -92,7 +92,7 @@ export const productQuestions = [
     options: [
       ["open", "Keine Präferenz"],
       ["yes", "Automatisches Ablaufmanagement gewünscht"],
-      ["no", "Verzicht auf Ablaufmanagement soll möglich sein"],
+      ["no", "Verzicht auf automatische Risikoreduzierung soll möglich sein"],
     ],
   },
 ] as const;
@@ -117,6 +117,7 @@ export type ProductId = "basis" | "pro" | "garantie" | "ruv-standard" | "ruv-ind
 export type TermRule = {
   earliest?: string; months?: number; durationUnavailable?: boolean;
   payoutAgeMin?: number; payoutAgeMax?: number; entryAgeMin?: number; entryAgeMax?: number;
+  launchMonth?: string; launchEntryAgeMin?: number; reviewMinorEntry?: boolean;
   reviewEarlierPayout?: boolean; reviewUpperAgeBoundary?: boolean;
   firstYearMinimumCents?: number; annualMaximumCents?: number;
 };
@@ -147,6 +148,7 @@ export type Product = {
   earliestPayout: string;
   termRule?: TermRule;
   cost?: string;
+  manufacturerCost?: string;
   costDetails?: string;
   costNote?: string;
   additionalDetails?: readonly { label: string; value: string }[];

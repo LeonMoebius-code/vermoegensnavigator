@@ -156,11 +156,18 @@ test("A1 occupational conditions are local and follow the current choice", async
   await expect(status(page)).toHaveText("Sie sind nicht zulagenberechtigt");
   await job(page).selectOption("self");
   await expect(consent).toHaveCount(0);
-  await page.getByLabel(/Erzielen Sie Einkünfte aus Gewerbe/).selectOption("yes");
+  const selfCondition = page.getByLabel(/Erzielen Sie Einkünfte aus Gewerbe/);
+  const bonusHistory = page.getByLabel(/Berufseinsteigerbonus bereits erhalten/);
+  await selfCondition.selectOption("yes");
   await expect(status(page)).toHaveText("Ihre Zulagenberechtigung ist noch offen");
+  await expect(bonusHistory).toHaveCount(0);
   await retirementInput(page, birthLabel).fill("2004");
   await expect(status(page)).toHaveText("Sie sind unmittelbar zulagenberechtigt");
-  await expect(page.getByLabel(/Berufseinsteigerbonus bereits erhalten/)).toHaveCount(0);
+  await expect(bonusHistory).toBeVisible();
+  await bonusHistory.selectOption("no");
+  await expect(page.getByRole("region", { name: "Ihr Förderergebnis" })).toContainText("200,00 €");
+  await selfCondition.selectOption("no");
+  await expect(bonusHistory).toHaveCount(0);
 });
 
 for (const child of ["yes", "no", "unknown"]) test(`A1 kindergeld ${child}: incomplete assignment stays open and proof stays unset`, async ({ page }) => {
