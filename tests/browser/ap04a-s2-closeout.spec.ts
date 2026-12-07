@@ -64,7 +64,7 @@ test("A1 direct to A2: child assignment and one-time bonus update with the real 
   await retirementButton(page, "Sparmonat direkt festlegen").click();
   await retirementInput(page, "Letzter Sparmonat").fill("2027-12");
   await enterStep(page, "A4");
-  await expect(page.locator(".avd-capital-build > dl > div").filter({ hasText: "Zulagen im Modell" })).toContainText("650,00 €");
+  await expect(page.getByTestId("capital-grants")).toContainText("650,00 €");
   await enterStep(page, "A2");
   await retirementInput(page, "Letzter Sparmonat").fill("2028-12");
   await retirementInput(page, "Sparbeginn").fill("2028-01");

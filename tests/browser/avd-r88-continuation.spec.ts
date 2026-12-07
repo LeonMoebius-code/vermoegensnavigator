@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { PDFDocument } from "pdf-lib";
 import { expect, test, type Page } from "@playwright/test";
-import { enterStep, openAdvancedSchedule, openFundingBooking, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput, useAdvisorView } from "./ap04b-ux2-helpers";
+import { enterStep, openAdvancedSchedule, openFundingBooking, openGrantEvidence, retirementButton, retirementInput, useAdvisorView } from "./ap04b-ux2-helpers";
 import { childReversalDossiers, confirmedTransfer, evidenceB, evidenceS, fundingFile, oldRiesterFundingFile, personYear } from "./avd-r88-fixtures";
 
 async function enter(page: Page) {
@@ -10,6 +10,24 @@ async function enter(page: Page) {
   await page.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click();
   await retirementButton(page, "Neue Altersvorsorge planen").click();
 }
+
+const netReturn = (page: Page) => retirementInput(page, "Nettomodellrendite in %");
+const grossReturn = (page: Page) => retirementInput(page, "Jährliche Bruttogesamtrendite in %");
+const capitalPart = (page: Page, part: "end" | "own" | "grants" | "without") => page.getByTestId(`capital-${part}`);
+
+async function expectCapital(page: Page, amount: string, partial = false) {
+  await expect(page.getByText(partial ? /^Berechenbares Kapital ·/ : /^Modelliertes Endkapital ·/)).toBeVisible();
+  await expect(capitalPart(page, "end")).toHaveText(amount);
+  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true })).toBeVisible();
+}
+
+async function setOpening(page: Page, amount: string) {
+  const opening = retirementInput(page, "Anfangsbestand in Euro");
+  if (!(await opening.isVisible())) await page.getByText("Anfangsbestand und Einmalzahlung", { exact: true }).click();
+  await opening.fill(amount);
+}
+
+const openComparison = (page: Page) => retirementButton(page, "Wirtschaftlicher Vergleich").click();
 
 let browserWorkspace: string;
 test.beforeAll(async () => {
@@ -53,18 +71,21 @@ test("R88-F01/F02 X01-X02: person total stays separate and A4 automatically incl
   await expect(page.getByRole("table", { name: "Personenbezogene Förderansprüche" })).toContainText("840,00 €");
   await expect(page.getByRole("table", { name: "Belegte Förderbuchungen" })).toContainText("2028-08");
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
-  const comparison = page.getByTestId("premium-comparison");
-  await expect(comparison.getByRole("row", { name: /Nur belegte Förderbuchungen 0 %/ })).toContainText("2.670,00 €");
-  await expect(comparison.getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ })).toContainText("Offen");
-  await expect(comparison.getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("2.400,00 €");
+  await netReturn(page).fill("0");
+  const without = page.getByRole("checkbox", { name: "Vergleich ohne Zulagen", exact: true });
+  await without.check();
+  await expectCapital(page, "2.670,00 €", true);
+  await expect(capitalPart(page, "grants")).toHaveText("270,00 €");
+  await expect(capitalPart(page, "without")).toHaveText("2.400,00 €");
   await expect(page.getByRole("button", { name: /Förderannahme im Kapitalmodell/ })).toHaveCount(0);
+  await openComparison(page);
   await expect(page.getByRole("region", { name: "Berichtsausgabe" })).toHaveCount(0);
   await enterStep(page, "A2");
   await retirementInput(page, "Monatsrate in Euro").fill("150");
   await enterStep(page, "A4");
-  await expect(comparison.getByRole("row", { name: /Nur belegte Förderbuchungen 0 %/ })).toContainText("3.870,00 €");
-  await expect(comparison.getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ })).toContainText("Offen");
+  await expectCapital(page, "3.870,00 €", true);
+  await expect(capitalPart(page, "grants")).toHaveText("270,00 €");
+  await expect(capitalPart(page, "without")).toHaveText("3.600,00 €");
 });
 
 test("R88-F02 FT-07/08/09: A1 orientation, A2 child scope and available targets", async ({ page }) => {
@@ -83,7 +104,9 @@ test("R88-F02 FT-07/08/09: A1 orientation, A2 child scope and available targets"
   await expect(goals.getByRole("button", { name: /Kinderzulage voll/ })).toHaveCount(0);
   await expect(page.getByText("Fachlicher Gesamtkatalog der Beitragsziele", { exact: true })).toHaveCount(0);
   await enterStep(page, "A4");
-  await expect(page.getByTestId("premium-comparison")).toContainText("Mit modellierten Zulagen");
+  await netReturn(page).fill("0");
+  await expectCapital(page, "47.700,00 €", true);
+  await expect(capitalPart(page, "grants")).toHaveText("11.700,00 €");
   await enterStep(page, "A1");
   await retirementInput(page, "Für wie viele Kinder steht die Zulage Ihnen zu?").fill("1");
   await retirementButton(page, "Weiter zur Beitragsplanung").click();
@@ -113,6 +136,7 @@ test("R88-F03 X03/X13: A3 and A4 share one profile and stress does not change M1
   await retirementInput(page, "Stressmonat").fill("2027-02");
   const revision = await page.getByTestId("premium-profile-revision").textContent();
   await enterStep(page, "A4");
+  await openComparison(page);
   const comparison = page.getByTestId("premium-comparison");
   const model1 = comparison.getByRole("row", { name: /M1 · Artificial tariff 1/ });
   const model2 = comparison.getByRole("row", { name: /M2 · Artificial tariff 1/ });
@@ -129,6 +153,12 @@ test("R88-F03 X03/X13: A3 and A4 share one profile and stress does not change M1
   await retirementInput(page, "Anfangsbestand Aktien").fill("99");
   await expect(comparison.getByText("INVALID_WEIGHTS", { exact: true })).toBeVisible();
   await expect(model1).toHaveText(stable!);
+  await retirementButton(page, "Kapitalentwicklung").click();
+  await netReturn(page).fill("0");
+  await expectCapital(page, "36.000,00 €", true);
+  await openComparison(page);
+  await expect(comparison.getByText("INVALID_WEIGHTS", { exact: true })).toBeVisible();
+  if (!await equity.isVisible()) await profileDetails.click();
   await retirementInput(page, "Anfangsbestand Sicherung").fill("1");
   await expect(comparison.getByText("INVALID_WEIGHTS", { exact: true })).toHaveCount(0);
   await retirementInput(page, "Aktienverlust im Stressmonat").fill("+40 % Gewinn");
@@ -141,13 +171,17 @@ test("R88-F03 X03/X13: A3 and A4 share one profile and stress does not change M1
   await expect(difference).toHaveText(/0,00\s*€/);
   await enterStep(page, "A3");
   await enterStep(page, "A4");
+  await openComparison(page);
   await expect(difference).toHaveText(/0,00\s*€/);
 });
 
 test("R88-F04 D2-T46/T47: download real PDF and CSV, preserve prior bytes after invalidation", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
+  await retirementInput(page, "Letzter Sparmonat").fill("2027-12");
+  await netReturn(page).fill("0");
+  await expectCapital(page, "1.200,00 €", true);
+  await openComparison(page);
   const pdf = retirementButton(page, "Fixierten Vergleich als PDF ausgeben");
   const csv = retirementButton(page, "Fixierten Vergleich als CSV ausgeben");
   await expect(pdf).toBeDisabled();
@@ -163,12 +197,24 @@ test("R88-F04 D2-T46/T47: download real PDF and CSV, preserve prior bytes after 
   const doc = await PDFDocument.load(originalPDF);
   expect(doc.getTitle()).toBe("Historischer Bericht – nicht aktueller Beratungsstand");
   expect(originalCSV.toString()).toContain(doc.getSubject());
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("15,01");
+  await grossReturn(page).fill("15,01");
+  await expect(page.getByTestId("premium-comparison")).toHaveCount(0);
   await expect(pdf).toBeDisabled();
   await expect(csv).toBeDisabled();
   await page.getByText("Historische Ausgaben dieser Sitzung", { exact: true }).click();
   expect(await download(page.getByRole("button", { name: /^PDF · Historischer Bericht/ }))).toEqual(originalPDF);
   expect(await download(page.getByRole("button", { name: /^CSV · Historischer Bericht/ }))).toEqual(originalCSV);
+  await grossReturn(page).fill("0");
+  await retirementButton(page, "Modellvergleich fixieren").click();
+  await retirementButton(page, "Kapitalentwicklung").click();
+  await retirementInput(page, "Monatsrate in Euro").fill("ungültig");
+  await expect(page.getByText("Endkapital offen", { exact: true })).toBeVisible();
+  await expect(capitalPart(page, "end")).toHaveCount(0);
+  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true })).toHaveCount(0);
+  await openComparison(page);
+  await expect(page.getByTestId("premium-comparison")).toHaveCount(0);
+  await expect(pdf).toBeDisabled();
+  await expect(csv).toBeDisabled();
 });
 
 test("R88-N3: an open pre-window child reversal blocks new A4 documents but preserves historical downloads", async ({ page }) => {
@@ -195,6 +241,9 @@ test("R88-N3: an open pre-window child reversal blocks new A4 documents but pres
   const combined = page.getByTestId("premium-comparison").getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ });
   const checkBlocked = async () => {
     await enterStep(page, "A4");
+    await expectCapital(page, "390,00 €", true);
+    await expect(capitalPart(page, "grants")).toHaveText("390,00 €");
+    await openComparison(page);
     await expect(combined).toContainText("Offen");
     await expect(fix).toHaveCount(0);
     await expect(pdf).toBeDisabled();
@@ -203,7 +252,10 @@ test("R88-N3: an open pre-window child reversal blocks new A4 documents but pres
 
   await importDossier(f.before);
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await netReturn(page).fill("0");
+  await expectCapital(page, "690,00 €");
+  await openComparison(page);
+  await grossReturn(page).fill("0");
   await expect(combined).toContainText("690,00 €");
   await fix.click();
   const originalPdf = await download(pdf), originalCsv = await download(csv);
@@ -223,6 +275,8 @@ test("R88-N3: an open pre-window child reversal blocks new A4 documents but pres
   await checkBlocked();
   await importDossier(f.corrected);
   await enterStep(page, "A4");
+  await expectCapital(page, "690,00 €");
+  await openComparison(page);
   await expect(combined).toContainText("690,00 €");
   await fix.click();
   const nextPdf = await PDFDocument.load(await download(pdf));
@@ -296,8 +350,8 @@ async function selectN4PaymentMode(page: Page, mode: "dated" | "end_age" | "hold
 test("R90-N4: posted own payment keeps its date and identity, ambiguous opening and draft block the comparison", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await retirementInput(page, "Anfangskapital in Euro").fill("1000");
+  await setOpening(page, "1000");
+  await netReturn(page).fill("0");
   await enterStep(page, "A2");
   await setAdvisorTerm(page, "2027-12");
   await selectN4PaymentMode(page, "holdings_only");
@@ -308,8 +362,6 @@ test("R90-N4: posted own payment keeps its date and identity, ambiguous opening 
   await importN4Dossier(page, { ...dossier, ownPayments: [posted] });
   const own = page.getByTestId("customer-annual");
   const grants = page.locator(".retirement-funding-totals > div").filter({ hasText: "Belegte Buchungen im Kalenderjahr" });
-  const capital = (label: string) => page.locator(".avd-capital-build > dl > div")
-    .filter({ has: page.getByText(label, { exact: true }) }).locator("dd");
   for (const [month, payment, grant] of [
     ["2027-12", "150,00 €", "75,00 €"], ["2028-12", "150,00 €", "75,00 €"],
     ["2027-06", "0,00 €", "0,00 €"], ["2027-07", "0,00 €", "75,00 €"], ["2027-08", "150,00 €", "75,00 €"],
@@ -321,8 +373,8 @@ test("R90-N4: posted own payment keeps its date and identity, ambiguous opening 
     await expect(grants).toBeVisible();
     await expect(grants).toContainText(grant === "0,00 €" ? "Keine Buchungen im Zeitraum" : grant);
     await enterStep(page, "A4");
-    await expect(capital("Eigenbeiträge")).toHaveText(payment);
-    await expect(capital("Zulagen im Modell")).toHaveText(grant);
+    await expect(capitalPart(page, "own")).toHaveText(payment);
+    await expect(capitalPart(page, "grants")).toHaveText(grant);
     await enterStep(page, "A2");
   }
 
@@ -332,14 +384,20 @@ test("R90-N4: posted own payment keeps its date and identity, ambiguous opening 
   const paymentDraft = retirementInput(page, "Monatsrate in Euro");
   await paymentDraft.fill("125");
   await expect(own).toContainText("Überschneidung");
+  await enterStep(page, "A4");
+  await expectCapital(page, "1.225,00 €", true);
+  await expect(page.getByText(/Eigenzahlungen offen.*Überschneidung/)).toBeVisible();
+  await expect(capitalPart(page, "own")).toHaveText("150,00 €");
+  await enterStep(page, "A2");
   await selectN4PaymentMode(page, "holdings_only");
   await expect(page.getByTestId("a2-own")).toHaveText("150,00 €");
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await retirementInput(page, "Anfangskapital in Euro").fill("1100");
+  await setOpening(page, "1100");
   const output = retirementButton(page, "Fixierten Vergleich als PDF ausgeben");
   await expect(page.getByText(/Eigenzahlungen offen.*Anfangsbestand/)).toBeVisible();
-  await expect(page.getByText(/Anlageklassen-Vorschau ist gesperrt/)).toBeVisible();
+  await expect(page.getByText("Endkapital offen", { exact: true })).toBeVisible();
+  await expect(capitalPart(page, "end")).toHaveCount(0);
+  await openComparison(page);
   await expect(output).toBeDisabled();
   await enterStep(page, "A2");
   await expect(own).toContainText("Anfangsbestand");
@@ -362,8 +420,8 @@ test("R90-N4: posted own payment keeps its date and identity, ambiguous opening 
   await expect(page.getByTestId("a2-own")).toHaveText("150,00 €");
   await retirementButton(page, "Berateransicht").click();
   await enterStep(page, "A4");
-  await expect(capital("Eigenbeiträge")).toHaveText("150,00 €");
-  await expect(capital("Zulagen im Modell")).toHaveText("75,00 €");
+  await expect(capitalPart(page, "own")).toHaveText("150,00 €");
+  await expect(capitalPart(page, "grants")).toHaveText("75,00 €");
 });
 
 test("R90-N4: dossier hypothesis needs an explicit fresh choice and prior PDF and CSV remain byte-identical", async ({ page }) => {
@@ -382,8 +440,11 @@ test("R90-N4: dossier hypothesis needs an explicit fresh choice and prior PDF an
   await importN4Dossier(page, dossier);
   await expect(active).toBeVisible();
   await enterStep(page, "A4");
-  await expect(page.getByText(/Diese getrennte Vorschau verwendet den regulären Beitragsentwurf/)).toBeVisible();
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await netReturn(page).fill("0");
+  await expectCapital(page, "225,00 €");
+  await expect(capitalPart(page, "own")).toHaveText("150,00 €");
+  await openComparison(page);
+  await grossReturn(page).fill("0");
   const combined = page.getByTestId("premium-comparison").getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ });
   const fix = retirementButton(page, "Modellvergleich fixieren");
   const pdf = retirementButton(page, "Fixierten Vergleich als PDF ausgeben");
@@ -405,6 +466,9 @@ test("R90-N4: dossier hypothesis needs an explicit fresh choice and prior PDF an
   await importN4Dossier(page, dossier);
   await expect(choose).toBeEnabled();
   await enterStep(page, "A4");
+  await expectCapital(page, "150,00 €", true);
+  await expect(capitalPart(page, "grants")).toHaveText("0,00 €");
+  await openComparison(page);
   await expect(combined).toContainText("Offen");
   await expect(pdf).toBeDisabled();
   await expect(csv).toBeDisabled();
@@ -422,6 +486,8 @@ test("R90-N4: dossier hypothesis needs an explicit fresh choice and prior PDF an
   await choose.click();
   await expect(active).toBeVisible();
   await enterStep(page, "A4");
+  await expectCapital(page, "225,00 €");
+  await openComparison(page);
   await expect(combined).toContainText("225,00 €");
   await fix.click();
   const nextPdf = await PDFDocument.load(await download(pdf));
@@ -456,13 +522,16 @@ test("R90-N5 A/D: merged reimport is open through mode and window changes, with 
   await enterProtectedWorkspace(page);
   await setN5EquivalentTiming(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await retirementInput(page, "Anfangskapital in Euro").fill("1000");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await setOpening(page, "1000");
+  await netReturn(page).fill("0");
+  await openComparison(page);
+  await grossReturn(page).fill("0");
   await enterStep(page, "A2");
   const original = n5Dossier();
   await importN4Dossier(page, original);
   await enterStep(page, "A4");
+  await expectCapital(page, "1.225,00 €");
+  await openComparison(page);
   const comparison = page.getByTestId("premium-comparison");
   const combined = comparison.getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ });
   const history = comparison.getByRole("row", { name: /Nur belegte Zahlungen · Teilansicht 0 %/ });
@@ -489,6 +558,9 @@ test("R90-N5 A/D: merged reimport is open through mode and window changes, with 
   await expect(own).toContainText("je Vertrag und Förderjahr");
   await expect(choose).toBeDisabled();
   await enterStep(page, "A4");
+  await expectCapital(page, "1.150,00 €", true);
+  await expect(page.getByText(/Eigenzahlungen offen.*je Vertrag und Förderjahr/)).toBeVisible();
+  await openComparison(page);
   await expect(history).toContainText("1.150,00 €");
   await expect(comparison).not.toContainText("1.375,00 €");
   await expect(fix).toHaveCount(0);
@@ -501,6 +573,8 @@ test("R90-N5 A/D: merged reimport is open through mode and window changes, with 
   await expect(choose).toBeEnabled();
   await choose.click();
   await enterStep(page, "A4");
+  await expectCapital(page, "1.225,00 €");
+  await openComparison(page);
   await expect(combined).toContainText("1.225,00 €");
   await expect(fix).toBeEnabled();
 });
@@ -508,8 +582,8 @@ test("R90-N5 A/D: merged reimport is open through mode and window changes, with 
 test("R90-N5 B/D: changing the window never validates a future or foreign inclusion", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await retirementInput(page, "Anfangskapital in Euro").fill("1000");
+  await setOpening(page, "1000");
+  await netReturn(page).fill("0");
   await enterStep(page, "A2");
   await setAdvisorTerm(page, "2027-12");
   await selectN4PaymentMode(page, "holdings_only");
@@ -528,7 +602,9 @@ test("R90-N5 B/D: changing the window never validates a future or foreign inclus
     await expect(own).toContainText("Anfangsbestand");
     await enterStep(page, "A4");
     await expect(page.getByText(/Eigenzahlungen offen.*Anfangsbestand/)).toBeVisible();
-    await expect(page.getByText(/Anlageklassen-Vorschau ist gesperrt/)).toBeVisible();
+    await expect(page.getByText("Endkapital offen", { exact: true })).toBeVisible();
+    await expect(capitalPart(page, "end")).toHaveCount(0);
+    await openComparison(page);
     await expect(retirementButton(page, "Fixierten Vergleich als PDF ausgeben")).toBeDisabled();
     await enterStep(page, "A2");
   }
@@ -542,6 +618,9 @@ test("R90-N5 B/D: changing the window never validates a future or foreign inclus
   await expect(page.getByRole("table", { name: "Belegte Eigenzahlungen" })).toContainText("NOT-IN-DOSSIER");
   await valuation.fill("2027-12");
   await expect(own).toContainText("Anfangsbestand");
+  await enterStep(page, "A4");
+  await expect(page.getByText(/Eigenzahlungen offen.*Anfangsbestand/)).toBeVisible();
+  await expect(capitalPart(page, "end")).toHaveCount(0);
 });
 
 test("R90-N5 C/D: same-month mode switch, explicit choice and real PDF/CSV revision isolation", async ({ page }) => {
@@ -562,7 +641,10 @@ test("R90-N5 C/D: same-month mode switch, explicit choice and real PDF/CSV revis
       pdf: await download("Fixierten Vergleich als PDF ausgeben"), csv: await download("Fixierten Vergleich als CSV ausgeben") };
   };
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await netReturn(page).fill("0");
+  await expectCapital(page, "225,00 €");
+  await openComparison(page);
+  await grossReturn(page).fill("0");
   const combined = page.getByTestId("premium-comparison").getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ });
   const fix = retirementButton(page, "Modellvergleich fixieren");
   await expect(combined).toContainText("225,00 €");
@@ -575,6 +657,8 @@ test("R90-N5 C/D: same-month mode switch, explicit choice and real PDF/CSV revis
   await importN4Dossier(page, file);
   await expect(active).toBeVisible();
   await enterStep(page, "A4");
+  await expectCapital(page, "225,00 €");
+  await openComparison(page);
   await expect(page.getByTestId("premium-comparison")).toContainText("Fixierter bedingter Modellvergleich");
   await expect(fix).toHaveCount(0);
   await enterStep(page, "A2");
@@ -584,6 +668,9 @@ test("R90-N5 C/D: same-month mode switch, explicit choice and real PDF/CSV revis
   await importN4Dossier(page, file);
   await expect(choose).toBeEnabled();
   await enterStep(page, "A4");
+  await expectCapital(page, "150,00 €", true);
+  await expect(capitalPart(page, "grants")).toHaveText("0,00 €");
+  await openComparison(page);
   await expect(combined).toContainText("Offen");
   await expect(fix).toHaveCount(0);
   await expect(retirementButton(page, "Fixierten Vergleich als PDF ausgeben")).toBeDisabled();
@@ -598,6 +685,8 @@ test("R90-N5 C/D: same-month mode switch, explicit choice and real PDF/CSV revis
   await expect(choose).toBeEnabled();
   await choose.click();
   await enterStep(page, "A4");
+  await expectCapital(page, "225,00 €");
+  await openComparison(page);
   await expect(combined).toContainText("225,00 €");
   await fix.click();
   const next = await getFiles();
@@ -620,30 +709,32 @@ test("R90-N5 C: manual selection survives navigation and requires new choice aft
   await openFundingBooking(page);
   await retirementInput(page, "Angenommener Buchungsmonat der Förderung").fill("2027-12");
   await retirementButton(page, "Förderannahme im Kapitalmodell verwenden").click();
-  const combined = page.getByTestId("premium-comparison").getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ });
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
-  await expect(combined).toContainText("1.590,00 €");
+  await netReturn(page).fill("0");
+  await expect(capitalPart(page, "end")).toHaveText("1.590,00 €");
+  await expect(capitalPart(page, "grants")).toHaveText("390,00 €");
   await enterStep(page, "A2");
   await selectN4PaymentMode(page, "dated");
   await enterStep(page, "A4");
-  await expect(combined).toContainText("1.590,00 €");
+  await expect(capitalPart(page, "end")).toHaveText("1.590,00 €");
+  await expect(capitalPart(page, "grants")).toHaveText("390,00 €");
   await enterStep(page, "A2");
   await selectN4PaymentMode(page, "end_age");
   await expect(page.getByText(/Letzter Monatsendbeitrag 2027-12/)).toBeVisible();
   await selectN4PaymentMode(page, "dated");
   await enterStep(page, "A4");
-  await expect(combined).toHaveCount(0);
-  await expect(page.getByTestId("premium-comparison").getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("1.200,00 €");
+  await expectCapital(page, "1.200,00 €", true);
+  await expect(capitalPart(page, "grants")).toHaveText("0,00 €");
 });
 
 test("R90-N6: an omitted disputed contract stays open across mode changes and preserves historical documents", async ({ page }) => {
   await enterProtectedWorkspace(page);
   await setN5EquivalentTiming(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await retirementInput(page, "Anfangskapital in Euro").fill("1000");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await setOpening(page, "1000");
+  await netReturn(page).fill("0");
+  await openComparison(page);
+  await grossReturn(page).fill("0");
   await enterStep(page, "A2");
   const file = n5Dossier();
   await importN4Dossier(page, file);
@@ -658,6 +749,8 @@ test("R90-N6: an omitted disputed contract stays open across mode changes and pr
     return readFile((await (await event).path())!);
   };
   await enterStep(page, "A4");
+  await expectCapital(page, "1.225,00 €");
+  await openComparison(page);
   await expect(combined).toContainText("1.225,00 €");
   await fix.click();
   const originalPDF = await download(pdf), originalCSV = await download(csv);
@@ -678,6 +771,9 @@ test("R90-N6: an omitted disputed contract stays open across mode changes and pr
   await expect(page.getByTestId("customer-annual")).toContainText("je Vertrag und Förderjahr");
   await expect(page.getByRole("table", { name: "Belegte Eigenzahlungen" }).getByRole("row", { name: /V1 2027-09 150,00 €/ })).toBeVisible();
   await enterStep(page, "A4");
+  await expectCapital(page, "1.300,00 €", true);
+  await expect(page.getByText(/Eigenzahlungen offen.*je Vertrag und Förderjahr/)).toBeVisible();
+  await openComparison(page);
   await expect(page.getByTestId("premium-comparison").getByRole("row", { name: "Offen OWN_CONTRACT_YEAR_OPEN" }).first()).toBeVisible();
   await expect(page.getByTestId("premium-comparison").getByRole("row", { name: /Nur belegte Zahlungen.*0 %/ })).toContainText("1.300,00 €");
   await expect(fix).toHaveCount(0);
@@ -695,6 +791,8 @@ test("R90-N6: an omitted disputed contract stays open across mode changes and pr
   } });
   await expect(page.getByTestId("customer-annual")).toContainText("300,00 €");
   await enterStep(page, "A4");
+  await expectCapital(page, "1.450,00 €");
+  await openComparison(page);
   await expect(combined).toContainText("1.450,00 €");
   await fix.click();
   const currentRevision = (await PDFDocument.load(await download(pdf))).getSubject()!;
@@ -706,9 +804,10 @@ test("R90-N6: reordered and abbreviated evidence preserves a fixed comparison an
   await enterProtectedWorkspace(page);
   await setN5EquivalentTiming(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await retirementInput(page, "Anfangskapital in Euro").fill("1000");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await setOpening(page, "1000");
+  await netReturn(page).fill("0");
+  await openComparison(page);
+  await grossReturn(page).fill("0");
   await enterStep(page, "A2");
   const base = n5Dossier();
   const others = ["V2", "V3"].map(contractId => personYear({ ...base.personYears[0], personId: contractId,
@@ -729,6 +828,8 @@ test("R90-N6: reordered and abbreviated evidence preserves a fixed comparison an
     return readFile((await (await event).path())!);
   };
   await enterStep(page, "A4");
+  await expectCapital(page, "1.675,00 €");
+  await openComparison(page);
   const comparison = page.getByTestId("premium-comparison");
   await expect(comparison).toContainText("1.675,00 €");
   await fix.click();
@@ -741,6 +842,8 @@ test("R90-N6: reordered and abbreviated evidence preserves a fixed comparison an
     await expect(active).toBeVisible();
     await expect(page.getByTestId("customer-annual")).toContainText("450,00 €");
     await enterStep(page, "A4");
+    await expectCapital(page, "1.675,00 €");
+    await openComparison(page);
     await expect(comparison).toContainText("Fixierter bedingter Modellvergleich");
     await expect(fix).toHaveCount(0);
     expect((await PDFDocument.load(await download(pdf))).getSubject()).toBe(priorRevision);
@@ -755,9 +858,10 @@ async function enterN7Comparison(page: Page) {
   await enterProtectedWorkspace(page);
   await setN5EquivalentTiming(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await retirementInput(page, "Anfangskapital in Euro").fill("1000");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await setOpening(page, "1000");
+  await netReturn(page).fill("0");
+  await openComparison(page);
+  await grossReturn(page).fill("0");
   await enterStep(page, "A2");
   const comparison = page.getByTestId("premium-comparison");
   const fix = retirementButton(page, "Modellvergleich fixieren");
@@ -796,6 +900,8 @@ test("R90-N7: omitting an out-of-term contract keeps A2 and A4 open until dated 
   const annual = page.getByTestId("customer-annual");
   await expect(annual).toContainText("je Vertrag und Förderjahr");
   await enterStep(page, "A4");
+  await expectCapital(page, "1.090,00 €", true);
+  await openComparison(page);
   const history = view.comparison.getByRole("row", { name: /Nur belegte Zahlungen.*0 %/ });
   await expect(history).toContainText("1.090,00 €");
   await view.blocked();
@@ -811,6 +917,8 @@ test("R90-N7: omitting an out-of-term contract keeps A2 and A4 open until dated 
   await expect(annual).toContainText("je Vertrag und Förderjahr");
   await expect(retirementButton(page, "Förderhypothese der Akte erneut wählen")).toBeDisabled();
   await enterStep(page, "A4");
+  await expectCapital(page, "1.090,00 €", true);
+  await openComparison(page);
   await expect(history).toContainText("1.090,00 €");
   await view.blocked();
 
@@ -818,6 +926,8 @@ test("R90-N7: omitting an out-of-term contract keeps A2 and A4 open until dated 
   await importN4Dossier(page, { ...original, ownPayments: [{ ...late, month: "2027-05" }],
     chosenSchedule: { ...original.chosenSchedule, version: "n7-dated-correction" } });
   await enterStep(page, "A4");
+  await expectCapital(page, "1.225,00 €");
+  await openComparison(page);
   await expect(view.combined).toContainText("1.225,00 €");
   await view.fix.click();
   await view.documents();
@@ -830,6 +940,8 @@ test("R90-N7: a partial upload omitting a previously coherent B/S year blocks bo
   const planned = { ...actual, id: "n7-mixed-planned", month: "2027-10", cents: 6000, amountEvidence: evidenceS };
   await importN4Dossier(page, { ...base, ownPayments: [actual, planned] });
   await enterStep(page, "A4");
+  await expectCapital(page, "1.225,00 €");
+  await openComparison(page);
   await expect(view.combined).toContainText("1.225,00 €");
   await view.fix.click();
   const original = await view.documents();
@@ -853,6 +965,8 @@ test("R90-N7: a partial upload omitting a previously coherent B/S year blocks bo
     chosenSchedule: { ...alternate.chosenSchedule, version: "n7-alternate-fresh" } });
   await expect(page.getByTestId("customer-annual")).toContainText("je Vertrag und Förderjahr");
   await enterStep(page, "A4");
+  await expectCapital(page, "1.290,00 €", true);
+  await openComparison(page);
   await expect(view.comparison.getByRole("row", { name: /Nur belegte Zahlungen.*0 %/ })).toContainText("1.290,00 €");
   await view.blocked();
   await page.getByText("Historische Ausgaben dieser Sitzung", { exact: true }).click();
@@ -864,6 +978,8 @@ test("R90-N7: a partial upload omitting a previously coherent B/S year blocks bo
     bookings: [confirmedTransfer(other, 10000, "V2", "2027-09")],
     chosenSchedule: { ...base.chosenSchedule, version: "n7-mixed-correction" } });
   await enterStep(page, "A4");
+  await expectCapital(page, "1.525,00 €");
+  await openComparison(page);
   await expect(view.combined).toContainText("1.525,00 €");
   await view.fix.click();
   expect((await view.documents()).revision).not.toBe(original.revision);
@@ -876,6 +992,8 @@ test("R90-N7: nested Alt-Riester child order preserves the fixed report revision
   await importN4Dossier(page, file);
   await expect(active).toBeVisible();
   await enterStep(page, "A4");
+  await expectCapital(page, "2.160,00 €");
+  await openComparison(page);
   await expect(view.combined).toContainText("2.160,00 €");
   await view.fix.click();
   const original = await view.documents();
@@ -885,6 +1003,8 @@ test("R90-N7: nested Alt-Riester child order preserves the fixed report revision
     children: [...person.oldRiester.children].reverse() } }] });
   await expect(active).toBeVisible();
   await enterStep(page, "A4");
+  await expectCapital(page, "2.160,00 €");
+  await openComparison(page);
   await expect(view.comparison).toContainText("Fixierter bedingter Modellvergleich");
   await expect(view.combined).toContainText("2.160,00 €");
   await expect(view.fix).toHaveCount(0);
@@ -898,6 +1018,8 @@ test("R90-N7: nested Alt-Riester child order preserves the fixed report revision
     children: person.oldRiester.children.map(child => child.id === "K1" ? { ...child, birthYear: 2006 } : child) } }] });
   await expect(active).toHaveCount(0);
   await enterStep(page, "A4");
+  await expectCapital(page, "1.500,00 €", true);
+  await openComparison(page);
   await expect(view.comparison.getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("1.500,00 €");
   await view.blocked();
 });
@@ -906,7 +1028,6 @@ for (const replay of [false, true]) {
   test(`R90-N8: ${replay ? "replaying an open year after a foreign posting" : "importing an unbooked year after a foreign posting"} requires matched evidence`, async ({ page }) => {
     const view = await enterN7Comparison(page);
     await enterStep(page, "A4");
-    await openNeutralSettings(page);
     await retirementInput(page, "Monatsrate in Euro").fill("0");
     await enterStep(page, "A2");
     const base = n5Dossier();
@@ -927,12 +1048,16 @@ for (const replay of [false, true]) {
     await importN4Dossier(page, { ...next, chosenSchedule: { ...next.chosenSchedule, version: "new-choice" } });
     await expect(retirementButton(page, "Förderhypothese der Akte erneut wählen")).toBeDisabled();
     await enterStep(page, "A4");
+    await expectCapital(page, "1.150,00 €", true);
+    await openComparison(page);
     await expect(view.comparison.getByRole("row", { name: /Nur belegte Zahlungen.*0 %/ })).toContainText("1.150,00 €");
     await view.blocked();
     await enterStep(page, "A2");
     await importN4Dossier(page, { ...next, ownPayments: [{ ...base.ownPayments[0], id: "second-booking", contractId: "V2" }] });
     await retirementButton(page, "Förderhypothese der Akte erneut wählen").click();
     await enterStep(page, "A4");
+    await expectCapital(page, "1.375,00 €");
+    await openComparison(page);
     await expect(view.combined).toContainText("1.375,00 €");
     await view.fix.click();
     await view.documents();
@@ -942,7 +1067,6 @@ for (const replay of [false, true]) {
 test("R90-N8: a single contract can use the A2 monthly draft only with a null calendar", async ({ page }) => {
   const view = await enterN7Comparison(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
   await retirementInput(page, "Monatsrate in Euro").fill("25");
   await enterStep(page, "A2");
   const base = n5Dossier();
@@ -953,6 +1077,8 @@ test("R90-N8: a single contract can use the A2 monthly draft only with a null ca
     events: base.chosenSchedule.events.map(event => ({ ...event, cents: 15000 })) } };
   await importN4Dossier(page, file);
   await enterStep(page, "A4");
+  await expectCapital(page, "1.450,00 €");
+  await openComparison(page);
   await expect(view.combined).toContainText("1.450,00 €");
   await view.fix.click();
   await view.documents();
@@ -960,6 +1086,8 @@ test("R90-N8: a single contract can use the A2 monthly draft only with a null ca
   await importN4Dossier(page, { ...file, ownPayments: [] });
   await expect(page.getByTestId("customer-annual")).toContainText("je Vertrag und Förderjahr");
   await enterStep(page, "A4");
+  await expectCapital(page, "1.000,00 €", true);
+  await openComparison(page);
   await view.blocked();
 });
 

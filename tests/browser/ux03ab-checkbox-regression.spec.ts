@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { enterStep, clearNeutralReturns, openNeutralSettings, openGrantEvidence, runNeutral } from "./ap04b-ux2-helpers";
+import { enterStep, openGrantEvidence } from "./ap04b-ux2-helpers";
 import { build } from "esbuild";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,7 +34,7 @@ test.beforeAll(async () => {
     plugins: [{ name: "synthetic-react-hooks", setup(builder) {
       builder.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, args => ({ path: args.path, namespace: "synthetic-hooks" }));
       builder.onLoad({ filter: /.*/, namespace: "synthetic-hooks" }, args => ({ loader: "js", contents: args.path === "react"
-        ? 'export const useId=()=>"checkbox-regression"; export const useRef=()=>({current:null}); export const useState=()=>[null,()=>{}]; export const useMemo=f=>f();'
+        ? 'export const useId=()=>"checkbox-regression"; export const useRef=()=>({current:null}); export const useState=()=>[null,()=>{}]; export const useMemo=f=>f(); export const useEffect=()=>{};'
         : 'export const Fragment=Symbol("fragment"); export const jsx=(type,props)=>({type,props}); export const jsxs=jsx;' }));
     } }] });
   const module = await import(pathToFileURL(output).href);
@@ -115,7 +115,6 @@ test("P2 browser: remove confirmed own once, block grant, invalidate capital, re
   await input(page, "Letzter Sparmonat").fill("2027-12");
   await input(page, "Wurde Ihre Förderberechtigung bereits geklärt?").selectOption("checked");
   await input(page, "Gibt es Kinder, für die eine Kinderzulage infrage kommt?").selectOption("no");
-  await clearNeutralReturns(page); await enterStep(page, "A2"); await openGrantEvidence(page);
   const enableOnce = () => page.getByRole("button", { name: "+ Einmalzahlung ergänzen", exact: true }).click();
   const removeOnce = () => page.getByRole("button", { name: "Einmalzahlung entfernen", exact: true }).click();
   await enableOnce(); await input(page, "Einmalzahlung in Euro").fill("60"); await input(page, "Monat der Einmalzahlung").fill("2027-12");
@@ -127,8 +126,11 @@ test("P2 browser: remove confirmed own once, block grant, invalidate capital, re
   await contribution.check();
   await expect(page.getByTestId("customer-annual")).toContainText("360,00 €");
   await expect(page.getByTestId("customer-base-grant")).toHaveText("180,00 €");
-  await runNeutral(page); await expect(page.getByTestId("scenario-line")).toHaveCount(3);
-  for (const value of await page.getByTestId("customer-end-value").allTextContents()) expect(value).toBe("360,00 €");
+  await enterStep(page, "A4");
+  const rate = input(page, "Nettomodellrendite in %");
+  await rate.fill("0");
+  const end = page.getByTestId("capital-end");
+  await expect(end).toHaveText("360,00 €");
 
   await enterStep(page, "A2"); await openGrantEvidence(page); await removeOnce();
   await expect(page.getByTestId("customer-annual")).toContainText("300,00 €");
@@ -136,25 +138,23 @@ test("P2 browser: remove confirmed own once, block grant, invalidate capital, re
   await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
   await expect(page.getByTestId("customer-grant-status")).toHaveText("Gemeinsam prüfen");
   await enterStep(page, "A4");
-  await expect(page.getByTestId("customer-end-value")).toHaveCount(0);
-  await expect(page.getByTestId("scenario-line")).toHaveCount(0);
+  await expect(end).toHaveText("300,00 €");
+  await expect(page.getByTestId("capital-own")).toHaveText("300,00 €");
+  await expect(page.getByTestId("capital-grants")).toHaveText("0,00 €");
   await enterStep(page, "A2"); await openGrantEvidence(page);
   await expect(input(page, "Geprüfte unmittelbare Berechtigung")).toHaveValue("direct_confirmed");
   await expect(input(page, "Geprüfte Förderregelung")).toHaveValue("new_confirmed");
   await expect(input(page, "Geprüfte Vertragszuordnung")).toHaveValue("single_eligible_confirmed");
 
-  await runNeutral(page); // Independent capital remains usable without grant confirmation.
-  await expect(page.getByTestId("customer-base-grant")).toHaveCount(0);
-  for (const value of await page.getByTestId("customer-end-value").allTextContents()) expect(value).toBe("300,00 €");
   await enterStep(page, "A2"); await openGrantEvidence(page); await contribution.check();
   await expect(page.getByTestId("customer-base-grant")).toHaveText("150,00 €");
   await enterStep(page, "A4");
-  await expect(page.getByTestId("scenario-line")).toHaveCount(3);
-
-  await openNeutralSettings(page);
-  await input(page, "Einmaligen Aktienmarkt-Stress aktivieren").check();
-  await expect(page.getByTestId("scenario-line")).toHaveCount(0);
-  await input(page, "Einmaligen Aktienmarkt-Stress aktivieren").uncheck();
+  await expect(end).toHaveText("300,00 €");
+  await rate.fill("15,01");
+  await expect(end).toHaveCount(0);
+  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true })).toHaveCount(0);
+  await rate.fill("0");
+  await expect(end).toHaveText("300,00 €");
   await enterStep(page, "A2"); await openGrantEvidence(page);
   await expect(contribution).toBeChecked();
   await expect(page.getByTestId("customer-base-grant")).toHaveText("150,00 €");

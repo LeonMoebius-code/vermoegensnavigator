@@ -1,3 +1,4 @@
+import { useRetirementReference } from "./retirement-reference-browser";
 import { expect, test, type Page } from "@playwright/test";
 import { build } from "esbuild";
 import { readFile } from "node:fs/promises";
@@ -15,30 +16,32 @@ const grantToggle = "Einmalige manuelle Zulagenhypothese hinzufügen";
 const calculate = "Neutrale Kapitalentwicklung berechnen";
 const grantConfirmed = "Förderjahr, Betrag und Buchungsmonat dieser einmaligen rein hypothetischen Zulage bestätigt";
 
-async function enter(page: Page, isolated = false) {
-  if (isolated) {
+// Retired controls are only used by cases explicitly marked as historical.
+async function enter(page: Page, { batchMode = false, historical = false } = {}) {
+  if (batchMode) {
     await page.setContent('<!doctype html><html lang="de"><div id="root"></div>');
-    await page.addScriptTag({ content: renderer });
+    await page.addScriptTag({ content: historical ? referenceRenderer : renderer });
     await page.evaluate(() => (window as unknown as { r87Ready: Promise<void> }).r87Ready);
   } else {
+    if (historical) await useRetirementReference(page);
     await page.goto("./");
     await page.locator(".sidebar nav").getByRole("button", { name: "Altersvorsorge", exact: true }).click();
   }
   await button(page, "Neue Altersvorsorge planen").click();
 }
 
-let renderer: string;
+let renderer: string, referenceRenderer: string;
 // Test-only React development renderer of the production entry, including its
 // production parent state and real controlled DOM inputs. The batch drives
 // their React-bound handlers to prevent the browser flushing discrete events
 // separately. The real Profiler verifies that nothing commits between handlers.
 test.beforeAll(async () => {
-  const bundled = await build({
+  const bundle = (entry: string) => build({
     stdin: {
       contents: `
         import React, { act, Profiler, StrictMode } from "react";
         import { createRoot } from "react-dom/client";
-        import { RetirementEntry } from "./app/presentation/retirement/retirement-entry";
+        import { RetirementEntry } from "${entry}";
         globalThis.IS_REACT_ACT_ENVIRONMENT = true;
         globalThis.r87Commits = 0;
         globalThis.r87Batch = async (run) => { await act(async () => { run(); }); };
@@ -50,7 +53,12 @@ test.beforeAll(async () => {
     },
     bundle: true, write: false, jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' },
   });
-  renderer = bundled.outputFiles[0].text;
+  const [current, historical] = await Promise.all([
+    bundle("./app/presentation/retirement/retirement-entry"),
+    bundle("./tests/browser/retirement-reference-fixture"),
+  ]);
+  renderer = current.outputFiles[0].text;
+  referenceRenderer = historical.outputFiles[0].text;
 });
 
 type Event = { control: string; value?: string; checked?: boolean; kind?: "submit" };
@@ -87,8 +95,17 @@ async function batch(page: Page, events: Event[], expectCommit = true) {
   }, { events, expectCommit });
 }
 
+const capitalEnd = (page: Page) => page.getByTestId("capital-end");
+const netReturn = (page: Page) => input(page, "Nettomodellrendite in %");
+
+async function expectCapitalStart(page: Page, month: string) {
+  const years = page.getByRole("slider", { name: /Jahreswerte erkunden · Kapitalverlauf/ });
+  await years.press("Home");
+  await expect(years).toHaveAttribute("aria-valuetext", new RegExp(`^Start · ${month}`));
+}
+
 test("R87-01 A1 Orientierung erhält identische neutrale Kurven und Bestätigung", async ({ page }) => {
-  await enter(page);
+  await enter(page, { historical: true });
   await input(page, yearLabel).fill("2027");
   await enterStep(page, "A4");
   await runNeutral(page, { detail: true });
@@ -108,29 +125,26 @@ test("R87-02 2028 gelöscht sperrt A2 und A4 bis zur Synchronisierung", async ({
   await enterStep(page, "A2");
   await expect(input(page, "Sparbeginn")).toHaveValue("2028-01");
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await expect(input(page, "Startmonat des Modells")).toHaveValue("2028-01");
+  await expectCapitalStart(page, "01/2028");
   await enterStep(page, "A1");
   await input(page, yearLabel).fill("");
   for (const step of ["A2", "A4"] as const) {
     await enterStep(page, step);
     await expect(input(page, yearLabel)).toBeFocused();
     await expect(input(page, yearLabel)).toHaveAttribute("aria-invalid", "true");
-    await expect(page.getByTestId("capital-results")).toHaveCount(0);
+    await expect(capitalEnd(page)).toHaveCount(0);
   }
   await page.screenshot({ path: info.outputPath("R87-Jahr-unvollstaendig.png") });
   await input(page, yearLabel).fill("2027");
   await enterStep(page, "A2");
   await expect(input(page, "Sparbeginn")).toHaveValue("2027-01");
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await expect(input(page, "Startmonat des Modells")).toHaveValue("2027-01");
-  await runNeutral(page);
-  await expect(page.getByTestId("scenario-line")).toHaveCount(3);
+  await expectCapitalStart(page, "01/2027");
+  await expect(capitalEnd(page)).toBeVisible();
 });
 
 test("R87-03 echte A2-Batch erhält Start und Ende", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   await enterStep(page, "A2");
   await batch(page, [
     { control: "Sparbeginn", value: "2028-10" },
@@ -138,6 +152,10 @@ test("R87-03 echte A2-Batch erhält Start und Ende", async ({ page }) => {
   ]);
   await expect(input(page, "Sparbeginn")).toHaveValue("2028-10");
   await expect(input(page, "Letzter Sparmonat")).toHaveValue("2029-12");
+  await enterStep(page, "A4");
+  await netReturn(page).fill("0");
+  await expectCapitalStart(page, "10/2028");
+  await expect(capitalEnd(page)).toHaveText("1.500,00 €");
 });
 
 async function costs(page: Page) {
@@ -148,7 +166,7 @@ async function costs(page: Page) {
   await input(page, "Referenz-Kostenmodus").selectOption("explicit");
 }
 test("R87-04 echte A4-Batch erhält beide Kostenbestätigungen", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await costs(page);
   await batch(page, [{ control: ownCost }, { control: referenceCost }]);
   await expect(input(page, ownCost)).toBeChecked();
@@ -174,21 +192,22 @@ const oneOffMonth = "Monat der Einmalzahlung";
 const birth = "Geburtsjahr (optional)";
 
 test("R87-05 echte A2-Batch erhält Rate und verschobene Einmalzahlung in A4", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   await enterStep(page, "A2");
   await button(page, "+ Einmalzahlung ergänzen").click();
   await input(page, oneOffAmount).fill("90");
   await batch(page, [{ control: monthly, value: "25" }, { control: oneOffMonth, value: "2028-03" }]);
   await expect(page.getByTestId("a2-own")).toHaveText("300,00 €");
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await expect(input(page, "Eigene monatliche Einzahlung in Euro")).toHaveValue("25");
-  await expect(input(page, "Einmaliger eigener Modellbeitrag in Euro")).toHaveValue("90");
-  await expect(input(page, "Monat des einmaligen Modellbeitrags")).toHaveValue("2028-03");
+  await netReturn(page).fill("0");
+  await expect(input(page, monthly)).toHaveValue("25");
+  await expect(input(page, oneOffAmount)).toHaveValue("90");
+  await expect(input(page, oneOffMonth)).toHaveValue("2028-03");
+  await expect(capitalEnd(page)).toHaveText("9.090,00 €");
 });
 
 test("R87-06 echte A2-Batch erhält Einmalbetrag bei aus- und eingeschaltetem bereits sichtbarem Feld", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   await enterStep(page, "A2");
   await button(page, "+ Einmalzahlung ergänzen").click();
   await batch(page, [
@@ -199,7 +218,7 @@ test("R87-06 echte A2-Batch erhält Einmalbetrag bei aus- und eingeschaltetem be
 });
 
 test("R87-07 echte A2-Batch bindet Jahresziel und Centrest an den geänderten letzten Monat", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   await useAdvisorView(page);
   await enterStep(page, "A2");
   await input(page, "Sparbeginn").fill("2027-10");
@@ -213,7 +232,7 @@ test("R87-07 echte A2-Batch bindet Jahresziel und Centrest an den geänderten le
 });
 
 test("R87-08 echte A2-Batch verwendet die letzte Änderung am selben Feld", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   await enterStep(page, "A2");
   await batch(page, [{ control: monthly, value: "37" }, { control: monthly, value: "42" }]);
   await expect(input(page, monthly)).toHaveValue("42");
@@ -221,7 +240,7 @@ test("R87-08 echte A2-Batch verwendet die letzte Änderung am selben Feld", asyn
 });
 
 test("R87-09 echte A4-Batch erhält unabhängige Bestätigungen für Kosten und Förderhypothese", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await costs(page);
   await populateGrant(page);
   await batch(page, [{ control: ownCost }, { control: grantConfirmed }]);
@@ -231,7 +250,7 @@ test("R87-09 echte A4-Batch erhält unabhängige Bestätigungen für Kosten und 
 });
 
 test("R87-10 echte A4-Batch lehnt eine Bestätigung für den vorherigen Kostensatz ab", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await costs(page);
   await input(page, referenceCost).check();
   await batch(page, [{ control: costRate, value: "2,5" }, { control: ownCost, checked: true }]);
@@ -241,7 +260,7 @@ test("R87-10 echte A4-Batch lehnt eine Bestätigung für den vorherigen Kostensa
 });
 
 test("R87-11 echte A4-Batch belebt Referenzbestätigung nach Aus- und Einschalten nicht wieder", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await costs(page);
   await batch(page, [
     { control: referenceToggle, checked: false }, { control: referenceToggle, checked: true }, { control: referenceCost, checked: true },
@@ -253,7 +272,7 @@ test("R87-11 echte A4-Batch belebt Referenzbestätigung nach Aus- und Einschalte
 });
 
 test("R87-12 echte A4-Batch mit Rate und Absenden veröffentlicht keine alte Kurve", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await enterStep(page, "A4");
   await runNeutral(page);
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
@@ -267,7 +286,7 @@ test("R87-12 echte A4-Batch mit Rate und Absenden veröffentlicht keine alte Kur
 });
 
 test("R87-13 echte A4-Batch liest eine frische Bestätigung beim sofortigen Rechnen", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await enterStep(page, "A4");
   await batch(page, [{ control: confirmed, checked: true }, { control: calculate, kind: "submit" }]);
   await expect(page.getByTestId("scenario-line")).toHaveCount(3);
@@ -275,7 +294,7 @@ test("R87-13 echte A4-Batch liest eine frische Bestätigung beim sofortigen Rech
 });
 
 test("R87-14 echte A4-Batch erhält zwei Änderungen in demselben verschachtelten Szenario", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await enterStep(page, "A4");
   await openNeutralSettings(page);
   const stock = "Mittlere Marktannahme: Aktienrendite p.a. in %";
@@ -286,7 +305,7 @@ test("R87-14 echte A4-Batch erhält zwei Änderungen in demselben verschachtelte
 });
 
 test("R87-15 gültiges Geburtsjahr erhält die unabhängige neutrale Vorschau", async ({ page }) => {
-  await enter(page);
+  await enter(page, { historical: true });
   await runNeutral(page);
   const result = await page.getByTestId("capital-results").textContent();
   await enterStep(page, "A1");
@@ -297,7 +316,7 @@ test("R87-15 gültiges Geburtsjahr erhält die unabhängige neutrale Vorschau", 
 });
 
 test("R87-16 A1-Kinderkontext widerruft manuelle Zulage und erhält getrennte Kostenpfade", async ({ page }) => {
-  await enter(page);
+  await enter(page, { historical: true });
   await input(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
   await costs(page);
   await populateGrant(page);
@@ -320,7 +339,7 @@ test("R87-16 A1-Kinderkontext widerruft manuelle Zulage und erhält getrennte Ko
 });
 
 test("R87-17 A2 setzt A1 bidirektional und A4 behält den zuletzt gewählten Kalendermonat", async ({ page }) => {
-  await enter(page);
+  await enter(page, { historical: true });
   await enterStep(page, "A2");
   await input(page, start).fill("2028-11");
   await enterStep(page, "A1");
@@ -338,14 +357,18 @@ test("R87-17 A2 setzt A1 bidirektional und A4 behält den zuletzt gewählten Kal
 
 test("R87-18 Monatswechsel desselben Jahres entwertet Kapitalwerte, behält aber die Jahresbindung", async ({ page }) => {
   await enter(page);
-  await runNeutral(page);
+  await enterStep(page, "A2");
+  await input(page, "Letzter Sparmonat").fill("2027-12");
+  await enterStep(page, "A4");
+  await netReturn(page).fill("0");
+  await expect(capitalEnd(page)).toHaveText("1.200,00 €");
   await enterStep(page, "A2");
   await input(page, start).fill("2027-02");
   await enterStep(page, "A1");
   await expect(input(page, yearLabel)).toHaveValue("2027");
   await enterStep(page, "A4");
-  await expect(page.getByRole("status").filter({ hasText: "Vorschau ist veraltet" })).toBeVisible();
-  await expect(page.getByTestId("scenario-line")).toHaveCount(0);
+  await expectCapitalStart(page, "02/2027");
+  await expect(capitalEnd(page)).toHaveText("1.100,00 €");
 });
 
 test("R87-19 ungültige vierstellige und unvollständige Beitragsjahre sperren alle Folgepfade", async ({ page }) => {
@@ -363,7 +386,7 @@ test("R87-19 ungültige vierstellige und unvollständige Beitragsjahre sperren a
 });
 
 test("R87-20 leerer A4-Start blockiert Neuberechnung und hinterlässt keine NaN-Regelbindung", async ({ page }) => {
-  await enter(page);
+  await enter(page, { historical: true });
   await runNeutral(page);
   await openNeutralSettings(page);
   await input(page, modelStart).fill("");
@@ -399,7 +422,7 @@ test("R87-21 A3 weist vierte Auswahl zurück und behält drei bestätigte Vergle
 });
 
 test("R87-22 abgewiesene vierte Auswahl erhält A4; wirksame A3-Auswahl widerruft A4", async ({ page }) => {
-  await enter(page);
+  await enter(page, { historical: true });
   const checkboxes = await cards(page);
   for (const i of [0, 1, 2]) await checkboxes.nth(i).check();
   await costs(page);
@@ -444,15 +467,16 @@ test("R87-24 P2 und allgemeiner Schema-11-Fall bleiben beim Wechsel und Reload b
   expect(JSON.parse(before.storage[CASE_STORAGE_KEY])[0].schemaVersion).toBe(11);
   expect(before.indexedDB).toEqual([]);
   await input(page, yearLabel).fill("2028");
-  await runNeutral(page, { detail: true });
-  await expect(page.getByTestId("scenario-line")).toHaveCount(3);
+  await enterStep(page, "A4");
+  await netReturn(page).fill("0");
+  await expectCapitalStart(page, "01/2028");
   const cases = page.locator(".sidebar nav").getByRole("button", { name: /Beratungsfälle/ });
   page.once("dialog", d => d.dismiss());
   await cases.click();
-  await expect(page.getByTestId("capital-results")).toBeVisible();
+  await expect(capitalEnd(page)).toBeVisible();
   page.once("dialog", d => d.accept());
   await cases.click();
-  await expect(page.getByTestId("capital-results")).toHaveCount(0);
+  await expect(capitalEnd(page)).toHaveCount(0);
   expect(await stores(page)).toEqual(before);
   await page.reload();
   expect(await stores(page)).toEqual(before);
@@ -465,7 +489,9 @@ test("R87-25 Recovery liefert nach verworfenem A4-Entwurf den historischen Origi
   }, { key: CASE_STORAGE_KEY, json: original });
   await enter(page);
   const before = await stores(page);
-  await runNeutral(page);
+  await enterStep(page, "A4");
+  await netReturn(page).fill("0");
+  await expect(capitalEnd(page)).toBeVisible();
   page.once("dialog", d => d.accept());
   await page.locator(".sidebar nav").getByRole("button", { name: /Beratungsfälle/ }).click();
   await expect(page.locator(".case-store-notice")).toContainText("historischer Fall ist geschützt");
@@ -481,7 +507,7 @@ test("R87-25 Recovery liefert nach verworfenem A4-Entwurf den historischen Origi
 });
 
 test("R87-26 A4-Bestätigung und Kurven bleiben bei einem doppelten identischen Event erhalten", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await enterStep(page, "A4");
   await runNeutral(page);
   const before = await page.getByTestId("capital-results").textContent();
@@ -493,16 +519,16 @@ test("R87-26 A4-Bestätigung und Kurven bleiben bei einem doppelten identischen 
 });
 
 test("R87-27 echte A1-Batch sperrt direkte A4-Navigation sofort bei gelöschtem Jahr", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   await input(page, yearLabel).fill("2028");
   await batch(page, [{ control: yearLabel, value: "" }, { control: "A4 Kapitalentwicklung" }]);
   await expect(input(page, yearLabel)).toBeFocused();
   await expect(input(page, yearLabel)).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByTestId("capital-results")).toHaveCount(0);
+  await expect(capitalEnd(page)).toHaveCount(0);
 });
 
 test("R87-28 echte A2-Batch validiert unmittelbar abgesendete ungültige Monatsrate", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   await enterStep(page, "A2");
   await batch(page, [{ control: monthly, value: "-1" }, { control: "Weiter zum Produktvergleich", kind: "submit" }]);
   await expect(input(page, monthly)).toBeFocused();
@@ -510,16 +536,22 @@ test("R87-28 echte A2-Batch validiert unmittelbar abgesendete ungültige Monatsr
 });
 
 test("R87-29 echte A2-Batch übergibt den neuesten Monatsbetrag beim direkten A4-Wechsel", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   await enterStep(page, "A2");
+  await input(page, "Letzter Sparmonat").fill("2027-12");
   await batch(page, [{ control: monthly, value: "86" }, { control: "A4 Kapitalentwicklung" }]);
-  await openNeutralSettings(page);
-  await expect(input(page, "Eigene monatliche Einzahlung in Euro")).toHaveValue("86");
-  await expect(page.getByRole("complementary", { name: "Aktueller Beratungsstand" })).toContainText("1.032,00 €");
+  await expect(input(page, monthly)).toHaveValue("86");
+  await netReturn(page).fill("0");
+  await expect(capitalEnd(page)).toHaveText("1.032,00 €");
+  await batch(page, [{ control: monthly, value: "invalid" }, { control: "A2 Sparen & Förderung" }]);
+  await expect(input(page, monthly)).toHaveAttribute("aria-invalid", "true");
+  await enterStep(page, "A4");
+  await expect(capitalEnd(page)).toHaveCount(0);
+  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true })).toHaveCount(0);
 });
 
 test("R87-30 echte A4-Batch verweigert alte Förderbestätigung nach Buchungsmonatswechsel", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true, historical: true });
   await enterStep(page, "A4");
   await populateGrant(page);
   const booking = "Hypothetischer Buchungsmonat der Zulage";
@@ -529,7 +561,7 @@ test("R87-30 echte A4-Batch verweigert alte Förderbestätigung nach Buchungsmon
 });
 
 test("R87-31 echte A3-Batch schützt Dreiergrenze bei vier Produktaktionen vor dem Render", async ({ page }) => {
-  await enter(page, true);
+  await enter(page, { batchMode: true });
   const checkboxes = await cards(page);
   const labels = await checkboxes.evaluateAll(nodes => nodes.slice(0, 4).map(node => node.getAttribute("aria-label")));
   expect(labels).toHaveLength(4);
@@ -568,8 +600,9 @@ test("R87-33 Browser-Back und -Forward stellen keinen Altersvorsorgeentwurf wied
   await page.goto("about:blank");
   await enter(page);
   await input(page, yearLabel).fill("2028");
-  await runNeutral(page);
-  await expect(page.getByTestId("scenario-line")).toHaveCount(3);
+  await enterStep(page, "A4");
+  await netReturn(page).fill("9,25");
+  await expect(capitalEnd(page)).toBeVisible();
   page.once("dialog", d => d.accept());
   await page.goBack();
   expect(page.url()).toBe("about:blank");
@@ -580,5 +613,6 @@ test("R87-33 Browser-Back und -Forward stellen keinen Altersvorsorgeentwurf wied
   await button(page, "Neue Altersvorsorge planen").click();
   await expect(input(page, yearLabel)).toHaveValue("2027");
   await enterStep(page, "A4");
-  await expect(page.getByTestId("scenario-line")).toHaveCount(0);
+  await expect(netReturn(page)).toHaveValue("6,00");
+  await expectCapitalStart(page, "01/2027");
 });

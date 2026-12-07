@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clearNeutralReturns, enterStep, openAnnualTarget, runNeutral, useAdvisorView } from "./ap04b-ux2-helpers";
+import { enterStep, openAnnualTarget, useAdvisorView } from "./ap04b-ux2-helpers";
 const label = (p: Page, name: string) => p.getByLabel(name, { exact: true });
 async function enter(p: Page) {
   await p.goto("./"); await p.locator(".sidebar nav").getByRole("button", { name: /Altersvorsorge/ }).click();
@@ -27,15 +27,17 @@ test("UX2 UI October minimum, target sync, manual override and no stale curve", 
   await expect(label(page, "Monatsrate in Euro")).toHaveValue("40,00");
   await expect(page.getByTestId("customer-annual")).toContainText("120,00 €");
   await expect(page.getByTestId("a1-base-grant")).toHaveText("60,00 €");
-  await clearNeutralReturns(page); await runNeutral(page);
-  for (const v of await page.getByTestId("customer-end-value").allTextContents()) expect(v).toBe("120,00 €");
+  await enterStep(page, "A4");
+  await label(page, "Nettomodellrendite in %").fill("0");
+  await expect(page.getByTestId("capital-own")).toHaveText("120,00 €");
+  await expect(page.getByTestId("capital-end")).toHaveText("180,00 €");
   await enterStep(page, "A2");
   await label(page, "Monatsrate in Euro").fill("45");
   await expect(target(page, "Mindestbeitrag")).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByTestId("customer-annual")).toContainText("135,00 €");
-  await expect(page.getByTestId("scenario-line")).toHaveCount(0);
-  await runNeutral(page);
-  for (const v of await page.getByTestId("customer-end-value").allTextContents()) expect(v).toBe("135,00 €");
+  await enterStep(page, "A4");
+  await expect(page.getByTestId("capital-own")).toHaveText("135,00 €");
+  await expect(page.getByTestId("capital-end")).toHaveText("202,50 €");
 });
 
 test("UX2 UI annual amount and dated one-off reach the exact same model", async ({ page }) => {
@@ -49,8 +51,11 @@ test("UX2 UI annual amount and dated one-off reach the exact same model", async 
   await expect(page.getByTestId("contribution-explanation")).toContainText("0,01 € Centausgleich im Monat 2027-12");
   await expect(page.getByTestId("customer-annual")).toContainText("120,01 €");
   await expect(page.getByTestId("a1-base-grant")).toHaveText("Offen");
-  await clearNeutralReturns(page); await runNeutral(page);
-  for (const v of await page.getByTestId("customer-end-value").allTextContents()) expect(v).toBe("120,01 €");
+  await enterStep(page, "A4");
+  await label(page, "Nettomodellrendite in %").fill("0");
+  await expect(page.getByText(/^Berechenbares Kapital ·/)).toBeVisible();
+  await expect(page.getByTestId("capital-end")).toHaveText("120,01 €");
+  await expect(page.getByTestId("capital-own")).toHaveText("120,01 €");
 });
 
 test("UX2 UI annual validation focuses field and preserves other entries", async ({ page }) => {
@@ -101,7 +106,7 @@ for (const width of [375, 768, 1280]) test(`UX2 UI ${width}px readable targets, 
 
 
 test("R81-R1-01: excess one-off distinguishes target, actual contribution and conditional grant", async ({ page }) => {
-  await enter(page); await october(page); await clearNeutralReturns(page); await enterStep(page, "A2");
+  await enter(page); await october(page);
   const minimum = target(page, "Mindestbeitrag");
   const childGoal = target(page, "Kinderzulage voll");
   const annualGoal = label(page, "Jahresziel für das erste Kalenderjahr in Euro");
@@ -110,7 +115,10 @@ test("R81-R1-01: excess one-off distinguishes target, actual contribution and co
   const annual = page.getByTestId("customer-annual");
   const once = page.getByRole("button", { name: "+ Einmalzahlung ergänzen", exact: true });
   const removeOnce = page.getByRole("button", { name: "Einmalzahlung entfernen", exact: true });
-  const calculate = () => runNeutral(page);
+  const showCapital = async () => {
+    await enterStep(page, "A4");
+    await label(page, "Nettomodellrendite in %").fill("0");
+  };
   async function displayed(goal: string, actualEuro: string, rate: string, grantEuro: string, card: typeof minimum) {
     await expect(annualGoal).toHaveValue(goal);
     await expect(actual).toHaveText(`${actualEuro} €`);
@@ -133,9 +141,10 @@ test("R81-R1-01: excess one-off distinguishes target, actual contribution and co
   await expect(minimum).toHaveAccessibleName(/Jahresziel 120 €.*wirksam 200 €/);
   await expect(page.getByTestId("contribution-explanation")).toContainText("Die Einmalzahlung von 200,00 € bleibt erhalten. Die Monatsrate beträgt 0,00 €.");
   await expect(childGoal).toHaveCount(0);
-  await calculate();
-  await expect(page.getByTestId("customer-end-value")).toHaveText(["200,00 €", "200,00 €", "200,00 €"]);
-  await expect(page.getByTestId("customer-own")).toContainText("200,00 €");
+  await showCapital();
+  await expect(page.getByText(/^Berechenbares Kapital ·/)).toBeVisible();
+  await expect(page.getByTestId("capital-end")).toHaveText("300,00 €");
+  await expect(page.getByTestId("capital-own")).toHaveText("200,00 €");
   await enterStep(page, "A2");
   await openAnnualTarget(page);
   await expect(page.getByTestId("a1-base-grant")).toHaveText("100,00 €");
@@ -161,7 +170,7 @@ test("R81-R1-01: excess one-off distinguishes target, actual contribution and co
   await expect(page.getByTestId("contribution-explanation")).not.toContainText("überschreitet Ihr Jahresziel");
   await removeOnce.click();
   await displayed("120,00", "120,00", "40,00", "60,00", minimum);
-  await expect(page.getByTestId("scenario-line")).toHaveCount(0);
-  await calculate();
-  await expect(page.getByTestId("customer-end-value")).toHaveText(["120,00 €", "120,00 €", "120,00 €"]);
+  await showCapital();
+  await expect(page.getByTestId("capital-own")).toHaveText("120,00 €");
+  await expect(page.getByTestId("capital-end")).toHaveText("300,00 €");
 });

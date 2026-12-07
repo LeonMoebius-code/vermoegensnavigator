@@ -19,7 +19,8 @@ export const createModelController = (workspace: PremiumWorkspace | null = null)
   view: null as ModelView | null,
 });
 
-export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, terms, change, selection, editFunding, controller, timing, fundingEvidence = null, product = null, showDocuments = false, selectedProducts, toggleProduct, changeConfiguration, editPlan, advisor, toggleReference, configure, workspace }: {
+export function PremiumModelPanel({ analysisOverride, headingRef, plan, caseId, caseRevision, terms, change, selection, editFunding, controller, timing, fundingEvidence = null, product = null, showDocuments = false, selectedProducts, toggleProduct, changeConfiguration, editPlan, advisor, toggleReference, configure, workspace }: {
+  analysisOverride?: Analysis;
   headingRef: React.Ref<HTMLHeadingElement>;
   plan: CustomerPlan; caseId: string; caseRevision: string; terms: PremiumTerms;
   change: (terms: PremiumTerms) => void; selection: SelectedFunding | null; editFunding: () => void;
@@ -28,7 +29,8 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
   changeConfiguration: (key: string, value: ProductConfiguration | null) => void;
   editPlan: ReactNode; advisor: boolean; toggleReference: (value: boolean) => void; configure: ReactNode; workspace: PremiumWorkspace | null;
 }) {
-  const [analysis, setAnalysis] = useState<Analysis>("capital");
+  const [localAnalysis, setAnalysis] = useState<Analysis>("capital");
+  const analysis = analysisOverride ?? localAnalysis;
   const id = useId();
   const [view, setView] = useState(controller.view);
   const publish = (next: ModelView) => { controller.view = next; setView(next); };
@@ -82,13 +84,13 @@ export function PremiumModelPanel({ headingRef, plan, caseId, caseRevision, term
         {!fundingEvidence && !selected && <p className="avd-note">{timing.mode === "holdings_only" ? "Bestandsprojektion · keine reguläre Förderannahme aktiv." : "Förderung offen · Vorschau mit eigenen Zahlungen."}</p>}
       </div>;
   return <section className="avd-analysis" aria-labelledby={`${id}-heading`}>
-    <div className="avd-analysis-topbar">
+    {!analysisOverride && <div className="avd-analysis-topbar">
       <nav className="avd-analysis-nav" aria-label="Finanzanalysen">
         {analyses.map((item, i) => <button type="button" key={item.id} aria-current={analysis === item.id ? "page" : undefined}
           onClick={() => setAnalysis(item.id)}><span aria-hidden="true">{i + 1}</span>{item.label}</button>)}
       </nav>
       <p className="retirement-session-note">Vorschau · Nur synthetische Eingaben · Keine Speicherung</p>
-    </div>
+    </div>}
     <div className="panel avd-analysis-panel" data-analysis={analysis}>
       <header className="avd-analysis-header">
         <h1 ref={headingRef} tabIndex={-1} id={`${id}-heading`}>{analyses.find(item => item.id === analysis)!.label}</h1>

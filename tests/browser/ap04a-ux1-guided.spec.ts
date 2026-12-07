@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { enterStep, openGrantEvidence, runNeutral } from "./ap04b-ux2-helpers";
+import { enterStep, openGrantEvidence } from "./ap04b-ux2-helpers";
 import { invalidateAnswer } from "../../app/presentation/retirement/retirement-questions";
 import { emptyRetirementAnswers, fundingCheck, modeledFunding, type RetirementAnswers } from "../../app/presentation/retirement/funding-check";
 import { emptyCustomerPlan, customerGrant } from "../../app/presentation/retirement/customer-plan-adapter";
@@ -121,8 +121,11 @@ test("A1 neutral model and A/B route retain answers without creating persisted e
   await expect(page.getByLabel(yearLabel, { exact: true })).toHaveValue("2028");
   await button(page, "Weiter zur Beitragsplanung").click();
   await expect(page.getByTestId("funding-from-a1")).toContainText("Die Zulagenzuordnung bei mehreren Verträgen ist offen.");
-  await runNeutral(page);
-  await expect(page.getByTestId("scenario-line")).toHaveCount(3);
+  await enterStep(page, "A4");
+  await page.getByRole("checkbox", { name: "Renditespanne von ±3 Prozentpunkten", exact: true }).check();
+  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true }).getByRole("listitem")).toHaveText(["Hauptszenario · 6 %", "3 %", "9 %"]);
+  await expect(page.getByText(/^Berechenbares Kapital ·/)).toBeVisible();
+  await expect(page.getByTestId("capital-grants")).toHaveText("0,00 €");
   await enterStep(page, "A1");
   expect(await page.evaluate(() => JSON.stringify({ local: localStorage, session: sessionStorage }))).toBe(before);
   page.once("dialog", d => d.dismiss());

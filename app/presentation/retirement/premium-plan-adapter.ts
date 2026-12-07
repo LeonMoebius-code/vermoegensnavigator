@@ -62,20 +62,32 @@ type ScenarioYear = { bookingMonth: string; year: number; rule: DirectGrantRuleI
   amounts: readonly ScenarioAmount[] };
 
 export function selectSavingsFunding(plan: CustomerPlan, caseId: string, timeline: Timeline,
-  years: readonly SavingsFundingYear[]): SelectedFunding | null {
+  years: readonly SavingsFundingYear[], assessed: SelectedFunding | null = null): SelectedFunding | null {
+  // An assessed first-year booking replaces only the corresponding base and child components.
+  const firstYear = years[0]?.year;
+  const assessedClaims = assessed?.register.claims.filter(claim => claim.key.year === firstYear) ?? [];
+  const assessmentMonth = assessedClaims.length > 0 ? assessed?.bookingMonth : undefined;
   const rows = years.flatMap(({ year, month, check, amounts, childIds, knownChildCents }): ScenarioYear[] => {
-    if (!check.rule || !amounts) return [];
+    if (!check.rule) return [];
+    const sourceVersion = year > 2028 ? "A2-Regelstand-2028-fortgeschrieben" : "A2-Foerdermodell";
     const components: ScenarioAmount[] = [];
-    if (amounts.base) components.push({ component: "base", childId: null, cents: amounts.base });
-    if (knownChildCents) for (const child of childIds)
-      components.push({ component: "child", childId: `a1-kind-${child}`, cents: knownChildCents / childIds.length });
-    if (amounts.bonus) components.push({ component: "bonus", childId: null, cents: amounts.bonus });
-    return [{ bookingMonth: month, year, rule: check.rule, sourceVersion: year > 2028
-      ? "A2-Regelstand-2028-fortgeschrieben" : "A2-Foerdermodell", amounts: components }];
+    const assessedBooking = year === firstYear ? assessmentMonth : undefined;
+    if (!assessedBooking) {
+      if (amounts?.base) components.push({ component: "base", childId: null, cents: amounts.base });
+      if (knownChildCents) for (const child of childIds)
+        components.push({ component: "child", childId: `a1-kind-${child}`, cents: knownChildCents / childIds.length });
+    }
+    if (amounts?.bonus) components.push({ component: "bonus", childId: null, cents: amounts.bonus });
+    if (!assessedBooking && !amounts) return [];
+    const modelRow = { bookingMonth: month, year, rule: check.rule, sourceVersion, amounts: components };
+    if (!assessedBooking) return [modelRow];
+    return [{ ...modelRow, bookingMonth: assessedBooking, amounts: assessedClaims.flatMap(claim =>
+      claim.parts.map(part => ({ component: claim.key.component, childId: claim.key.childId, cents: part.cents }))) }, modelRow];
   });
-  if (!rows.length) return null;
-  const claimIssues = years.flatMap(({ check, amounts, month }) => check.rule && amounts?.total == null
+  const claimIssues = years.flatMap(({ year, check, amounts, month }) => check.rule
+    && (assessmentMonth && year === firstYear ? (amounts?.bonus ?? (check.bonusCents === 0 ? 0 : null)) === null : amounts?.total == null)
     ? [open("A2_FUNDING_INCOMPLETE", "funding", month)] : []);
+  if (!rows.length) return null;
   if (!claimIssues.length && !rows.some(row => row.amounts.length)) return null;
   const version = jsonHash([caseId, rows, claimIssues, fundingBasis(plan), timingBasis(timeline)]);
   const selected = scenarioFunding(plan, caseId, timeline, version, rows);
@@ -128,7 +140,8 @@ export function effectivePaymentPlan(plan: CustomerPlan, timeline: Timeline): Cu
 /** A2 and A4 share the same date validation and effective payment arithmetic. */
 export function timedPaymentBasis(plan: CustomerPlan, timing: TimelineDraft) {
   try {
-    const timeline = resolvePremiumTimeline(plan, timing, null);
+    // The payout assumption belongs to product analysis. It cannot change the payment basis.
+    const timeline = resolvePremiumTimeline(plan, { ...timing, payoutMonth: "" }, null);
     const effective = effectivePaymentPlan(plan, timeline);
     return { timeline, effective, payments: customerPayments(effective), issue: null };
   } catch (error) {
@@ -365,9 +378,9 @@ export const ownPaymentIssueText = (issue: string) => {
   return "Eigenzahlungen offen. Bitte die Überschneidung zwischen belegten Zahlungen und Beitragsentwurf klären.";
 };
 
-export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevision: string, terms: PremiumTerms,
-  selection: SelectedFunding | null, dates?: Timeline, bound: BoundFundingEvidence | null = null, product: ProductDraft | null = null): PremiumDraft {
-  const start = plan.capital.start, end = plan.capital.end;
+export function premiumPaymentInputs(plan: CustomerPlan, caseId: string, selection: SelectedFunding | null,
+  dates: Timeline | undefined, bound: BoundFundingEvidence | null) {
+  const { start, end } = plan.capital;
   const preliminary: Timeline = dates ?? { valuationStart: start, valuationEnd: end,
     contributions: { kind: "regular", first: start, last: end }, finalFundingYear: null, payoutStart: null };
   const effective = effectivePaymentPlan(plan, preliminary);
@@ -381,6 +394,29 @@ export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevisi
   const timeline = { ...preliminary, finalFundingYear: dates ? preliminary.finalFundingYear : activeFunding?.hypothesis?.lastYear ?? null };
   const initial = parseEuroCents(plan.capital.initial);
   requireAvd(initial !== null, "OPENING_INVALID", "initial");
+  return { savings: { caseId, timeline, openingCents: initial, openingVersion: jsonHash(initial), own, funding: activeFunding }, ownIssue, historicalOnly, booked };
+}
+
+export function premiumPriceTerms(terms: Pick<PremiumTerms, "valueBasis" | "inflation" | "inflationText" | "priceMonth">) {
+  let inflationBps = terms.inflation;
+  if (terms.valueBasis === "real" && terms.inflationText !== undefined) {
+    requireAvd(/^-?\d{1,6}(?:[.,]\d{1,2})?$/.test(terms.inflationText), "INFLATION_OPEN", "price.inflation");
+    const [whole, decimal = ""] = terms.inflationText.replace("-", "").split(/[.,]/);
+    inflationBps = (Number(whole) * 100 + Number(decimal.padEnd(2, "0"))) * (terms.inflationText.startsWith("-") ? -1 : 1);
+    requireAvd(inflationBps > -10000, "INFLATION_OPEN", "price.inflation");
+  }
+  const inflation = inflationBps === DEFAULT_INFLATION.bps ? DEFAULT_INFLATION : { bps: inflationBps,
+    evidence: { class: "S" as const, source: "A4-price", version: jsonHash([inflationBps]) } };
+  const price = terms.valueBasis === "real" && terms.priceMonth ? {
+    mode: "manual" as const, month: terms.priceMonth, evidence: { class: "S" as const, source: "Gewählter Preisbezugsmonat", version: jsonHash(terms.priceMonth) },
+  } : { mode: "automatic" as const };
+  return { price, inflation };
+}
+
+export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevision: string, terms: PremiumTerms,
+  selection: SelectedFunding | null, dates?: Timeline, bound: BoundFundingEvidence | null = null, product: ProductDraft | null = null): PremiumDraft {
+  const { savings, ownIssue, historicalOnly, booked } = premiumPaymentInputs(plan, caseId, selection, dates, bound);
+  const { timeline, funding: activeFunding } = savings;
   const rate = parseCustomerTotalReturn(terms.totalReturn);
   const marketVersion = jsonHash([rate, CUSTOMER_RETURN.offsetsBps]);
   const evidence = { class: "S" as const, source: "A4-total-return", version: marketVersion };
@@ -398,20 +434,7 @@ export function buildPremiumDraft(plan: CustomerPlan, caseId: string, caseRevisi
   const configured = product ? productCurves(product, timeline, caseId, { valueBasis: terms.valueBasis,
     perspective: activeFunding ? "BEDINGT_KOMBINIERT" : "OHNE_ZULAGEN", scenarioVersion: marketVersion, returnEvidence: evidence }, rate) : null;
   if (configured) curves.push(...configured.curves);
-  let inflationBps = terms.inflation;
-  if (terms.valueBasis === "real" && terms.inflationText !== undefined) {
-    requireAvd(/^-?\d{1,6}(?:[.,]\d{1,2})?$/.test(terms.inflationText), "INFLATION_OPEN", "price.inflation");
-    const [whole, decimal = ""] = terms.inflationText.replace("-", "").split(/[.,]/);
-    inflationBps = (Number(whole) * 100 + Number(decimal.padEnd(2, "0"))) * (terms.inflationText.startsWith("-") ? -1 : 1);
-    requireAvd(inflationBps > -10000, "INFLATION_OPEN", "price.inflation");
-  }
-  const inflation = inflationBps === DEFAULT_INFLATION.bps ? DEFAULT_INFLATION : { bps: inflationBps,
-    evidence: { class: "S" as const, source: "A4-price", version: jsonHash([inflationBps]) } };
-  const price = terms.valueBasis === "real" && terms.priceMonth ? {
-    mode: "manual" as const, month: terms.priceMonth, evidence: { class: "S" as const, source: "Gewählter Preisbezugsmonat", version: jsonHash(terms.priceMonth) },
-  } : { mode: "automatic" as const };
-  return { caseRevision, savings: { caseId, timeline, openingCents: initial, openingVersion: jsonHash(initial), own,
-    funding: activeFunding, profiles: configured?.profiles ?? [] },
+  return { caseRevision, savings: { ...savings, profiles: configured?.profiles ?? [] },
     curves: historicalOnly ? curves.map(curve => curve.perspective === "NUR_BELEGTE_HISTORIE" ? curve
-      : { ...curve, blocked: open(ownIssue, "ownPayments") }) : curves, price, inflation };
+      : { ...curve, blocked: open(ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments") }) : curves, ...premiumPriceTerms(terms) };
 }

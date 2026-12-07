@@ -256,10 +256,12 @@ test("R90-N3: A2 und A4 verwenden die wirksame Bestandsprojektion; regulärer En
   await expect(page.getByTestId("total-inflow")).toHaveText("0,00 €");
   await expect(page.getByTestId("customer-annual")).not.toContainText(/\b\d+\s+Monatsraten\b/);
   await enterStep(page, "A4");
-  await page.getByText("Zahlungsplan und Modellannahmen bearbeiten", { exact: true }).click();
-  await evidence(page, "Anfangskapital in Euro").fill("1000");
-  const own = page.locator(".avd-capital-build > dl > div").filter({ has: page.getByText("Eigenbeiträge", { exact: true }) });
-  await expect(own.locator("dd")).toHaveText("0,00 €");
+  await page.getByText("Anfangsbestand und Einmalzahlung", { exact: true }).click();
+  await evidence(page, "Anfangsbestand in Euro").fill("1000");
+  await evidence(page, "Nettomodellrendite in %").fill("0");
+  const own = page.getByTestId("capital-own");
+  await expect(own).toHaveText("0,00 €");
+  await expect(page.getByTestId("capital-end")).toHaveText("1.000,00 €");
   await enterStep(page, "A2");
   await openAdvancedSchedule(page);
   await evidence(page, "Bestandsprojektion ohne reguläre Beiträge").uncheck();
@@ -269,5 +271,6 @@ test("R90-N3: A2 und A4 verwenden die wirksame Bestandsprojektion; regulärer En
   await expect(page.getByTestId("advisor-total-grant")).toHaveText("390,00 €");
   await expect(page.getByTestId("advisor-total-inflow")).toHaveText("1.590,00 €");
   await enterStep(page, "A4");
-  await expect(own.locator("dd")).toHaveText("1.200,00 €");
+  await expect(own).toHaveText("1.200,00 €");
+  await expect(page.getByTestId("capital-end")).toHaveText("2.200,00 €");
 });

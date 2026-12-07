@@ -158,10 +158,15 @@ async function directChildCase(page: Page, children: number, lastMonth: string) 
   await retirementInput(page, "Monatsrate in Euro").fill("30");
 }
 
-const withFunding = (page: Page) => page.getByTestId("premium-comparison").getByRole("row", { name: /Mit modellierten Zulagen 0 %/ });
-const knownCapital = (page: Page) => page.locator(".avd-headline-result > div")
-  .filter({ has: page.getByText("Berechenbarer Teil", { exact: true }) });
-const totalReturn = (page: Page) => retirementInput(page, "Jährliche Bruttogesamtrendite in %");
+const capitalEnd = (page: Page) => page.getByTestId("capital-end");
+const knownCapital = (page: Page) => page.getByText(/^Berechenbares Kapital ·/);
+const totalReturn = (page: Page) => retirementInput(page, "Nettomodellrendite in %");
+
+async function expectFundingBlocked(page: Page, amount: string) {
+  await expect(knownCapital(page)).toBeVisible();
+  await expect(capitalEnd(page)).toHaveText(amount);
+  await expect(page.getByText(/Zulagen sind teilweise oder vollständig offen/)).toBeVisible();
+}
 
 for (const children of [1, 2]) test(`A2 Polish HOLD: only disputed child funding stays open with ${children} modeled children`, async ({ page }) => {
   await directChildCase(page, children, "2027-12");
@@ -203,11 +208,10 @@ for (const children of [1, 2]) test(`A2 Polish HOLD: only disputed child funding
   await retirementButton(page, "Kundenansicht").click();
   await retirementButton(page, "Weiter zur Kapitalentwicklung").click();
   await totalReturn(page).fill("0");
-  await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
-  await expect(knownCapital(page)).toContainText(known);
+  await expectFundingBlocked(page, known);
   await expect(retirementButton(page, "Modellvergleich fixieren")).toHaveCount(0);
 
-  await retirementButton(page, "Förderplan in A2 bearbeiten").click();
+  await retirementButton(page, "Zum Sparplan in A2").click();
   await openGrantEvidence(page);
   await expect(childReview).toHaveValue("conflicting_assignment");
   await childReview.selectOption("assignment_unconfirmed");
@@ -223,7 +227,7 @@ for (const children of [1, 2]) test(`A2 Polish HOLD: only disputed child funding
   await retirementButton(page, "Kundenansicht").click();
   await expect(page.getByTestId("total-inflow")).toHaveText(complete);
   await enterStep(page, "A4");
-  await expect(withFunding(page)).toContainText(complete);
+  await expect(capitalEnd(page)).toHaveText(complete);
   await expect(knownCapital(page)).toHaveCount(0);
 });
 
@@ -254,8 +258,8 @@ test("A2 Polish HOLD: reviewed ineligibility blocks A1 assumptions across views 
 
   await enterStep(page, "A4");
   await totalReturn(page).fill("0");
-  await expect(withFunding(page)).toHaveCount(0);
-  await expect(page.getByTestId("premium-comparison").getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("720,00 €");
+  await expect(page.getByTestId("capital-grants")).toHaveText("0,00 €");
+  await expect(capitalEnd(page)).toHaveText("720,00 €");
   await expect(knownCapital(page)).toHaveCount(0);
 
   await enterStep(page, "A2");
@@ -270,7 +274,7 @@ test("A2 Polish HOLD: reviewed ineligibility blocks A1 assumptions across views 
   await retirementButton(page, "Kundenansicht").click();
   await expect(page.getByTestId("total-inflow")).toHaveText("1.040,00 €");
   await enterStep(page, "A4");
-  await expect(withFunding(page)).toContainText("1.580,00 €");
+  await expect(capitalEnd(page)).toHaveText("1.580,00 €");
 });
 
 test("A2 Polish HOLD: deleting the disputed child keeps its share open until the same assignment is corrected", async ({ page }) => {
@@ -300,11 +304,10 @@ test("A2 Polish HOLD: deleting the disputed child keeps its share open until the
 
   await enterStep(page, "A4");
   await totalReturn(page).fill("0");
-  await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
-  await expect(knownCapital(page)).toContainText("1.040,00 €");
+  await expectFundingBlocked(page, "1.040,00 €");
   await expect(retirementButton(page, "Modellvergleich fixieren")).toHaveCount(0);
 
-  await retirementButton(page, "Förderplan in A2 bearbeiten").click();
+  await retirementButton(page, "Zum Sparplan in A2").click();
   await openGrantEvidence(page);
   await add.click();
   await expect(child(1)).toHaveValue("assignment_unconfirmed");
@@ -317,7 +320,7 @@ test("A2 Polish HOLD: deleting the disputed child keeps its share open until the
   await retirementButton(page, "Kundenansicht").click();
   await expect(childGoal).toBeVisible();
   await enterStep(page, "A4");
-  await expect(withFunding(page).getByRole("cell").last()).toHaveText("1.340,00 €");
+  await expect(capitalEnd(page)).toHaveText("1.340,00 €");
   await expect(knownCapital(page)).toHaveCount(0);
 });
 
@@ -350,11 +353,13 @@ test("A2 Polish HOLD: a deleted dispute follows its modeled child position and c
   await expect(page.getByTestId("total-inflow")).toHaveText("1.040,00 €");
   await enterStep(page, "A4");
   await totalReturn(page).fill("0");
-  await expect(withFunding(page).getByRole("cell").last()).toHaveText("1.040,00 €");
+  await expect(capitalEnd(page)).toHaveText("1.040,00 €");
 
   await setChildren("2");
   await expect(childGoal).toHaveCount(0);
   await expect(childGrant).toHaveText("300,00 € berechenbar · Rest offen");
+  await enterStep(page, "A4");
+  await expectFundingBlocked(page, "1.040,00 €");
   await setChildren("0");
   await expect(childGoal).toHaveCount(0);
   await expect(childGrant).toHaveText("0,00 €");
@@ -374,8 +379,7 @@ test("A2 Polish HOLD: deleting a disputed extra review row keeps the existing sc
   await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 € berechenbar · Rest offen");
   await enterStep(page, "A4");
   await totalReturn(page).fill("0");
-  await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
-  await expect(knownCapital(page)).toContainText("1.040,00 €");
+  await expectFundingBlocked(page, "1.040,00 €");
 
   await enterStep(page, "A1");
   await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("no");
@@ -383,7 +387,7 @@ test("A2 Polish HOLD: deleting a disputed extra review row keeps the existing sc
   await expect(page.getByTestId("a1-child-grant")).toHaveText("0,00 €");
   await expect(page.getByTestId("total-inflow")).toHaveText("740,00 €");
   await enterStep(page, "A4");
-  await expect(withFunding(page).getByRole("cell").last()).toHaveText("740,00 €");
+  await expect(capitalEnd(page)).toHaveText("740,00 €");
 });
 
 async function confirmAdvisorFunding(page: Page) {
@@ -397,14 +401,19 @@ async function confirmAdvisorFunding(page: Page) {
 
 const useReviewedFunding = (page: Page) => retirementButton(page, "Förderannahme im Kapitalmodell verwenden");
 
-async function expectReviewedCapital(page: Page, amount: string) {
+async function expectReviewedCapital(page: Page, capital: string, reviewed: string) {
   await openFundingBooking(page);
   await retirementInput(page, "Angenommener Buchungsmonat der Förderung").fill("2027-12");
   await useReviewedFunding(page).click();
   await retirementButton(page, "Kundenansicht").click();
   await enterStep(page, "A4");
   await totalReturn(page).fill("0");
-  await expect(page.getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ }).getByRole("cell").last()).toHaveText(amount);
+  // A4.1 retains the €200 bonus alongside the explicitly reviewed transfer.
+  await expect(capitalEnd(page)).toHaveText(capital);
+  await expect(knownCapital(page)).toHaveCount(0);
+  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
+  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
+  await expect(page.getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ }).getByRole("cell").last()).toHaveText(reviewed);
 }
 
 async function setModeledChildren(page: Page, count: number) {
@@ -433,7 +442,7 @@ test("A2 Polish HOLD: confirmed exclusion is reversible for visible and deleted 
   await retirementInput(page, "Für Person und Jahr geprüft: keine einzubeziehenden Kinder").check();
   await expect(page.getByTestId("total-inflow")).toHaveText("740,00 €");
   await expect(page.getByTestId("advisor-total-grant")).toHaveText("180,00 €");
-  await expectReviewedCapital(page, "540,00 €");
+  await expectReviewedCapital(page, "740,00 €", "540,00 €");
 
   await setModeledChildren(page, 2);
   await expect(childGoal).toHaveCount(0);
@@ -452,7 +461,7 @@ test("A2 Polish HOLD: confirmed exclusion is reversible for visible and deleted 
   await expect(childGoal).toBeVisible();
   await expect(page.getByTestId("total-inflow")).toHaveText("1.340,00 €");
   await expect(page.getByTestId("advisor-total-grant")).toHaveText("780,00 €");
-  await expectReviewedCapital(page, "1.140,00 €");
+  await expectReviewedCapital(page, "1.340,00 €", "1.140,00 €");
 });
 
 test("A2 Polish HOLD: corrected child scope allows review and booking until the disputed child returns", async ({ page }) => {
@@ -477,15 +486,15 @@ test("A2 Polish HOLD: corrected child scope allows review and booking until the 
   await expect(useReviewedFunding(page)).toHaveCount(0);
   await child(1).selectOption("eligible_assigned_confirmed");
   await expect(page.getByTestId("advisor-total-grant")).toHaveText("480,00 €");
-  await expectReviewedCapital(page, "840,00 €");
+  await expectReviewedCapital(page, "1.040,00 €", "840,00 €");
 
   await setModeledChildren(page, 2);
   await expect(childGoal).toHaveCount(0);
   await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 € berechenbar · Rest offen");
   await enterStep(page, "A4");
+  await expectFundingBlocked(page, "1.040,00 €");
+  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
   await expect(page.getByRole("row", { name: /Mit gewählter Förderannahme/ })).toHaveCount(0);
-  await expect(withFunding(page).getByRole("cell").last()).toHaveText("Offen");
-  await expect(knownCapital(page)).toContainText("1.040,00 €");
   await enterStep(page, "A2");
   await openGrantEvidence(page);
   await child(1).selectOption("eligible_assigned_confirmed");

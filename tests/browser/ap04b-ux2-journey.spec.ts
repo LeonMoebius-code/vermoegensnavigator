@@ -1,4 +1,7 @@
+import { useRetirementReference } from "./retirement-reference-browser";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+// These cases also exercise historical controls that A4.1 replaces.
+test.beforeEach(async ({ page }) => { await useRetirementReference(page); });
 import { savingsDemoInputs } from "../../app/presentation/retirement/retirement-model-demo";
 import { publicCatalog } from "../../app/domain/retirement/catalog-validation";
 import { calculateM1, calculateM2 } from "../../app/domain/retirement/savings-model";
