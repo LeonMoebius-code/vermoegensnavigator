@@ -1,4 +1,7 @@
+import { useRetirementReference } from "./retirement-reference-browser";
 import { expect, test, type Page } from "@playwright/test";
+// These cases also exercise historical controls that A4.1 replaces.
+test.beforeEach(async ({ page }) => { await useRetirementReference(page); });
 import { build } from "esbuild";
 import { readFile } from "node:fs/promises";
 import { CASE_STORAGE_KEY, RECOVERY_PREFIX } from "../../app/case-storage";
@@ -38,7 +41,7 @@ test.beforeAll(async () => {
       contents: `
         import React, { act, Profiler, StrictMode } from "react";
         import { createRoot } from "react-dom/client";
-        import { RetirementEntry } from "./app/presentation/retirement/retirement-entry";
+        import { RetirementEntry } from "./tests/browser/retirement-reference-fixture";
         globalThis.IS_REACT_ACT_ENVIRONMENT = true;
         globalThis.r87Commits = 0;
         globalThis.r87Batch = async (run) => { await act(async () => { run(); }); };

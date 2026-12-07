@@ -1,5 +1,5 @@
 import { newPremiumIdentity } from "../../domain/retirement/premium-contract";
-import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { directGrantRuleContext } from "../../domain/retirement/direct-grant-rules";
 import { euro, invalidateGrantReview } from "./direct-grant-adapter";
 import { oldRiesterRuleContext } from "../../domain/retirement/old-riester-grant-rules";
@@ -10,8 +10,11 @@ import { RetirementProducts, type ProductFinderStep } from "./retirement-product
 import { emptyProductCriteria, finderProducts, nextProductSelection, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
 import { finderTiming } from "./product-finder-timing";
 import { criteriaSummary, evaluateFinder, fitLabels, nextProductCriteria, suggestedProducts } from "./product-finder";
-import { RetirementCapital, type CapitalView } from "./retirement-capital";
-import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, runCustomerCapital, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
+import type { RetirementCapital, CapitalView } from "./retirement-capital";
+import { CapitalDevelopmentPanel } from "./capital-development-panel";
+import { DEFAULT_CAPITAL_TERMS } from "./capital-development";
+import { analyses, type Analysis } from "./premium-analysis";
+import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { RetirementAdvisorFunding } from "./retirement-advisor-funding";
 import { RetirementSavings } from "./retirement-savings";
 import { invalidateAnswer, RetirementInformation, RetirementQuestions } from "./retirement-questions";
@@ -59,7 +62,10 @@ type Step = AStep | "choice" | "b1" | "b2";
 
 
 /** The entire draft lives here; unmount discards it. */
-export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: PremiumWorkspace }>(function RetirementEntry({ workspace }, ref) {
+export const RetirementEntry = forwardRef<RetirementNavigation, {
+  workspace?: PremiumWorkspace;
+  referenceCapital?: { View: ComponentType<React.ComponentProps<typeof RetirementCapital>>; calculate: (plan: CustomerPlan) => CapitalRun };
+}>(function RetirementEntry({ workspace, referenceCapital }, ref) {
   const catalog = useMemo(() => workspace ? modelCatalog(workspace.catalog, "internal") : null, [workspace?.catalog]);
   const allowedWorkspace = workspace && catalog && (workspace.scope === "internal" || productChannelAllowed(catalog, "display")) ? workspace : null;
   const availableProducts = useMemo(() => finderProducts(allowedWorkspace, catalog), [allowedWorkspace, catalog]);
@@ -72,6 +78,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
   const [configurations, setConfigurations] = useState<Configurations>({});
   const [premiumTiming, setPremiumTiming] = useState<TimelineDraft>(DEFAULT_TIMELINE_DRAFT);
   const currentTiming = useRef(premiumTiming);
+  const [analysis, setAnalysis] = useState<Analysis>("capital");
+  const [capitalTerms, setCapitalTerms] = useState(DEFAULT_CAPITAL_TERMS);
   const [premiumTerms, setPremiumTerms] = useState<PremiumTerms>(DEFAULT_PREMIUM_TERMS);
   const [fundingState, setFundingState] = useState<{ manual: SelectedFunding | null; dossier: BoundFundingEvidence | null }>(
     { manual: null, dossier: null });
@@ -171,6 +179,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
       return;
     }
     if (target === "a2") initializeSavingsTiming();
+    if (target === "a4") setAnalysis("capital");
     setStep(target);
   };
   const changeSituation = (current: CustomerPlan, next: CustomerPlan, affectsCalendarOrValidity = false): CustomerPlan => {
@@ -324,6 +333,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     setBDraft(emptyOldDraft()); setBPreview(null); setBJourney(emptyRiesterJourney());
     storeProductFinder(emptyFinder); setProductStep("entry");
     setResult(null); setRefresh("none"); setCapitalView("neutral");
+    setCapitalTerms(DEFAULT_CAPITAL_TERMS); setAnalysis("capital");
     const fresh = emptyCustomerPlan();
     storePlan(fresh); storeAnswers({ ...emptyRetirementAnswers(), year: paymentYear(fresh.capital.start) });
     setChildEndYears({}); setTaxRate("");
@@ -363,9 +373,12 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     ? savingsFundingYears(activePaymentBasis.timeline, ownBasis.events, { ...answers, otherContract: multipleContracts },
       plan.birthYear, premiumTiming.birthMonth, childEndYears, plan.evidence)
     : [], [activePaymentBasis, ownBasis, answers, plan.birthYear, premiumTiming.birthMonth, childEndYears, plan.evidence, fundingEvidence, multipleContracts]);
-  const autoSelection = useMemo(() => !activeSelection && activePaymentBasis.effective && activePaymentBasis.timeline
+  const autoSelection = useMemo(() => activePaymentBasis.effective && activePaymentBasis.timeline
     ? selectSavingsFunding(activePaymentBasis.effective, premiumId, activePaymentBasis.timeline, savingsYears) : null,
-  [activeSelection, activePaymentBasis, premiumId, savingsYears]);
+  [activePaymentBasis, premiumId, savingsYears]);
+  const capitalSelection = useMemo(() => activeSelection && activePaymentBasis.effective && activePaymentBasis.timeline
+    ? selectSavingsFunding(activePaymentBasis.effective, premiumId, activePaymentBasis.timeline, savingsYears, activeSelection) ?? activeSelection
+    : autoSelection, [activeSelection, activePaymentBasis, premiumId, savingsYears, autoSelection]);
   const chooseScenarioBooking = (month: string | null) => {
     const timing = currentTiming.current, { manual, dossier } = latestFunding.current;
     const current = currentPlan.current, liveAnswers = currentAnswers.current;
@@ -416,6 +429,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
     navigateA("a3");
     return true;
   };
+  const ReferenceCapital = referenceCapital?.View;
   const monthError = payments.status === "invalid_input" && payments.field === "monthly" ? payments.message : null;
   return <div className={`tool-view retirement-view retirement-ux2${guided ? " avd-workspace" : ""}`} data-retirement-stage={step}>
     {guided ? <div className="avd-workbar avd-journey-toolbar">
@@ -487,6 +501,23 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
         changeAnswers={changeProductAnswers} context={finderContext} availableProducts={availableProducts} step={productStep} navigate={setProductStep} advisor={advisor}
         selectionMode={productFinder.mode} applySuggestion={applyProductSuggestion}
         configuration={configureProducts(true)} back={() => navigateA("a2")} next={() => navigateA("a4")} /> : <>
+        {!referenceCapital && <div className="avd-analysis-topbar avd-development-nav">
+          <nav className="avd-analysis-nav" aria-label="Finanzanalysen">
+            {analyses.map(item => <button type="button" key={item.id} aria-current={analysis === item.id ? "page" : undefined}
+              onClick={() => setAnalysis(item.id)}>{item.label}</button>)}
+          </nav>
+          <p className="retirement-session-note">Vorschau · Nur synthetische Eingaben · Keine Speicherung</p>
+        </div>}
+        {!referenceCapital && analysis === "capital" ? <>
+          <CapitalDevelopmentPanel headingRef={title} plan={plan} change={updatePlan} timing={premiumTiming} changeTiming={changeTiming}
+            basis={activePaymentBasis} caseId={premiumId} selection={capitalSelection} fundingEvidence={fundingEvidence}
+            fundingOpen={premiumTiming.mode !== "holdings_only" && !fundingEvidence
+              && (existingContract || savingsYears.some(year => year.check.rule && year.amounts?.total == null))}
+            terms={capitalTerms} changeTerms={terms => { setCapitalTerms(terms); setDirty(true); }}
+            screenAllowed={allowedWorkspace?.rights.screen.allowed ?? PUBLIC_MODEL_RIGHTS.screen.allowed}
+            paymentIssue={ownBasis?.issue ?? null} usesDossier={Boolean(ownBasis?.usesDossier)} advisor={advisor}
+            editFunding={() => navigateA("a2")} />
+        </> : <>
         {selectedFinderConflicts.length > 0 && <p className="avd-note">
           Manuelle Auswahl · {selectedFinderConflicts.map(({ product, fit }) => `${product.name}: ${fitLabels[fit]}`).join(" · ")}
         </p>}
@@ -496,7 +527,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
           {productFinder.selected.length > 0 && <p>Übernommen: {availableProducts.filter(product => productFinder.selected.includes(product.id)).map(product => product.name).join(", ")}</p>}
           <button onClick={() => navigateA("a3")}>Zur Produktfindung</button>
         </details>}
-        <PremiumModelPanel headingRef={title} plan={plan} caseId={premiumId} caseRevision={premiumRevision} controller={premiumController}
+        <PremiumModelPanel analysisOverride={referenceCapital ? undefined : analysis} headingRef={title} plan={plan} caseId={premiumId} caseRevision={premiumRevision} controller={premiumController}
           timing={premiumTiming} terms={premiumTerms} selection={activeSelection ?? autoSelection} fundingEvidence={fundingEvidence} product={premiumProducts}
           configure={configureProducts(false)} workspace={allowedWorkspace}
           showDocuments={Boolean(allowedWorkspace)} editFunding={() => navigateA("a2")} advisor={advisor}
@@ -522,18 +553,18 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
               changeEnd={end => updatePlan(p => editCustomerCapital(p, { ...p.capital, end }))} />
           </>}
           change={terms => { premiumController.session.invalidate(); setPremiumTerms(terms); setDirty(true); }} />
-        <div className="avd-legacy-model">
+        {ReferenceCapital && referenceCapital && <div className="avd-legacy-model">
           <h2>Separate Modellvorschau mit Anlageklassen</h2>
           {(premiumTiming.mode === "holdings_only" || ownBasis?.usesDossier || ownBasis?.booked.length) && <p className="avd-note">
             Diese getrennte Vorschau verwendet den regulären Beitragsentwurf. A2 und die Kapitalentwicklung darüber verwenden die wirksame Zahlungsgrundlage.
           </p>}
           {previewBlocked && <p className="avd-open" role="status">Die Anlageklassen-Vorschau ist gesperrt, bis die Zahlungsgrundlage geklärt ist.</p>}
-          <RetirementCapital plan={plan} change={updatePlan} result={previewBlocked ? null : result} blocked={previewBlocked}
+          <ReferenceCapital plan={plan} change={updatePlan} result={previewBlocked ? null : result} blocked={previewBlocked}
             stale={refresh === "products" ? "Produktwahl oder Orientierung geändert. Die bisherige Vorschau ist veraltet. Bestätigen Sie Ihre Modellannahmen für eine neue Berechnung."
               : refresh === "inputs" ? "Die bisherige Vorschau ist veraltet. Berechnen Sie die Kapitalentwicklung mit den aktuellen Angaben erneut." : null}
             view={capitalView} setView={setCapitalView} selected={productFinder.selected}
             calculate={() => {
-              const next: CapitalRun = yearIsBound() ? runCustomerCapital(currentPlan.current)
+              const next: CapitalRun = yearIsBound() ? referenceCapital.calculate(currentPlan.current)
                 : { status: "invalid_input", field: "start", message: incompleteYearMessage };
               setResult(next);
               if (next.status === "responses" && next.responses.every(response => response.status === "calculated" || response.status === "partial"))
@@ -541,7 +572,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, { workspace?: Pr
               setDirty(true);
               return next;
             }} />
-        </div>
+        </div>}
+        </>}
       </>}
     </>}
     {step !== "choice" && <button className="secondary retirement-restart" onClick={restart}>Neue Berechnung starten</button>}

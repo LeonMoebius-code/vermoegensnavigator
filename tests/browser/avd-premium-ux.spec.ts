@@ -31,11 +31,10 @@ test("AVD A1/A2: Sonderfragen, gemeinsamer Beitrag und beide Endmonate im Konfli
   await expect(page.getByRole("status").filter({ hasText: "Konflikt:" })).toContainText("gesetzter Monat 2047-01, neu abgeleitet 2048-03");
   await expect(page.getByTestId("a2-own")).toHaveText("Offen");
   await enterStep(page, "A4");
-  await expect(page.getByTestId("premium-comparison")).toHaveCount(0);
-  await expect(page.getByText(/Endmonatkonflikt in A2/)).toBeVisible();
-  await page.getByText("Sparende und Auszahlbeginn", { exact: true }).click();
-  await retirementButton(page, "Neu abgeleiteten Endmonat übernehmen").click();
-  await expect(page.getByRole("figure", { name: "Kapitalverlauf nach Szenario" })).toBeVisible();
+  await expect(page.getByTestId("capital-end")).toHaveCount(0);
+  await expect(page.getByText(/Der letzte Sparmonat ist offen/)).toBeVisible();
+  await retirementButton(page, "Abgeleitetes Sparende verwenden").click();
+  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true })).toBeVisible();
 });
 
 async function direct(page: Page, birthYear: string, child: boolean) {
@@ -117,8 +116,8 @@ test("A2 Rechner: Teiljahre, Kinderlaufzeit, Einmalzahlung und einziger Bonus we
   await expect(page.getByTestId("a2-tax")).toHaveText("ca. 216,00 €");
   await retirementInput(page, "Monatsrate in Euro").fill("30");
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
-  const row = page.getByTestId("premium-comparison").getByRole("row", { name: /Mit modellierten Zulagen 0 %/ });
+  await retirementInput(page, "Nettomodellrendite in %").fill("0");
+  const row = page.getByTestId("capital-end");
   await expect(row).toContainText("1.730,00 €");
   await enterStep(page, "A2");
   await retirementInput(page, "Letztes Kindergeldjahr").fill("2027");
@@ -131,9 +130,8 @@ test("A2 Rechner: Teiljahre, Kinderlaufzeit, Einmalzahlung und einziger Bonus we
   await expect(row).toContainText("1.280,00 €");
 });
 
-const modeledRow = (page: Page) => page.getByTestId("premium-comparison").getByRole("row", { name: /Mit modellierten Zulagen 0 %/ });
-const partialCapital = (page: Page) => page.locator(".avd-headline-result > div")
-  .filter({ has: page.getByText("Berechenbarer Teil", { exact: true }) });
+const capitalEnd = (page: Page) => page.getByTestId("capital-end");
+const partialCapital = (page: Page) => page.getByText(/^Berechenbares Kapital ·/);
 
 async function setDirectTerm(page: Page, end: string) {
   await retirementButton(page, "Weiter zur Beitragsplanung").click();
@@ -157,16 +155,16 @@ test("A2 HOLD 1: ein widersprüchliches Kindergeld-Endjahr bleibt korrigierbar u
   await expect(page.getByTestId("a1-base-grant")).toHaveText("180,00 €");
   await expect(page.getByTestId("total-grant")).toHaveCount(0);
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
-  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("Offen");
-  await expect(partialCapital(page)).toContainText("1.380,00 €");
+  await retirementInput(page, "Nettomodellrendite in %").fill("0");
+  await expect(partialCapital(page)).toBeVisible();
+  await expect(capitalEnd(page)).toHaveText("1.380,00 €");
 
-  await retirementButton(page, "Förderplan in A2 bearbeiten").click();
+  await retirementButton(page, "Zum Sparplan in A2").click();
   await second.fill("2028");
   await expect(second).toHaveAttribute("aria-invalid", "false");
   await expect(page.getByTestId("a1-child-grant")).toHaveText("600,00 €");
   await enterStep(page, "A4");
-  await expect(modeledRow(page)).toContainText("1.980,00 €");
+  await expect(capitalEnd(page)).toHaveText("1.980,00 €");
   await expect(partialCapital(page)).toHaveCount(0);
 
   await enterStep(page, "A2");
@@ -184,20 +182,20 @@ test("A4 HOLD 2: offene Kinderzuordnung lässt den Endwert offen und erhält die
   await retirementInput(page, "Monatsrate in Euro").fill("30");
   await expect(page.getByTestId("a1-child-grant")).toHaveText("Offen");
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
-  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("Offen");
-  await expect(partialCapital(page)).toContainText("540,00 €");
-  await expect(page.getByText("Einzelne Zulagen sind in A2 noch offen. Die Vorschau zeigt den berechenbaren Teil.")).toBeVisible();
-  await expect(page.locator(".avd-capital-build")).toContainText("Berechenbare Zulagen180,00 €");
+  await retirementInput(page, "Nettomodellrendite in %").fill("0");
+  await expect(partialCapital(page)).toBeVisible();
+  await expect(capitalEnd(page)).toHaveText("540,00 €");
+  await expect(page.getByText("Zulagen sind teilweise oder vollständig offen. Das Modell enthält die bereits berechenbaren Beträge.")).toBeVisible();
+  await expect(page.getByTestId("capital-grants")).toHaveText("180,00 €");
   await expect(retirementButton(page, "Modellvergleich fixieren")).toHaveCount(0);
 
-  await retirementButton(page, "Förderplan in A2 bearbeiten").click();
+  await retirementButton(page, "Zum Sparplan in A2").click();
   await retirementInput(page, "Anzahl Ihnen zugeordneter Kinder").fill("0");
   await expect(page.getByTestId("a1-child-grant")).toHaveText("0,00 €");
   await enterStep(page, "A4");
-  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("540,00 €");
+  await expect(capitalEnd(page)).toHaveText("540,00 €");
   await expect(partialCapital(page)).toHaveCount(0);
-  await expect(retirementButton(page, "Modellvergleich fixieren")).toBeVisible();
+  await expect(page.getByText(/^Modelliertes Endkapital ·/)).toBeVisible();
 });
 
 test("A4 HOLD 2: eine offene Grundzulage im letzten Teiljahr bleibt trotz vollständigem Startjahr offen", async ({ page }) => {
@@ -207,11 +205,11 @@ test("A4 HOLD 2: eine offene Grundzulage im letzten Teiljahr bleibt trotz vollst
   await expect(page.getByTestId("a1-base-grant")).toHaveText("180,03 €");
   await expect(page.getByTestId("total-grant")).toHaveText("180,03 €");
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
-  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("Offen");
-  await expect(partialCapital(page)).toContainText("690,20 €");
+  await retirementInput(page, "Nettomodellrendite in %").fill("0");
+  await expect(partialCapital(page)).toBeVisible();
+  await expect(capitalEnd(page)).toHaveText("690,20 €");
   await retirementInput(page, "Monatsrate in Euro").fill("30");
-  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("765,00 €");
+  await expect(capitalEnd(page)).toHaveText("765,00 €");
   await expect(partialCapital(page)).toHaveCount(0);
 });
 
@@ -228,9 +226,9 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
   await expect(page.getByTestId("a2-own")).toHaveText("120,00 €");
   await expect(page.getByTestId("a1-base-grant")).toHaveText("Offen");
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
-  await expect(modeledRow(page).getByRole("cell").last()).toHaveText("Offen");
-  await expect(partialCapital(page)).toContainText("120,00 €");
+  await retirementInput(page, "Nettomodellrendite in %").fill("0");
+  await expect(partialCapital(page)).toBeVisible();
+  await expect(capitalEnd(page)).toHaveText("120,00 €");
   await enterStep(page, "A2");
   await page.getByLabel(/Förderfähiger Jahresbeitrag der Partnerin/).fill("120");
   await expect(page.getByTestId("a1-base-grant")).toHaveText("60,00 €");
@@ -255,7 +253,8 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
   await expect(page.getByTestId("a1-base-grant")).toHaveText("0,00 €");
   await expect(page.getByTestId("total-inflow")).toHaveText("120,00 €");
   await enterStep(page, "A4");
-  await expect(page.getByTestId("premium-comparison").getByRole("row", { name: /Ohne Zulagen 0 %/ })).toContainText("120,00 €");
+  await expect(capitalEnd(page)).toHaveText("120,00 €");
+  await expect(page.getByTestId("capital-grants")).toHaveText("0,00 €");
   await expect(partialCapital(page)).toHaveCount(0);
   await enterStep(page, "A1");
   await page.getByLabel(/Förderfähiger Jahresbeitrag Ihrer Partnerin/).fill("1800");
@@ -268,7 +267,8 @@ test("A2 Rechner: mittelbare Förderung, offene Partnerangabe und Vertragsgrenze
   await expect(page.getByTestId("a1-base-grant")).toHaveText("Offen");
   await expect(page.getByText("Die Zulagenzuordnung bei mehreren Verträgen ist offen.")).toBeVisible();
   await enterStep(page, "A4");
-  await expect(page.getByTestId("premium-comparison")).not.toContainText("Mit modellierten Zulagen");
+  await expect(partialCapital(page)).toBeVisible();
+  await expect(page.getByTestId("capital-grants")).toHaveText("0,00 €");
 });
 
 test("AVD A3: gemeinsamer Zwei- und Drei-Produktvergleich, offene Werte bleiben sichtbar", async ({ page }) => {
@@ -303,32 +303,28 @@ test("AVD A3: gemeinsamer Zwei- und Drei-Produktvergleich, offene Werte bleiben 
 test("AVD A4: Szenario, exakte Rendite, negativer Kapitalaufbau, Wertbasis und Tastatur", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A4");
-  const figure = page.getByRole("figure", { name: "Kapitalverlauf nach Szenario" });
-  const scenarios = page.getByRole("group", { name: "Renditeszenarien anzeigen" });
-  await expect(scenarios.getByRole("button")).toHaveCount(3);
-  await expect(scenarios.getByRole("button", { name: /^6 % p\. a\./ })).toHaveAttribute("aria-pressed", "true");
-  await scenarios.getByRole("button", { name: /^9 % p\. a\./ }).click();
-  await expect(figure.getByRole("listitem").filter({ hasText: /^9 % · gewählt$/ })).toBeVisible();
-  const rate = retirementInput(page, "Jährliche Bruttogesamtrendite in %");
+  const figure = page.getByRole("figure", { name: "Kapitalverlauf", exact: true });
+  const rate = retirementInput(page, "Nettomodellrendite in %");
+  const legend = figure.getByRole("listitem");
+  await expect(legend).toHaveText(["Hauptszenario · 6 %"]);
+  await page.getByRole("checkbox", { name: "Renditespanne von ±3 Prozentpunkten" }).check();
+  await expect(legend).toHaveText(["Hauptszenario · 6 %", "3 %", "9 %"]);
   await rate.fill("6,23");
-  await expect(scenarios.getByRole("button", { name: /^9,23 % p\. a\./ })).toHaveAttribute("aria-pressed", "true");
-  const explore = figure.getByRole("slider", { name: /Monatswerte erkunden/ });
+  await expect(legend).toHaveText(["Hauptszenario · 6,23 %", "3,23 %", "9,23 %"]);
+  const explore = figure.getByRole("slider", { name: /Jahreswerte erkunden/ });
   await explore.focus();
   await page.keyboard.press("Home");
-  await expect(explore).toHaveAttribute("aria-valuetext", /^01\/2027/);
+  await expect(explore).toHaveAttribute("aria-valuetext", /^Start · 01\/2027/);
   await page.keyboard.press("ArrowRight");
-  await expect(explore).toHaveAttribute("aria-valuetext", /^02\/2027/);
-
-  await page.getByText("Wertetabelle · Kapitalverlauf nach Szenario", { exact: true }).click();
-  await expect(figure.getByRole("table").getByRole("row", { name: /^02\/2027/ })).toBeVisible();
+  await expect(explore).toHaveAttribute("aria-valuetext", /^2027\./);
+  await expect(figure.getByRole("table")).toHaveCount(0);
   await rate.fill("-8");
-  await expect(page.locator(".avd-capital-build > dl > div").filter({ hasText: "Wertentwicklung" })).toContainText(/-\d/);
+  await expect(page.getByTestId("capital-growth")).toContainText(/-\d/);
   await retirementButton(page, "Kaufkraft").click();
-  await retirementInput(page, "Preisbezugsmonat · optional").fill("2027-02");
-  await expect(page.getByText(/Kaufkraft in Preisen von 02\/2027/)).toBeVisible();
-  await retirementInput(page, "Inflationsannahme pro Jahr in %").fill("-100");
+  await expect(page.getByText(/In Preisen von/)).toBeVisible();
+  await retirementInput(page, "Inflation in % pro Jahr").fill("-100");
   await expect(figure).toHaveCount(0);
-  await expect(page.getByText(/Inflationsannahme über −100/)).toBeVisible();
+  await expect(page.getByText(/Inflation über −100/)).toBeVisible();
   await retirementButton(page, "Nominal").click();
   await expect(figure).toBeVisible();
 });

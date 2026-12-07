@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { enterStep, openFundingBooking, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
+import { enterStep, openFundingBooking, openGrantEvidence, retirementButton, retirementInput } from "./ap04b-ux2-helpers";
 
 async function enter(page: Page) {
   await page.goto("./");
@@ -10,23 +10,21 @@ async function enter(page: Page) {
 test("MODEL D2-T01–T04 and D2-T40: live total return preserves two decimals and removes stale values", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A4");
-  await openNeutralSettings(page);
-  await retirementInput(page, "Endmonat des Modells").fill("2027-12");
-  await retirementInput(page, "Anfangskapital in Euro").fill("10000");
-  await retirementInput(page, "Eigene monatliche Einzahlung in Euro").fill("0");
-  const input = retirementInput(page, "Jährliche Bruttogesamtrendite in %");
-  const results = page.getByTestId("premium-comparison");
-  await expect(results).toContainText("10.600,00 €");
+  await retirementInput(page, "Letzter Sparmonat").fill("2027-12");
+  await page.getByText("Anfangsbestand und Einmalzahlung", { exact: true }).click();
+  await retirementInput(page, "Anfangsbestand in Euro").fill("10000");
+  await retirementInput(page, "Monatsrate in Euro").fill("0");
+  const input = retirementInput(page, "Nettomodellrendite in %");
+  const results = page.getByTestId("capital-end");
+  await expect(results).toHaveText("10.600,00 €");
   await input.fill("6,23");
-  await expect(results).toContainText("10.623,00 €");
-  await page.getByRole("slider", { name: "Bruttogesamtrendite einstellen" }).focus();
+  await expect(results).toHaveText("10.623,00 €");
+  await page.getByRole("slider", { name: "Nettomodellrendite einstellen" }).focus();
   await page.keyboard.press("Escape");
   await expect(input).toHaveValue("6,23");
-  await retirementButton(page, "Modellvergleich fixieren").click();
-  await expect(results).toContainText("Fixierter bedingter Modellvergleich");
   await enterStep(page, "A3");
   await enterStep(page, "A4");
-  await expect(results).toContainText("Fixierter bedingter Modellvergleich");
+  await expect(results).toHaveText("10.623,00 €");
   await input.fill("15,01");
   await expect(input).toHaveAttribute("aria-invalid", "true");
   await expect(results).toHaveCount(0);
@@ -55,16 +53,15 @@ test("MODEL X01 / X02: the advisor booking remains bound to its inputs", async (
   await retirementButton(page, "Berateransicht").click();
   await expect(retirementInput(page, "Angenommener Buchungsmonat der Förderung")).toHaveValue("2028-06");
   await enterStep(page, "A4");
-  await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
-  const compare = page.getByTestId("premium-comparison");
-  await expect(compare).toContainText("2.790,00 €");
+  await retirementInput(page, "Nettomodellrendite in %").fill("0");
+  await expect(page.getByTestId("capital-end")).toHaveText("2.790,00 €");
   await page.getByLabel("Vergleich ohne Zulagen", { exact: true }).check();
-  await expect(compare).toContainText("2.400,00 €");
+  await expect(page.getByTestId("capital-without")).toHaveText("2.400,00 €");
   await enterStep(page, "A2");
   await retirementInput(page, "Monatsrate in Euro").fill("150");
   await enterStep(page, "A4");
-  await expect(compare).toContainText("3.600,00 €");
-  await expect(compare).not.toContainText("Mit gewählter Förderannahme");
+  await expect(page.getByTestId("capital-end")).toHaveText("3.600,00 €");
+  await expect(page.getByTestId("capital-grants")).toHaveText("0,00 €");
 });
 
 test("MODEL X11: blocked continuation focuses the invalid one-off date", async ({ page }) => {
@@ -80,7 +77,7 @@ test("MODEL X11: blocked continuation focuses the invalid one-off date", async (
 test("MODEL D2-T45 / D4-T105: direct browser print cannot expose the current preview", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A4");
-  const preview = page.getByTestId("premium-comparison");
+  const preview = page.getByTestId("capital-development-results");
   await expect(preview).toBeVisible();
   await page.emulateMedia({ media: "print" });
   await expect(preview).toBeHidden();

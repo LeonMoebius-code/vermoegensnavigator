@@ -1,7 +1,10 @@
+import { useRetirementReference } from "./retirement-reference-browser";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { PDFDocument } from "pdf-lib";
 import { expect, test, type Page } from "@playwright/test";
+// These cases also exercise historical controls that A4.1 replaces.
+test.beforeEach(async ({ page }) => { await useRetirementReference(page); });
 import { enterStep, openAdvancedSchedule, openFundingBooking, openGrantEvidence, openNeutralSettings, retirementButton, retirementInput, useAdvisorView } from "./ap04b-ux2-helpers";
 import { childReversalDossiers, confirmedTransfer, evidenceB, evidenceS, fundingFile, oldRiesterFundingFile, personYear } from "./avd-r88-fixtures";
 

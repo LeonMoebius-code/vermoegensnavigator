@@ -144,6 +144,7 @@ test("AVD-A3-FACTS-03: model payout from A2, staged display and preserved manual
   await baseline.getByRole("checkbox").uncheck();
   await standard.getByRole("checkbox").check();
   await press("Weiter zur Kapitalentwicklung");
+  await press("Wirtschaftlicher Vergleich");
   const handoff = page.locator(".avd-finder-handoff");
   await handoff.locator("summary").click();
   await expect(handoff).toContainText("R+V-AltersvorsorgeDepot standard");

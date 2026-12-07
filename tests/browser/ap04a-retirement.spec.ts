@@ -1,4 +1,7 @@
+import { useRetirementReference } from "./retirement-reference-browser";
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
+// These cases also exercise historical controls that A4.1 replaces.
+test.beforeEach(async ({ page }) => { await useRetirementReference(page); });
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import * as XLSX from "xlsx";

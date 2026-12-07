@@ -1,4 +1,7 @@
+import { useRetirementReference } from "./retirement-reference-browser";
 import { test, expect, type Page } from "@playwright/test";
+// These cases also exercise historical controls that A4.1 replaces.
+test.beforeEach(async ({ page }) => { await useRetirementReference(page); });
 import { clearNeutralReturns, enterStep, openAnnualTarget, runNeutral, useAdvisorView } from "./ap04b-ux2-helpers";
 const label = (p: Page, name: string) => p.getByLabel(name, { exact: true });
 async function enter(p: Page) {

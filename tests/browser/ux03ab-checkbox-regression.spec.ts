@@ -1,4 +1,7 @@
+import { useRetirementReference } from "./retirement-reference-browser";
 import { test, expect, type Page } from "@playwright/test";
+// These cases also exercise historical controls that A4.1 replaces.
+test.beforeEach(async ({ page }) => { await useRetirementReference(page); });
 import { enterStep, clearNeutralReturns, openNeutralSettings, openGrantEvidence, runNeutral } from "./ap04b-ux2-helpers";
 import { build } from "esbuild";
 import { mkdtemp, rm } from "node:fs/promises";
