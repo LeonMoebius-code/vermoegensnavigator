@@ -43,7 +43,8 @@ test("AVD-A3-F01: hard criteria, wishes, unknown evidence, equality and timeline
   expect(ids(result({ stabilization: "no" }).main)).toEqual(["basis", "pro"]);
   expect(finderQuestions(criteria({ protection: "full", investment: "etf" }), {})).toEqual(["protection", "investment", "payout"]);
   expect(finderQuestions(criteria(scoped), {})).toEqual(["protection", "investment", "scope", "payout"]);
-  expect(finderQuestions(criteria({ payout: "annuity" }), {})).not.toContain("stabilization");
+  expect(finderQuestions(criteria({ payout: "annuity" }), {})).toContain("stabilization");
+  expect(finderQuestions(criteria({ payout: "annuity", investment: "etf", investmentRequired: true }), {})).not.toContain("stabilization");
   const short = evaluateFinder(criteria({ protection: "full" }), { start: "2027-01", payout: "2031-12", birth });
   expect(short.main).toEqual([]);
   expect(short.unfit.find(({ product }) => product.id === "garantie")?.criteria.find(check => check.label === "Mindestvertragslaufzeit")?.status).toBe("absent");
@@ -289,7 +290,7 @@ test("AVD-A3-P01: comparison intent, explicit payout requirements and strict com
   expect(suggestedProducts(mixed)).toEqual([]);
   expect(mixed.review.map(({ product }) => product.id)).toEqual(["ruv-standard", "ruv-individuell", "ruv-garantie-80"]);
   expect(mixed.review.map(candidate => candidate.criteria.find(check => check.label === "Risikoreduzierung")?.status))
-    .toEqual(["unknown", "unknown", "unknown"]);
+    .toEqual(["supported", "unknown", "unknown"]);
   expect(assess({ investment: "model", scope: "whole" }, date)).toEqual(assess({ investment: "model" }, date));
   const tooMany = assess({ protection: "exclude" }, date);
   expect(tooMany.main).toHaveLength(2);
@@ -383,7 +384,8 @@ test("AVD-A3-HOLD-01: payout dates hide and restore a previously stated stabiliz
   await expect(page.getByText(wish, { exact: true })).toBeVisible();
   const standard = page.getByTestId("product-ruv-standard");
   await standard.getByText("Wunschabgleich").click();
-  await expect(standard).toContainText("Risikoreduzierung (Wunsch) · Offen");
+  await expect(standard).toContainText("Risikoreduzierung (Wunsch) · Ja");
+  await expect(standard).toContainText("Mindestvertragslaufzeit (Produktvoraussetzung) · Nein");
 
   await press(page, "Weiter zur Kapitalentwicklung");
   await press(page, "Wirtschaftlicher Vergleich");
@@ -403,7 +405,8 @@ test("AVD-A3-HOLD-01: payout dates hide and restore a previously stated stabiliz
     await setPayout(month);
     await expect(handoff).toContainText("Übernommen: R+V-AltersvorsorgeDepot standard");
     await expect(handoff.getByText(wish, { exact: true })).toBeVisible();
-    await expect(page.getByText(new RegExp("Manuelle Auswahl.*R\\+V-AltersvorsorgeDepot standard.*"
-      + (month === "2028-12" ? "Voraussetzung nicht erfüllt" : "Zu prüfen")))).toBeVisible();
+    const unavailable = page.getByText(/Manuelle Auswahl.*R\+V-AltersvorsorgeDepot standard.*Voraussetzung nicht erfüllt/);
+    if (month === "2028-12") await expect(unavailable).toBeVisible();
+    else await expect(unavailable).toHaveCount(0);
   }
 });

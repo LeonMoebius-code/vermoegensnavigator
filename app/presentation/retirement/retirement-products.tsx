@@ -14,6 +14,7 @@ const unavailableCosts = "Nicht verfügbar";
 
 function ProductCost({ product }: { product: Product }) {
   return <>{product.cost ?? unavailableCosts}
+    {product.manufacturerCost && <small>Herstellerangabe · {product.manufacturerCost}</small>}
     {product.costNote && <small>{product.costNote}</small>}
   </>;
 }
@@ -224,7 +225,9 @@ const questionHelp: Record<ProductQuestionKey, (answers: ProductCriteria) => str
     : payout === "both" ? "Sie wünschen sich eine lebenslange Rente und einen Fondsauszahlplan im selben Produkt."
     : "Eine Rente läuft lebenslang. Ein Auszahlplan zahlt Guthaben über einen begrenzten Zeitraum aus.",
   scope: () => "Bei Produkten mit Sicherungsvermögen kann die eigene Gestaltung auf den Fondsanteil begrenzt sein.",
-  stabilization: () => "Ein Lebenszyklusmodell kann die Aktienquote vor der Auszahlung senken. Ein Wertsicherungsziel kann unterschritten werden. Eine Beitragsgarantie gilt zum Stichtag.",
+  stabilization: ({ stabilization }) => stabilization === "no"
+    ? "Bei Standarddepots kann eine abweichende Anlagequote vereinbart werden."
+    : "Ein Lebenszyklusmodell kann die Aktienquote vor der Auszahlung senken. Ein Wertsicherungsziel kann unterschritten werden. Eine Beitragsgarantie gilt zum Stichtag.",
 };
 
 function FinderInputs({ answers, keys, change }: {
@@ -266,6 +269,12 @@ function FinderInputs({ answers, keys, change }: {
 }
 
 type FinderResult = ReturnType<typeof evaluateFinder>;
+const payoutComparisonNotes = {
+  annuity: "Für eine lebenslange Rente gibt es unter den passenden Produkten keine bestätigte Vergleichsalternative.",
+  plan: "Für einen Auszahlplan gibt es unter den passenden Produkten keine bestätigte Vergleichsalternative.",
+  both: "Für beide Auszahlungsarten fehlen derzeit bestätigte Vergleichsalternativen.",
+  alternative: "Ein passendes Produkt bietet beide Auszahlungsarten. Ein zweites passendes Produkt für den Direktvergleich fehlt.",
+};
 
 function FinderSummary({ result, answers, context, openMatrix }: {
   result: FinderResult; answers: ProductCriteria; context: FinderContext; openMatrix: () => void;
@@ -285,6 +294,7 @@ function FinderSummary({ result, answers, context, openMatrix }: {
       {!result.hasPreference && <p>{answers.payout === "compare"
         ? "Die Übersicht zeigt lebenslange Rente und Auszahlplan je Produkt."
         : "Wählen Sie, was Ihnen wichtig ist. Sie können auch direkt alle sechs Produkte ansehen."}</p>}
+      {result.payoutComparisonGap && <p>{payoutComparisonNotes[result.payoutComparisonGap]}</p>}
       {highlights.length > 0 && <ul className="avd-finder-highlights">
         {highlights.map(candidate => <li key={candidate.product.id}><strong>{candidate.product.name}</strong><FitLabel candidate={candidate} /></li>)}
       </ul>}
@@ -381,6 +391,7 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
           <ul className="retirement-product-facts">{summary.map(label => <li key={label}>{label}</li>)}</ul>
           <button onClick={() => move("finder")}>Wünsche direkt ändern</button>
         </details>}
+        {step !== "finder" && result.payoutComparisonGap && <p className="avd-note">{payoutComparisonNotes[result.payoutComparisonGap]}</p>}
         {context.firstYearContribution !== undefined && context.firstYearContribution < 12000 && <p className="avd-note">
           Die geplanten Eigenbeiträge im ersten Beitragsjahr liegen unter 120 €. Die Fördervoraussetzung und die tatsächlichen Eigenbeiträge sind gesondert zu prüfen.
         </p>}

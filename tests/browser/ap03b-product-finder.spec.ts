@@ -56,7 +56,7 @@ test("AP03B-01/09/10/12/17/18: six source-dated products, separate bank status, 
   await expect(grid.locator(".avd-cost-status").filter({ hasText: "Modellwert" })).toHaveCount(6);
   await expect(card(page, "basis")).toContainText("0,65 % · Modellwert");
   await expect(card(page, "ruv-standard")).toContainText("Gesetzlicher Kostendeckel: 1 % p. a.");
-  await expect(market.locator("time")).toHaveAttribute("datetime", "2026-12-04");
+  await expect(market.locator("time")).toHaveAttribute("datetime", "2026-12-07");
   await market.getByText("Quellen", { exact: true }).click();
   await expect(market.getByRole("link")).toHaveCount(7);
   await market.getByText("Quellen", { exact: true }).click();
