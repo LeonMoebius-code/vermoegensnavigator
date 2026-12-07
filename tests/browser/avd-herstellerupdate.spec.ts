@@ -145,6 +145,33 @@ test("AVD-HU T08–T09: current public prices, permitted details and no fictitio
   }
 });
 
+test("AVD-HU T06: the January modelling default cannot establish majority at contract start", async ({ page }) => {
+  await page.goto("./");
+  await page.locator(".sidebar nav").getByRole("button", { name: "Altersvorsorge" }).click();
+  await retirementButton(page, "Neue Altersvorsorge planen").click();
+  const input = (label: string) => retirementInput(page, label);
+  await input("Geburtsjahr (optional)").fill("2009");
+  await enterStep(page, "A2");
+  const birthMonth = input("Geburtsmonat");
+  await expect(birthMonth).toHaveValue("1");
+  await expect(page.getByText("Januar ist als Modellwert vorbelegt.")).toBeVisible();
+  await enterStep(page, "A3");
+  await retirementButton(page, "Passendes Produkt finden").click();
+  await input("Auszahlung").selectOption("annuity");
+  await expect(page.getByText("3 zu prüfen", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 Produkte ausgewählt.", { exact: true })).toBeVisible();
+
+  await enterStep(page, "A2");
+  await birthMonth.selectOption("11");
+  await birthMonth.selectOption("1");
+  await enterStep(page, "A3");
+  await expect(page.getByText("0 Produkte ausgewählt.", { exact: true })).toBeVisible();
+  await enterStep(page, "A2");
+  await input("Sparbeginn").fill("2027-02");
+  await enterStep(page, "A3");
+  await expect(page.getByText(/3 von höchstens 3 Produkten.*Automatisch vorausgewählt/)).toBeVisible();
+});
+
 test("AVD-HU T10: A1 bonus flows through A2 to live A4.1 and A3 selection leaves capital neutral", async ({ page }) => {
   await page.goto("./");
   await page.locator(".sidebar nav").getByRole("button", { name: "Altersvorsorge" }).click();

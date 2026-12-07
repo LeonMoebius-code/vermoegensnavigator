@@ -22,7 +22,7 @@ export function finderTiming(plan: CustomerPlan, timing: TimelineDraft, existing
   const knownBirthday = birthYear + "-" + String(birthBasis.birthMonth).padStart(2, "0");
   const birth = /^\d{4}$/.test(birthYear) && birthYear >= "0100" && birthYear <= plan.capital.start.slice(0, 4)
     && (birthBasis.birthMonth === null || Number.isInteger(birthBasis.birthMonth) && birthBasis.birthMonth >= 1 && birthBasis.birthMonth <= 12)
-    ? birthBasis.birthMonth === null ? [birthYear + "-01", birthYear + "-12"] as const
+    ? birthBasis.birthMonth === null || timing.birthMonthAssumed ? [birthYear + "-01", birthYear + "-12"] as const
       : [knownBirthday, knownBirthday] as const
     : undefined;
   const opening = parseEuroCents(plan.capital.initial);

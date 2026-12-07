@@ -180,19 +180,20 @@ export function RetirementSavings({ plan, timing, basis, own, years, answers, do
           <p>{term?.kind === "regular" ? <>Letzter Sparmonat <strong>{monthLabel(term.last)}</strong></> : paymentError?.message}
             {timing.override && !timeline && <> · bisher {monthLabel(timing.override.month)}</>}</p>
           <div className="avd-savings-birth-month"><label htmlFor={`${id}-birth-month`}>Geburtsmonat</label>
-            <select id={`${id}-birth-month`} value={timing.birthMonth} onChange={event => changeTiming({ ...timing, birthMonth: event.target.value })}>
+            <select id={`${id}-birth-month`} value={timing.birthMonth}
+              onChange={event => changeTiming({ ...timing, birthMonth: event.target.value, birthMonthAssumed: false })}>
               <option value="">Offen</option>
               {Array.from({ length: 12 }, (_, i) => <option value={i + 1} key={i}>
                 {months.format(new Date(Date.UTC(2000, i, 1)))}
               </option>)}
             </select>
           </div>
-          {timing.birthMonth === "1" && <small>Januar ist als Modellwert vorbelegt.</small>}
+          {timing.birthMonthAssumed && <small>Januar ist als Modellwert vorbelegt.</small>}
           {timing.override && !timeline && <button className="secondary" type="button" onClick={() => changeTiming({ ...timing, override: null })}>Abgeleitetes Sparende verwenden</button>}
         </div>}
         {canUseAge && !holdings && <button className="avd-savings-link" type="button"
           onClick={() => changeTiming({ ...timing, mode: usingAge ? "dated" : "end_age", directEnd: usingAge,
-            birthMonth: timing.birthMonth || "1", override: null })}>
+            birthMonth: timing.birthMonth || "1", birthMonthAssumed: !timing.birthMonth || Boolean(timing.birthMonthAssumed), override: null })}>
           {usingAge ? "Sparmonat direkt festlegen" : "Sparende aus Alter ableiten"}
         </button>}
         {!canUseAge && !holdings && <p className="avd-savings-muted">Ohne Geburtsjahr gilt der gewählte Sparmonat.</p>}

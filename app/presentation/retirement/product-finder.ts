@@ -103,7 +103,11 @@ export function termChecks(product: Product, context: FinderContext, hasPreferen
     }
   }
   if (rule.entryAgeMin !== undefined || rule.entryAgeMax !== undefined || rule.reviewMinorEntry) {
-    const ages = start && birth ? [monthIndex(start) - monthIndex(birth[1]), monthIndex(start) - monthIndex(birth[0])] as const : null;
+    // The dates are only known to the month. A birthday in the contract month may come after signing.
+    const ages = start && birth ? [
+      monthIndex(start) - monthIndex(birth[1]) - (start.slice(5) === birth[1].slice(5) ? 1 : 0),
+      monthIndex(start) - monthIndex(birth[0]),
+    ] as const : null;
     if (rule.entryAgeMin !== undefined || rule.entryAgeMax !== undefined) {
       const status = ages ? rangeStatus(...ages, (rule.entryAgeMin ?? -Infinity) * 12, (rule.entryAgeMax ?? Infinity) * 12 + 11) : "unknown";
       if (hasPreference || status === "absent") add("Eintrittsalter", status, "Das tarifliche Eintrittsalter ist am Vertragsbeginn maßgeblich.");

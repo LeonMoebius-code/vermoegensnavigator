@@ -7,6 +7,7 @@ export interface TimelineDraft {
   readonly mode: "dated" | "end_age" | "holdings_only";
   readonly endAge: string;
   readonly birthMonth: string;
+  readonly birthMonthAssumed?: boolean;
   readonly override: EndMonthOverride | null;
   readonly valuationEnd: string;
   readonly payoutMonth: string;
