@@ -147,3 +147,28 @@ und nach GO die gesonderte Integrationsfreigabe. GOV-06 ist abgeschlossen.
 Die nächste Priorität ist A1, danach A2, A3, A4.1, A4.2 und A4.3.
 [Ablauf und Übergang](OPERATING_MODEL.md#gov-07-übergang-und-wirksamkeit),
 [Projektstatus](PROJECT_STATUS.md).
+
+## ORG-O01 · Freigabe des Produktkatalogs für A3 · 04.12.2026
+
+Der Projekteigner hat für [PR #100](https://github.com/LeonMoebius-code/vermoegensnavigator/pull/100)
+die öffentliche Anzeige aller veröffentlichungsberechtigten Produktmerkmale sowie der sechs
+K1-Effektivkosten-Arbeitswerte freigegeben. Die Annahmen werden als Modellwerte ausgewiesen.
+Herstellerplanung, verbindliche Tarifkosten und projektspezifische Modellannahmen bleiben
+fachlich getrennt. Die öffentliche A3-Anwendung lädt den freigegebenen Bestand direkt.
+A4.2, A4.3 und A5 können denselben versionierten Katalog verwenden.
+
+Die Freigabe gilt für den Produktdatenbestand in Quellcode, Build und Anzeige. Sie umfasst
+keine Herausgabe von Herstellerunterlagen mit einem Vermerk zur ausschließlich internen
+Verwendung. Bei R+V betrifft das unter anderem die tarifbezogene Zuordnung konkreter ETF-Anteilklassen
+mit ISIN und TER sowie einzelne nur intern belegte Auszahlungsfristen und die Anpassungsformel.
+Bei Union bleiben konkret intern belegte Herstellerpreisdetails für Pro und Garantie sowie einzelne Zeit- und Steuerungsdetails separat.
+Für sämtliche sechs Produkte sind die freigegebenen K1-Modellwerte verfügbar.
+Produktmerkmale aus Unterlagen für Beratende sind verwendbar, soweit die Datensätze
+keiner konkreten Veröffentlichungsbeschränkung unterliegen.
+
+Der private Fachbestand und die freigegebene Projektion werden getrennt ausgeliefert. Im
+öffentlichen Checkout liegt ausschließlich die freigegebene Projektion im Format
+`avd.catalog.v1`. Ein neuer Katalogstand muss als Ganzes mit seinen versionierten Referenzen
+validiert sein. Veröffentlichungsrechte und Gültigkeit werden pro Datensatz geprüft.
+Kundendaten, Zugangsdaten, fallbezogene Modell- und Exportrechte sowie Freigaben für
+produktbezogene Rechenläufe unterliegen weiterhin ihren eigenen Schutzverträgen.

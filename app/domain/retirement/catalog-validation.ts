@@ -121,7 +121,8 @@ function model(v:unknown,p:string) {
 function value(v:unknown,unit:string,p:string) {
   object(v,["class","value","reason"],p);member(v.class,["B","A","S","O"],p);text(v.reason,p);
   if(v.class==="O"){check(v.value===null,"open_value_must_be_null",p);return;}
-  if(unit==="date")date(v.value,p);
+  if(unit==="text")text(v.value,p);
+  else if(unit==="date")date(v.value,p);
   else {
     check(typeof v.value==="number" && Number.isFinite(v.value) && v.value>=0 && !Object.is(v.value,-0),"invalid_parameter_value",p);
     if(unit==="ratio" || unit==="annual_ratio")check(v.value<1 || unit==="ratio" && v.value===1,"invalid_ratio",p);
@@ -229,8 +230,9 @@ function recordShape(v:unknown,p:string): asserts v is CatalogRecord {
       member(d.purpose,["general","annuity_factor"],p);
       text(d.name,p);if(d.productId!==null)id(d.productId,p);if(d.tariffId!==null){id(d.tariffId,p);check(d.productId!==null,"missing_product_owner",p);}
       if(d.phase!==null)member(d.phase,["savings","payout"],p);
-      member(d.unit,["annual_ratio","ratio","eur","years","months","date"],p);value(d.value,d.unit,p);
+      member(d.unit,["annual_ratio","ratio","eur","years","months","date","text"],p);value(d.value,d.unit,p);
       member(d.approval,["approved","proposed","open"],p);member(d.overridePolicy,["scenario","forbidden"],p);array(d.models,p);
+      if(d.unit==="text")check(d.purpose==="general" && d.overridePolicy==="forbidden" && (d.models as unknown[]).length===0,"invalid_text_parameter_scope",p);
       {const seen=new Set<string>();for(const m of d.models){model(m,p);check(!seen.has((m as {model:string}).model),"duplicate_model",p);seen.add((m as {model:string}).model);}}
       if((d.value as {class:string}).class==="B")check(d.overridePolicy==="forbidden" && v.citations.length>0,"missing_B_evidence",p);
       check((d.value as {class:string}).class!=="O" || d.approval==="open","open_parameter_approval",p);break;

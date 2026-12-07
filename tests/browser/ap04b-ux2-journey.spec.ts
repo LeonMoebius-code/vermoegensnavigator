@@ -57,7 +57,10 @@ for (const width of [375, 768, 1280]) test(`UX01/03/04/06–13/24/26/33/34/37–
   await capture(page, info, `03-Beitrag-${width}`);
   await button(page, "Weiter zum Produktvergleich").click();
   await button(page, "Passendes Produkt finden").click();
-  await expect(page.locator(".avd-finder-inputs").getByRole("combobox")).toHaveCount(4);
+  await expect(page.getByText("Modellierter Auszahlbeginn 01/2028. Grundlage ist das Sparende aus A2.")).toBeVisible();
+  const wishes = page.locator(".avd-finder-inputs");
+  await expect(wishes.getByRole("combobox")).toHaveCount(3);
+  await expect(wishes.getByLabel("Automatische Risikoreduzierung", { exact: true })).toHaveCount(0);
   await capture(page, info, `04-Produktfrage-${width}`);
   await button(page, "Zur Produktübersicht").click();
   const cards = page.locator(".retirement-product-grid");

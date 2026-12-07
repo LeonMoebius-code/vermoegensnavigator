@@ -7,10 +7,16 @@ import {
 import { criteriaSummary, evaluateFinder, finderQuestions, fitLabels, type Candidate } from "./product-finder";
 
 export type ProductFinderStep = "entry" | "finder" | "cards" | "comparison";
-const featureLabels = { supported: "Ja", absent: "Nein", conditional: "Tarifabhängig", unknown: "Offen" };
+const featureLabels = { supported: "Ja", absent: "Nein", conditional: "Tarifabhängig", unknown: "Offen", unavailable: "Nicht verfügbar" };
 const payoutLabels = { public: "Ja", absent: "Nein", conditional: "Tarifabhängig", open: "Offen" };
 const criterionLabels = { requirement: "Muss", wish: "Wunsch", term: "Produktvoraussetzung" };
-const unavailableCosts = "Noch nicht verfügbar";
+const unavailableCosts = "Nicht verfügbar";
+
+function ProductCost({ product }: { product: Product }) {
+  return <>{product.cost ?? unavailableCosts}
+    {product.costNote && <small>{product.costNote}</small>}
+  </>;
+}
 
 function Guarantee({ product }: { product: Product }) {
   const protection = product.protection;
@@ -21,7 +27,7 @@ function Guarantee({ product }: { product: Product }) {
 
 function ProtectionTarget({ product }: { product: Product }) {
   if (product.protection.kind !== "target") return <>Kein separates Ziel ausgewiesen</>;
-  return <><strong>80 % Wertsicherungsziel</strong><small>{product.protection.basis}. Zielwert kann unterschritten werden.</small></>;
+  return <><strong>{new Intl.NumberFormat("de-DE", { style: "percent" }).format(product.protection.rate)} Wertsicherungsziel</strong><small>{product.protection.basis}. Zielwert kann unterschritten werden.</small></>;
 }
 
 function PayoutSummary({ product }: { product: Product }) {
@@ -54,12 +60,14 @@ function ProductDetails({ product, advisor }: { product: Product; advisor: boole
       <div><dt>Todesfall und Vererbbarkeit</dt><dd>{deathBenefit(product)}</dd></div>
       <div><dt>Risiko und Tarifbesonderheiten</dt><dd>{product.risk}</dd></div>
       <div><dt>Mindestvertragslaufzeit</dt><dd>{product.minimumTerm}</dd></div>
+      {product.costDetails && <div><dt>Kostenbestandteile</dt><dd>{product.costDetails}</dd></div>}
+      {product.additionalDetails?.map(({ label, value }) => <div key={label + value}><dt>{label}</dt><dd>{value}</dd></div>)}
       <div><dt>Auszahlungsbedingungen</dt><dd>{product.annuity.description} {product.plan.description}</dd></div>
       {product.protection.kind === "guarantee" && <div><dt>Garantiestichtag</dt><dd>{product.protection.commitment}</dd></div>}
     </dl>
     {advisor && <details className="retirement-help">
       <summary>Fachliche Anlagedetails und Kostenstatus</summary>
-      <p>Endgültige Tarif- und Zertifizierungsunterlagen vor der Beratung prüfen. Vergleichbare Effektivkosten sind für diese Ansicht offen.</p>
+      <p>Endgültige Tarif- und Zertifizierungsunterlagen vor der Beratung prüfen.</p>
     </details>}
     <details className="retirement-help">
       <summary>Herstellerquellen</summary>
@@ -92,7 +100,7 @@ function ProductCard({ candidate, advisor, checked, countId, showFit, toggle }: 
       {product.protection.kind === "target" && <div className="avd-value-target"><ProtectionTarget product={product} /></div>}
     </div></div>
     <div className="avd-product-fact"><span>Auszahlung</span><div><PayoutSummary product={product} /></div></div>
-    <div className="avd-product-fact avd-cost-status"><span>Effektivkosten p. a.</span><div>{unavailableCosts}</div></div>
+    <div className="avd-product-fact avd-cost-status"><span>Effektivkosten p. a.</span><div><ProductCost product={product} /></div></div>
     <div className="avd-product-pick">
       <label className="retirement-checkbox">
         <input type="checkbox" checked={checked} aria-describedby={countId} onChange={toggle}
@@ -119,14 +127,14 @@ const comparisonRows: readonly {
     {product.etfScope === "fund" && <small>Nur im ETF-Anteil</small>}</> },
   { title: "Freie ETF-Auswahl", content: ({ product }) => <>{featureLabels[product.etf]}
     {product.etfSelection && <small>{product.etfSelection}</small>}
-    {product.etfScope === "fund" && <small>Nur im ETF-Anteil. Umfang offen.</small>}</> },
+    {product.etfScope === "fund" && <small>Nur im ETF-Anteil.</small>}</> },
   { title: "Anlageaufteilung", content: ({ product }) => product.allocation },
   { title: "Beitragsgarantie", sharedFacts: ["no_announced_contribution_guarantee"], content: ({ product }) => <>
     <Guarantee product={product} />
     {product.protection.kind === "guarantee" && <small>{product.protection.commitment}</small>}
   </> },
   { title: "Wertsicherungsziel", content: ({ product }) => <ProtectionTarget product={product} /> },
-  { title: "Effektivkosten p. a.", content: () => unavailableCosts },
+  { title: "Effektivkosten p. a.", content: ({ product }) => <ProductCost product={product} /> },
   { title: "Ablaufmanagement", content: ({ product }) => product.management },
   { title: "Umschichtungen", content: ({ product }) => product.switches },
   { title: "Lebenslange Rente", sharedFacts: ["union_fund_payout_without_annuity", "ruv_annuity_or_payout_plan"],
@@ -259,8 +267,8 @@ function FinderInputs({ answers, keys, change }: {
 
 type FinderResult = ReturnType<typeof evaluateFinder>;
 
-function FinderSummary({ result, answers, openMatrix }: {
-  result: FinderResult; answers: ProductCriteria; openMatrix: () => void;
+function FinderSummary({ result, answers, context, openMatrix }: {
+  result: FinderResult; answers: ProductCriteria; context: FinderContext; openMatrix: () => void;
 }) {
   const partial = result.alternatives.filter(candidate => candidate.fit === "partial"
     && candidate.criteria.some(check => check.kind !== "term" && check.status === "supported"));
@@ -268,6 +276,9 @@ function FinderSummary({ result, answers, openMatrix }: {
   const remainingPartials = result.alternatives.filter(candidate => candidate.fit === "partial" && !highlights.includes(candidate)).length;
   return <aside className="avd-finder-summary" aria-label="Produktauswertung">
     <h3>Produktauswertung</h3>
+    {context.payoutSource === "model" && context.payout && <p>Modellierter Auszahlbeginn{" "}
+      {typeof context.payout === "string" ? context.payout.slice(5) + "/" + context.payout.slice(0, 4)
+        : context.payout[0].slice(0, 4)}. Grundlage ist das Sparende aus A2.</p>}
     <div aria-live="polite" aria-atomic="true">
       <p className="avd-finder-outcome">{result.main.length ? `${result.main.length} vollständig passend`
         : result.hasPreference ? "Keine vollständige Übereinstimmung" : "Ohne konkrete Präferenz"}</p>
@@ -289,12 +300,13 @@ function FinderSummary({ result, answers, openMatrix }: {
 }
 
 export function RetirementProducts({ selected, toggleSelection, answers, changeAnswers, context, step, navigate, advisor,
-  configuration, selectionMode, applySuggestion, back, next }: {
+  configuration, selectionMode, applySuggestion, availableProducts, back, next }: {
   selected: readonly ProductId[];
   toggleSelection: (id: ProductId) => boolean;
   answers: ProductCriteria;
   changeAnswers: (answers: ProductCriteria) => void;
   context: FinderContext;
+  availableProducts: readonly Product[];
   step: ProductFinderStep;
   navigate: (step: ProductFinderStep) => void;
   advisor: boolean;
@@ -308,8 +320,8 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
   const heading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
   const [refused, setRefused] = useState("");
-  const questionKeys = finderQuestions(answers, context);
-  const result = evaluateFinder(answers, context);
+  const questionKeys = finderQuestions(answers, context, availableProducts);
+  const result = evaluateFinder(answers, context, availableProducts);
   const countId = `${prefix}-count`;
   const selectedProducts = result.candidates.filter(({ product }) => selected.includes(product.id));
   const summary = criteriaSummary(answers, questionKeys);
@@ -363,14 +375,14 @@ export function RetirementProducts({ selected, toggleSelection, answers, changeA
       </div> : <>
         {step === "finder" ? <div className="avd-finder-layout">
           <FinderInputs answers={answers} keys={questionKeys} change={changeAnswers} />
-          <FinderSummary result={result} answers={answers} openMatrix={() => move("cards")} />
+          <FinderSummary result={result} answers={answers} context={context} openMatrix={() => move("cards")} />
         </div> : finderUsed && <details className="retirement-help avd-product-wishes">
           <summary>Ihre Wünsche</summary>
           <ul className="retirement-product-facts">{summary.map(label => <li key={label}>{label}</li>)}</ul>
           <button onClick={() => move("finder")}>Wünsche direkt ändern</button>
         </details>}
         {context.firstYearContribution !== undefined && context.firstYearContribution < 12000 && <p className="avd-note">
-          Die geplanten Eigenbeiträge im ersten Beitragsjahr liegen unter 120 €. R+V nennt diesen jährlichen Mindestbetrag.
+          Die geplanten Eigenbeiträge im ersten Beitragsjahr liegen unter 120 €. Die Fördervoraussetzung und die tatsächlichen Eigenbeiträge sind gesondert zu prüfen.
         </p>}
         {selectionMode === "manual" && <div className="avd-manual-selection">
           <span>Manuelle Auswahl{selected.length > 0 && ". Ihre Auswahl bleibt bei Änderungen erhalten."}</span>

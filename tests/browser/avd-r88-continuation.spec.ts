@@ -993,5 +993,6 @@ test("AVD A3: synthetic tariff confirmation stays bound to its date and survives
   await expect(confirmation).not.toBeChecked();
   await confirmation.check();
   await expect(requirement.getByRole("listitem")).toHaveText("Artificial tariff 1 · Tarifmerkmal offen · Bankweg offen");
-  await expect(page.locator(".avd-cost-status").getByText("Noch nicht verfügbar", { exact: true })).toHaveCount(6);
+  await expect(page.locator(".avd-cost-status").filter({ hasText: "Modellwert" })).toHaveCount(6);
+  await expect(page.locator(".avd-cost-status").filter({ hasText: "0,65 % · Modellwert" })).toHaveCount(1);
 });
