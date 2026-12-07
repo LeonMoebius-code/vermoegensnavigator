@@ -37,7 +37,7 @@ test.beforeAll(async () => {
     plugins: [{ name: "synthetic-react-hooks", setup(builder) {
       builder.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, args => ({ path: args.path, namespace: "synthetic-hooks" }));
       builder.onLoad({ filter: /.*/, namespace: "synthetic-hooks" }, args => ({ loader: "js", contents: args.path === "react"
-        ? 'export const useId=()=>"checkbox-regression"; export const useRef=()=>({current:null}); export const useState=()=>[null,()=>{}]; export const useMemo=f=>f();'
+        ? 'export const useId=()=>"checkbox-regression"; export const useRef=()=>({current:null}); export const useState=()=>[null,()=>{}]; export const useMemo=f=>f(); export const useEffect=()=>{};'
         : 'export const Fragment=Symbol("fragment"); export const jsx=(type,props)=>({type,props}); export const jsxs=jsx;' }));
     } }] });
   const module = await import(pathToFileURL(output).href);
