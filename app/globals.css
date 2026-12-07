@@ -8678,11 +8678,12 @@ body[data-print-mode="customer"] .internal-only {
 }
 @container retirement-journey (max-width: 500px) {
   .avd-workspace .avd-development-nav .avd-analysis-nav {
-    display: grid; width: 100%; gap: 4px; grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: grid; width: 100%; gap: 4px; grid-template-columns: minmax(0, 1.28fr) repeat(2, minmax(0, 1fr));
   }
   .avd-workspace .avd-development-nav .avd-analysis-nav button {
-    padding: 4px 2px; min-height: 41px; font-size: .78rem;
+    padding: 4px 2px; min-height: 41px; font-size: clamp(.68rem, 3.15vw, .78rem);
   }
+  .avd-workspace .avd-development-nav .avd-analysis-nav button:first-child { white-space: nowrap; }
   .avd-development-parts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .avd-development .avd-chart-tooltip { min-width: 0; max-width: 64%; font-size: .72rem; }
   .avd-development .avd-chart-tooltip > span { gap: 4px; }
