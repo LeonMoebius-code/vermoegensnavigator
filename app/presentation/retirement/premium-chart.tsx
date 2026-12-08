@@ -78,7 +78,9 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
   moveEvent?: (month: string) => void; compact?: boolean; annual?: AnnualChart;
 }) {
   const id = useId(), svg = useRef<SVGSVGElement>(null);
-  const figure = useRef<HTMLElement>(null);
+  const yearControl = useRef<HTMLLabelElement>(null);
+  const pendingTouch = useRef<number | null>(null);
+  const lastMouse = useRef<{ x: number; y: number } | null>(null);
   const responsive = Boolean(annual);
   const [size, setSize] = useState({ width: 900, height: 250 });
   const hasData = months.length > 0 && series.some(line => line.values.some(value => value !== null));
@@ -98,15 +100,27 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
   const [focus, setFocus] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
   const [annualSelection, setAnnualSelection] = useState<AnnualSelection | null>(null);
-  const touchSelected = annualSelection?.source === "touch";
   useEffect(() => {
-    if (!touchSelected) return;
-    const dismissOutside = (event: globalThis.PointerEvent) => {
-      if (!figure.current?.contains(event.target as Node)) setAnnualSelection(null);
+    if (!responsive || !hasData) return;
+    const dismiss = () => {
+      pendingTouch.current = null;
+      setAnnualSelection(null);
     };
-    document.addEventListener("pointerdown", dismissOutside);
-    return () => document.removeEventListener("pointerdown", dismissOutside);
-  }, [touchSelected]);
+    const dismissOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") dismiss();
+    };
+    const dismissOutside = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node;
+      if (!svg.current?.contains(target) && !yearControl.current?.contains(target)) dismiss();
+    };
+    // Observe dismissal without cancelling the focused control's key or pointer event.
+    document.addEventListener("keydown", dismissOnEscape, true);
+    document.addEventListener("pointerdown", dismissOutside, true);
+    return () => {
+      document.removeEventListener("keydown", dismissOnEscape, true);
+      document.removeEventListener("pointerdown", dismissOutside, true);
+    };
+  }, [responsive, hasData]);
   const active = annual ? annualSelection?.index ?? null : drag ?? (inspect ? selected ?? null : local);
   const setIndex = (index: number | null) => inspect ? inspect(index) : setLocal(index);
   const width = annual ? size.width : 900, height = annual ? size.height : compact ? 157 : 250;
@@ -136,6 +150,13 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
     const target = position * offsets[last];
     return offsets.reduce((nearest, offset, i) => Math.abs(offset - target) < Math.abs(offsets[nearest] - target) ? i : nearest, 0);
   };
+  function selectWithMouse(e: PointerEvent<SVGSVGElement>, clicked = false) {
+    const previous = lastMouse.current;
+    if (!clicked && previous?.x === e.clientX && previous.y === e.clientY) return;
+    lastMouse.current = { x: e.clientX, y: e.clientY };
+    const next = locate(e.clientX);
+    setAnnualSelection(current => current?.source === "mouse" && current.index === next ? current : { index: next, source: "mouse" });
+  }
   const keyIndex = (e: KeyboardEvent, current: number) => {
     const next = ({ ArrowLeft: current - 1, ArrowDown: current - 1, ArrowRight: current + 1, ArrowUp: current + 1,
       Home: 0, End: last, PageUp: current + (annual ? 5 : 12), PageDown: current - (annual ? 5 : 12) })[e.key];
@@ -156,7 +177,7 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
   const lines = series.filter(line => !line.band);
   const plotLines = annual ? lines.filter(line => !line.primary).concat(lines.filter(line => line.primary)) : lines;
   const showEndValues = annual && lines.some(line => line.dashed);
-  return <figure ref={figure} className={annual ? "avd-chart avd-chart-annual" : "avd-chart"} aria-labelledby={id + "-title"}>
+  return <figure className={annual ? "avd-chart avd-chart-annual" : "avd-chart"} aria-labelledby={id + "-title"}>
     <div className="avd-chart-heading"><figcaption id={id + "-title"}>{title}</figcaption>
       {event >= 0 && moveEvent && <span className="avd-chart-event-label">Crashmonat {monthLabel(months[marker])} · Marker ziehbar</span>}
     </div>
@@ -169,20 +190,33 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
     {annual && <div className="avd-chart-axis-label">{annual.axisLabel}</div>}
     <div className="avd-chart-surface">
       <svg ref={svg} className={compact ? "avd-chart-compact" : undefined} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true"
+        onPointerDown={annual ? e => {
+          if (e.button !== 0 || !e.isPrimary) return;
+          if (e.pointerType === "mouse") selectWithMouse(e, true);
+          else pendingTouch.current = e.pointerId;
+        } : undefined}
         onPointerUp={annual ? e => {
-          if (e.pointerType === "mouse" || e.button !== 0) return;
+          if (e.pointerType === "mouse" || pendingTouch.current !== e.pointerId) return;
+          pendingTouch.current = null;
+          const hit = document.elementFromPoint(e.clientX, e.clientY);
+          if (!e.currentTarget.contains(hit)) return;
           const next = locate(e.clientX);
           setAnnualSelection(current => current?.source === "touch" && current.index === next ? null : { index: next, source: "touch" });
         } : undefined}
+        onPointerCancel={annual ? e => {
+          if (pendingTouch.current === e.pointerId) pendingTouch.current = null;
+        } : undefined}
         onPointerMove={e => {
           if (e.pointerType !== "mouse" || drag !== null) return;
-          const next = locate(e.clientX);
-          if (annual) setAnnualSelection(current => current?.source === "mouse" && current.index === next ? current : { index: next, source: "mouse" });
-          else setIndex(next);
+          if (annual) selectWithMouse(e);
+          else setIndex(locate(e.clientX));
         }}
-        onPointerLeave={() => {
-          if (annual) setAnnualSelection(current => current?.source === "mouse" ? null : current);
-          else if (!focus && drag === null) setIndex(null);
+        onPointerLeave={e => {
+          if (annual) {
+            if (e.pointerType !== "mouse") return;
+            lastMouse.current = null;
+            setAnnualSelection(current => current?.source === "mouse" ? null : current);
+          } else if (!focus && drag === null) setIndex(null);
         }}>
         {annual && <rect width={width} height={height} fill="transparent" pointerEvents="all" />}
         {ticks.map(tick => <g key={tick}><line x1={left} x2={right} y1={y(tick)} y2={y(tick)} className={tick === 0 ? "avd-axis" : "avd-gridline"} />
@@ -266,11 +300,11 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
       </div>}
     </div>
     <div className="avd-chart-tools">
-    <label className="avd-chart-keyboard">{annual ? "Jahreswerte erkunden" : "Monatswerte erkunden"}
+    <label ref={annual ? yearControl : undefined} className="avd-chart-keyboard">{annual ? "Jahreswerte erkunden" : "Monatswerte erkunden"}
       <input type="range" aria-label={`${annual ? "Jahreswerte" : "Monatswerte"} erkunden · ${title}`} min={0} max={Math.max(0, last)} value={index ?? last}
         aria-valuetext={`${periodLabel(index ?? last)}. ${pointAge(index ?? last) !== null ? pointAge(index ?? last) + " Jahre. " : ""}${details.map(line => line.label + " " + format(line.values[index ?? last])).join(". ")}`}
         onFocus={() => {
-          if (annual) setAnnualSelection({ index: index ?? last, source: "range" });
+          if (annual) setAnnualSelection(current => current ?? { index: last, source: "range" });
           else { setFocus(true); setIndex(index ?? last); }
         }}
         onBlur={() => {
@@ -278,7 +312,6 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
           else { setFocus(false); setIndex(null); }
         }}
         onKeyDown={e => {
-          if (annual && e.key === "Escape") { setAnnualSelection(null); return; }
           const next = keyIndex(e, index ?? last);
           if (next !== null) {
             if (annual) setAnnualSelection({ index: next, source: "range" });

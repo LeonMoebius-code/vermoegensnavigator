@@ -141,6 +141,95 @@ test("A4.1 polish: touch can select, replace and dismiss the mobile details", as
   }
 });
 
+test("A4.1 HOLD-01: Escape clears mouse selection while another control keeps keyboard focus", async ({ page }) => {
+  await enterWithComparisons(page);
+  const figure = capitalFigure(page);
+  const plot = figure.locator("svg");
+  const tooltip = figure.locator(".avd-chart-tooltip");
+  const selection = figure.locator(".avd-chart-tooltip, .avd-crosshair, .avd-chart-selected-point");
+  const rate = page.getByRole("slider", { name: "Nettomodellrendite einstellen" });
+  await rate.focus();
+  await plot.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+  const bounds = (await plot.boundingBox())!;
+  const x = bounds.x + bounds.width - 4, y = bounds.y + 35;
+  await page.mouse.move(x, y);
+  await expect(tooltip.locator("strong")).toContainText("2056");
+  await expect(selection).toHaveCount(3);
+  await expect(rate).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(selection).toHaveCount(0);
+  await expect(rate).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(retirementInput(page, "Nettomodellrendite in %")).toHaveValue("6,5");
+  await page.mouse.move(x, y);
+  await expect(selection).toHaveCount(0);
+  await page.mouse.click(x, y);
+  await expect(tooltip.locator("strong")).toContainText("2056");
+  await expect(selection).toHaveCount(3);
+  await page.mouse.move(x, bounds.y - 5);
+  await expect(selection).toHaveCount(0);
+});
+
+test("A4.1 HOLD-01: keyboard, mouse and touch replace selections without restoring dismissed points", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: "http://127.0.0.1:4173/vermoegensnavigator/", viewport: { width: 1440, height: 1000 },
+    hasTouch: true, locale: "de-DE", timezoneId: "Europe/Berlin",
+  });
+  try {
+    const page = await context.newPage();
+    await enterWithComparisons(page);
+    const figure = capitalFigure(page);
+    const plot = figure.locator("svg");
+    const tooltip = figure.locator(".avd-chart-tooltip");
+    const selection = figure.locator(".avd-chart-tooltip, .avd-crosshair, .avd-chart-selected-point");
+    const years = figure.getByRole("slider", { name: /Jahreswerte erkunden/ });
+    const rate = retirementInput(page, "Nettomodellrendite in %");
+    await years.focus();
+    await page.keyboard.press("Home");
+    await expect(tooltip.locator("strong")).toContainText("Start");
+    await plot.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+    const bounds = (await plot.boundingBox())!;
+    const left = bounds.x + 4, right = bounds.x + bounds.width - 4, y = bounds.y + 35;
+    await page.mouse.move(right, y);
+    await expect(tooltip.locator("strong")).toContainText("2056");
+    await rate.focus();
+    await expect(tooltip.locator("strong")).toContainText("2056");
+    await years.focus();
+    await page.mouse.move(right, bounds.y - 5);
+    await expect(selection).toHaveCount(0);
+    await page.keyboard.press("Home");
+    await expect(tooltip.locator("strong")).toContainText("Start");
+    await page.touchscreen.tap(right, y);
+    await expect(tooltip.locator("strong")).toContainText("2056");
+    await expect(selection).toHaveCount(3);
+    await page.mouse.move(left, y);
+    await expect(tooltip.locator("strong")).toContainText("Start");
+    await figure.getByText("Kapital in € · nominal", { exact: true }).tap();
+    await expect(selection).toHaveCount(0);
+
+    await page.touchscreen.tap(right, y);
+    await expect(tooltip.locator("strong")).toContainText("2056");
+    await rate.focus();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: left, y }] });
+    await page.keyboard.press("Escape");
+    await expect(selection).toHaveCount(0);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(selection).toHaveCount(0);
+    await page.touchscreen.tap(left, y);
+    await expect(tooltip.locator("strong")).toContainText("Start");
+    await page.touchscreen.tap(left, y);
+    await expect(selection).toHaveCount(0);
+    await years.focus();
+    await page.keyboard.press("End");
+    await expect(tooltip.locator("strong")).toContainText("2056");
+    await page.keyboard.press("Tab");
+    await expect(selection).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("A4.1: exactly 6 % on opening capital through product and adviser changes", async ({ page }) => {
   await enter(page);
   await enterStep(page, "A4");
