@@ -189,6 +189,10 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
       const portfolioState = allocation?.status === "computed" ? {
         positionCents: allocation.positionCents, actualWeights: allocation.actualWeights, stress: allocation.stress,
         event, equityShare: allocation.equityShare,
+        fundPools: allocation.fundPools ? {
+          securedCents: outputCents(deflate(allocation.fundPools.secured, month), month),
+          fundCents: outputCents(deflate(allocation.fundPools.fund, month), month),
+        } : null,
         profileWindowId: allocation.profileWindowId, targetWeightsBps: allocation.targetWeightsBps,
         cashflowWeightsBps: allocation.cashflowWeightsBps, endAction: allocation.endAction, bookedCostCents: allocation.bookedCostCents,
       } : null;

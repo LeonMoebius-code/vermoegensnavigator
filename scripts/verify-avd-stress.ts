@@ -11,7 +11,7 @@ import { createPremiumSession, PUBLIC_MODEL_RIGHTS } from "../app/domain/retirem
 import { BERLIN_CALENDAR, DEFAULT_INFLATION, reservePrice } from "../app/domain/retirement/premium-price";
 import { lossBps, projectStress, stressCalendar } from "../app/presentation/retirement/stress-development";
 import { readFundingEvidence } from "../app/domain/retirement/premium-funding-input";
-import { DEFAULT_CAPITAL_TERMS } from "../app/presentation/retirement/capital-development";
+import { DEFAULT_CAPITAL_TERMS, projectCapitalDevelopment } from "../app/presentation/retirement/capital-development";
 import { emptyCustomerPlan } from "../app/presentation/retirement/customer-plan-adapter";
 import { importBoundFunding, hypothesisBinding } from "../app/presentation/retirement/premium-plan-adapter";
 import { DEFAULT_TIMELINE_DRAFT } from "../app/presentation/retirement/premium-timeline";
@@ -263,4 +263,52 @@ test("A4.2 HOLD-01: recorded special payment enters both paths at its actual mon
   assert.equal(approved.status === "computed" && approved.base.grantEvents[0]?.month, "2031-02");
   const revoked = run("2035-01", "2031-02", { ...assumed, activation: null });
   assert.equal(revoked.status === "computed" && revoked.base.grantEvents.length, 0);
+});
+
+test("A4.2 POLISH Q06: neutral reference matches every A4.1 month and visible checkpoint", () => {
+  const draft = emptyCustomerPlan();
+  const plan = { ...draft, capital: { ...draft.capital, start: "2027-01", end: "2028-12", monthly: "150", initial: "100000" } };
+  const timeline: Timeline = { valuationStart: "2027-01", valuationEnd: "2031-12", paymentMode: "dated",
+    contributions: { kind: "regular", first: "2027-01", last: "2028-12" }, finalFundingYear: null, payoutStart: null };
+  const person = personYear({ children: [], contracts: [{ id: "V1", ownCents: 120000, eligibility: evidenceB }],
+    allocations: [{ component: "base", contractId: "V1", childId: null, cents: 39000, evidence: evidenceB }] });
+  const special = personYear({ ...person, year: 2030, allocations: [],
+    contracts: [{ id: "V1", ownCents: 70000, eligibility: evidenceB }] });
+  const transfer = confirmedTransfer(person, 39000, "V1", "2029-03");
+  const dossier = fundingFile([person, special], [transfer]);
+  const funding = importBoundFunding(plan, DEFAULT_TIMELINE_DRAFT, readFundingEvidence({ ...dossier,
+    ownPayments: dossier.ownPayments.map((item, index) => ({ ...item, month: index === 0 ? "2027-01" : "2030-02",
+      kind: index === 0 ? "regular" : "special", amountEvidence: index === 0 ? evidenceS : evidenceB })),
+  }), null);
+  const scope = "Q06", now = "2026-12-08T10:00:00.000Z";
+  for (const netReturn of ["0", "6", "-3"]) for (const valueBasis of ["nominal", "real"] as const) {
+    const terms = { ...DEFAULT_CAPITAL_TERMS, netReturn, valueBasis };
+    const capital = projectCapitalDevelopment(plan, scope, terms, timeline, null, funding, false, now);
+    assert.equal(capital.status, "computed");
+    const run = (crashMonth: string, marketLoss: string, explicitPayout = "") =>
+      projectStress({ plan, caseId: scope, terms, timeline, explicitPayout, selection: null, fundingEvidence: funding,
+        fundingOpen: false, scenario: { kind: "equity" }, defensiveReturn: "2.5", crashMonth, marketLoss,
+        compare: false, existingContract: true, now });
+    const monthly = capital.monthly.map(row => [row.month, row.balance, row.ownCents, row.grantCents]);
+    for (const result of [run("2027-01", "-100"), run("2030-02", "-40"), run("2031-12", "0")]) {
+      assert.equal(result.status, "computed");
+      assert.deepEqual(result.base.rows.map(row => [row.month, row.balance, row.ownCents, row.grantCents]), monthly);
+      assert.equal(result.opening, capital.points[0].balance);
+      const byMonth = new Map<string, number | null>(result.base.rows.map(({ month, balance }) =>
+        [month, balance.status === "computed" ? balance.cents : null]));
+      for (const point of capital.points.slice(1)) assert.equal(byMonth.get(point.month), point.balance);
+      assert.equal(result.base.ownPaymentEvents.some(event => event.month === "2027-01" && event.kind === "regular"), true);
+      assert.equal(result.base.ownPaymentEvents.some(event => event.month === "2030-02" && event.kind === "special"), true);
+      assert.equal(result.base.grantEvents.some(event => event.month === "2029-03"), true);
+      assert.equal(result.base.ownPaymentEvents.some(event => event.month > "2028-12" && event.kind === "regular"), false);
+      if (valueBasis === "nominal" && netReturn === "0") {
+        assert.deepEqual(result.base.rows.map(row => row.balance.status === "computed" ? row.balance.cents : null),
+          result.base.rows.map(row => 10_000_000 + 120_000 + (row.month >= "2029-03" ? 39_000 : 0) + (row.month >= "2030-02" ? 70_000 : 0)));
+      }
+    }
+    const shorter = run("2027-01", "0", "2029-12");
+    assert.equal(shorter.status, "computed");
+    assert.equal(shorter.base.rows.at(-1)?.month, "2029-11");
+    assert.equal(shorter.base.ownPaymentEvents.some(event => event.month === "2030-02"), false);
+  }
 });

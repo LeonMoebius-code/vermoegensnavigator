@@ -392,7 +392,8 @@ export function portfolioRows(input: {
       const exposures = exposureFor(positions, balances, month);
       const equityShare = exposures.some(value => value === null) ? null : portfolioShare(sumBalances(exposures.map(value => value ?? 0n)), total);
       const asBps = (weights: readonly number[]) => weights.map(weight => weight * 10000 / rules.denominator);
-      return { month, outcome: { status: "computed", total, positionCents, actualWeights, stress: stressDetails, stressValuation, equityShare,
+      const fundPools = hybrid ? { secured: balances[0], fund: total - balances[0] } : null;
+      return { month, outcome: { status: "computed", total, positionCents, actualWeights, stress: stressDetails, stressValuation, equityShare, fundPools,
         profileWindowId: window.id, targetWeightsBps: asBps(rules.target), cashflowWeightsBps: asBps(rules.cash),
         endAction: endAction ?? "NO_END_ACTION", bookedCostCents } } as const;
     } catch (error) {
