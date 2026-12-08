@@ -1,3 +1,4 @@
+import type { PortfolioPolicy } from "../../domain/retirement/premium-portfolio";
 import { requireAvd } from "../../domain/retirement/avd-data";
 import { monthIndex, shiftMonth, valuationMonths, type Timeline } from "../../domain/retirement/premium-calendar";
 import { modelIssue } from "../../domain/retirement/premium-contract";
@@ -22,6 +23,18 @@ export function stressCalendar(timeline: Timeline, explicitPayout: string) {
   const defaultMonth = preferred >= monthIndex(dates.valuationStart) && preferred < payoutIndex
     ? shiftMonth(payout, -60) : months[Math.floor((months.length - 1) / 2)];
   return { dates, months, defaultMonth };
+}
+
+function stressPhases(policy: PortfolioPolicy | null, start: string, payout: string) {
+  if (!policy || policy.kind === "fund-only") return [];
+  const labels = policy.kind === "caps" ? [[60, "Obergrenze 50 %"], [24, "Obergrenze 30 %"]] as const
+    : policy.kind === "step" ? [[policy.months, "Stabilisierung"]] as const
+      : policy.reductionMonths < policy.months
+        ? [[policy.months, "Schrittweise Umschichtung"], [policy.months - policy.reductionMonths, "Schlussphase"]] as const
+        : [[policy.months, "Schrittweise Umschichtung"]] as const;
+  const payoutIndex = monthIndex(payout), first = monthIndex(start);
+  const clipped = new Map(labels.map(([offset, label]) => [Math.max(0, payoutIndex - offset - first), label]));
+  return [...clipped].map(([offset, label]) => ({ from: shiftMonth(start, offset), label }));
 }
 
 export function lossBps(text: string) {
@@ -51,7 +64,7 @@ export function projectStress(args: { plan: CustomerPlan; caseId: string; terms:
       const request: CurveRequest = { id: "A4.2", scenarioVersion: STRESS_EVIDENCE.version, returnEvidence: STRESS_EVIDENCE,
         valueBasis: terms.valueBasis, perspective, contractId: null,
         model: { mode: "SCENARIO_PORTFOLIO", profile, product, returns, stress } };
-      return { ...calculateStressPair(inputs, request, reservation, null), product };
+      return { ...calculateStressPair(inputs, request, reservation, null), product, policy: profile.policy };
     };
     const main = run(args.scenario);
     if (main.base.status === "O") return main.base;
@@ -73,7 +86,8 @@ export function projectStress(args: { plan: CustomerPlan; caseId: string; terms:
     const opening = reservation ? outputCents(deflatorFor(reservation)(euros(inputs.openingCents), dates.valuationStart), "opening")
       : inputs.openingCents;
     return { status: "computed" as const, base: base.value, stressed: stressed.value, month, stress, fundingIssue, opening,
-      compare, costBps: productTerms?.costBps ?? null, guarantee: rate === null ? null : { rate, cents: guaranteeCents },
+      compare, phases: stressPhases(main.policy, dates.valuationStart, dates.payoutStart!.month),
+      costBps: productTerms?.costBps ?? null, guarantee: rate === null ? null : { rate, cents: guaranteeCents },
       payout: dates.payoutStart!.month, endDifferenceCents: main.endDifferenceCents };
   } catch (error) {
     return modelIssue(error);

@@ -63,7 +63,7 @@ export function projectCapitalDevelopment(plan: CustomerPlan, caseId: string, te
       return { rate: rate + offset, points: curve.status === "computed" ? annualCapital(curve.value) : null };
     }) : [];
     const without = terms.compareWithout && !ownIssue ? evaluate(rate, "OHNE_ZULAGEN") : null;
-    return { status: "computed" as const, rate, issue, points: annualCapital(primary.value), scenarios,
+    return { status: "computed" as const, rate, issue, points: annualCapital(primary.value), monthly: primary.value.rows, scenarios,
       without: without?.status === "computed" ? annualCapital(without.value) : null, price: reservation,
       otherValue: oppositeEndValue(terms, now, (basis, priceBasis) => evaluate(rate, perspective, basis, priceBasis)) };
   } catch (error) {

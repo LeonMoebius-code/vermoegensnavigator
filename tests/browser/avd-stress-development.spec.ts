@@ -5,6 +5,12 @@ import { evidenceB, fundingFile, personYear } from "./avd-r88-fixtures";
 
 const money = (value: number) => value.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
 const field = retirementInput;
+const products = (page: Page) => page.getByRole("combobox", { name: "Produkt im Stresstest", exact: true });
+const selectProduct = async (page: Page, id: string) => {
+  const mode = retirementButton(page, "Produktszenario");
+  if (await mode.getAttribute("aria-pressed") !== "true") await mode.click();
+  await products(page).selectOption(id);
+};
 const concepts = (page: Page) => page.getByRole("combobox", { name: "Anlagekonzept im Stresstest", exact: true });
 const metric = (page: Page, name: string) => page.getByTestId(`stress-${name}`);
 const openStress = (page: Page) => retirementButton(page, "Dynamischer Stresstest").click();
@@ -31,23 +37,23 @@ test("A4.2 S08/S18/S24/S27: starts without a product, matches A4.1 and invalidat
   await expect(page.getByTestId("capital-end")).toHaveText(money(107848.98));
   await openStress(page);
   await expect(field(page, "Crashmonat")).toHaveValue("2027-06");
-  await expect(metric(page, "end-base")).toHaveText(money(107848.98));
-  await expect(metric(page, "end-impact")).toHaveText(money(65135.57));
-  await expect(metric(page, "before")).toHaveText(money(103717.32));
-  await expect(metric(page, "loss")).toHaveText(money(-41486.93));
-  await expect(metric(page, "after")).toHaveText(money(62230.39));
+  await expect(metric(page, "end-base")).toHaveAttribute("data-cents", String(Math.round((107848.98) * 100)));
+  await expect(metric(page, "end-impact")).toHaveAttribute("data-cents", String(Math.round((65135.57) * 100)));
+  await expect(metric(page, "before")).toHaveAttribute("data-cents", String(Math.round((103717.32) * 100)));
+  await expect(metric(page, "loss")).toHaveAttribute("data-cents", String(Math.round((-41486.93) * 100)));
+  await expect(metric(page, "after")).toHaveAttribute("data-cents", String(Math.round((62230.39) * 100)));
   await expect(metric(page, "equity-before")).toHaveText("100 %");
   await retirementButton(page, "Kaufkraft").click();
-  await expect(metric(page, "end-base")).toHaveText(money(107848.98 / 1.02));
+  await expect(metric(page, "end-base")).toHaveAttribute("data-cents", String(Math.round((107848.98 / 1.02) * 100)));
   await expect(metric(page, "equity-before")).toHaveText("100 %");
   await field(page, "Aktienmarktverlust in %").fill("-101");
   await expect(metric(page, "end-impact")).toHaveCount(0);
   await field(page, "Aktienmarktverlust in %").fill("0");
-  await expect(metric(page, "end-difference")).toHaveText(money(0));
+  await expect(metric(page, "end-difference")).toHaveAttribute("data-cents", String(Math.round((0) * 100)));
   await field(page, "Crashmonat").fill("2028-01");
   await expect(metric(page, "end-impact")).toHaveCount(0);
   await retirementButton(page, "Standardmonat einsetzen").click();
-  await expect(metric(page, "end-difference")).toHaveText(money(0));
+  await expect(metric(page, "end-difference")).toHaveAttribute("data-cents", String(Math.round((0) * 100)));
 });
 
 test("A4.2 S25/S26: removed A3 products and changed contribution or funding refresh both paths", async ({ page }) => {
@@ -57,7 +63,7 @@ test("A4.2 S25/S26: removed A3 products and changed contribution or funding refr
   for (const id of ["basis", "pro", "ruv-standard"]) await page.getByTestId(`product-${id}`).getByRole("checkbox").check();
   await enterStep(page, "A4");
   await openStress(page);
-  await concepts(page).selectOption("basis");
+  await selectProduct(page, "basis");
   await expect(metric(page, "end-base")).not.toHaveText("Offen");
   await enterStep(page, "A3");
   for (const id of ["basis", "pro", "ruv-standard"]) await page.getByTestId(`product-${id}`).getByRole("checkbox").uncheck();
@@ -82,9 +88,9 @@ test("A4.2 S25/S26: removed A3 products and changed contribution or funding refr
 test("A4.2: six public profiles, explicit assumptions and separate guarantee", async ({ page }) => {
   await enter(page, false, "2035-12");
   await openStress(page);
-  const model = concepts(page);
+  const model = products(page);
   for (const id of ["basis", "pro", "garantie", "ruv-standard", "ruv-individuell", "ruv-garantie-80"]) {
-    await model.selectOption(id);
+    await selectProduct(page, id);
     if (id === "garantie") {
       await expect(metric(page, "end-base")).toHaveCount(0);
       await page.getByRole("combobox", { name: "Modellvariante", exact: true }).selectOption("40");
@@ -189,7 +195,7 @@ test("A4.2 HOLD-01: an imported February 2031 special payment survives only in w
   await figure.getByText("Wertetabelle · Kapital mit und ohne Crash", { exact: true }).click();
   await expect(jan.getByRole("cell")).toHaveText([money(1000), money(1000)]);
   await expect(feb.getByRole("cell")).toHaveText([money(1700), money(1300)]);
-  await expect(metric(page, "after")).toHaveText(money(600));
+  await expect(metric(page, "after")).toHaveAttribute("data-cents", String(Math.round((600) * 100)));
   await expect(figure.getByRole("row", { name: /^12\/2034 / }).getByRole("cell")).toHaveText([money(1700), money(1300)]);
 
   await month.fill("2031-01");
@@ -202,4 +208,204 @@ test("A4.2 HOLD-01: an imported February 2031 special payment survives only in w
   await month.fill("2031-02");
   await figure.getByText("Wertetabelle · Kapital mit und ohne Crash", { exact: true }).click();
   await expect(feb.getByRole("cell")).toHaveText([money(1700), money(1300)]);
+});
+
+test("A4.2 POLISH: dragging anywhere inside the plot updates the running model before release", async ({ page }) => {
+  await enter(page, false, "2040-12");
+  await openStress(page);
+  await concepts(page).selectOption("lifecycle");
+  await field(page, "Ohne Ablaufmanagement vergleichen").check();
+  const capital = page.getByRole("figure", { name: "Kapital mit und ohne Crash", exact: true });
+  const shares = page.getByRole("figure", { name: "Tatsächliche Aktienquote am Monatsende", exact: true });
+  const compare = page.getByRole("table", { name: "Ablaufmanagement im Vergleich" });
+  const svg = capital.locator("svg");
+  const crashDate = field(page, "Crashmonat");
+  await svg.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
+  const plot = (await svg.boundingBox())!;
+  const y = plot.y + plot.height / 2;
+  const start = await crashDate.inputValue();
+  const originalReference = await metric(page, "end-base").getAttribute("data-cents");
+  const initialLoss = await metric(page, "loss").getAttribute("data-cents");
+  const initialCompare = await compare.textContent();
+  await page.mouse.move(plot.x + plot.width * .32, y);
+  await expect(crashDate).toHaveValue(start);
+  await expect(capital.locator(".avd-chart-tooltip")).toBeVisible();
+  await expect(shares.locator(".avd-chart-tooltip")).toBeVisible();
+  await page.mouse.down();
+  const visited = new Set<string>();
+  for (const fraction of [.32, .56, .88]) {
+    const previous = await crashDate.inputValue();
+    if (fraction !== .32) {
+      await page.mouse.move(plot.x + plot.width * fraction, y);
+      await expect(crashDate).not.toHaveValue(previous);
+    }
+    await expect(svg).toHaveAttribute("data-dragging", "true");
+    const month = await crashDate.inputValue();
+    const label = month.slice(5) + "/" + month.slice(0, 4);
+    visited.add(month);
+    await expect(crashDate).not.toHaveValue(start);
+    await expect(capital.locator(".avd-chart-event-label")).toContainText(label);
+    await expect(shares.locator(".avd-chart-axis-label")).toContainText((await metric(page, "equity-before").textContent())!);
+    expect(await capital.locator(".avd-event").getAttribute("x1")).toBe(await shares.locator(".avd-event").getAttribute("x1"));
+    await expect(metric(page, "end-base")).toHaveAttribute("data-cents", originalReference!);
+    await expect(metric(page, "loss")).not.toHaveAttribute("data-cents", initialLoss!);
+    await expect(compare).not.toHaveText(initialCompare!);
+    await expect(capital.locator(".avd-chart-tooltip")).toHaveCount(0);
+    await expect(shares.locator(".avd-chart-tooltip")).toHaveCount(0);
+  }
+  expect(visited.size).toBe(3);
+  await page.mouse.move(plot.x + plot.width + 15, y);
+  await expect(crashDate).toHaveValue("2040-12");
+  await page.mouse.up();
+  await expect(svg).not.toHaveAttribute("data-dragging", "true");
+  await page.mouse.move(plot.x + plot.width * .7, y);
+  await expect(capital.locator(".avd-chart-tooltip")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(shares.locator(".avd-chart-tooltip")).toHaveCount(0);
+  await page.mouse.down();
+  await svg.dispatchEvent("pointercancel", { pointerId: 1, pointerType: "mouse", isPrimary: true });
+  await expect(svg).not.toHaveAttribute("data-dragging", "true");
+  const cancelled = await crashDate.inputValue();
+  await page.mouse.move(plot.x + plot.width * .44, y);
+  await expect(crashDate).toHaveValue(cancelled);
+  await page.mouse.up();
+  await page.mouse.click(plot.x + plot.width * .49, y);
+  await expect(crashDate).not.toHaveValue(cancelled);
+});
+
+test("A4.2 POLISH: shared exploration and readable geometry at tablet and phone widths", async ({ page }) => {
+  await enter(page, true, "2040-12");
+  await openStress(page);
+  await concepts(page).selectOption("lifecycle");
+  await field(page, "Ohne Ablaufmanagement vergleichen").check();
+  await retirementButton(page, "Kaufkraft").click();
+  const study = page.locator(".avd-stress-development");
+  const main = study.getByRole("figure", { name: "Kapital mit und ohne Crash", exact: true });
+  const range = study.getByRole("slider", { name: /Monatswerte erkunden/ });
+  await expect(range).toHaveCount(1);
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 390, height: 844 }, { width: 320, height: 760 }]) {
+    await page.setViewportSize(viewport);
+    const toggle = field(page, "Ohne Ablaufmanagement vergleichen");
+    const boxes = await toggle.evaluate(element => {
+      const label = element.closest("label")!;
+      return { input: element.getBoundingClientRect().width, text: label.querySelector("span")!.getBoundingClientRect().width };
+    });
+    expect(boxes.input).toBeLessThan(30);
+    expect(boxes.text).toBeGreaterThan(105);
+    expect(await study.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    for (const go of ["Home", "End", "PageDown"]) {
+      await range.press(go);
+      await expect(study.locator(".avd-chart-tooltip")).toHaveCount(2);
+      for (const tooltip of await study.locator(".avd-chart-tooltip").all()) {
+        const geometry = await tooltip.evaluate(element => {
+          const outer = element.parentElement!.getBoundingClientRect(), box = element.getBoundingClientRect();
+          return { width: box.width, height: box.height, left: box.left - outer.left, right: outer.right - box.right,
+            overflow: element.scrollWidth - element.clientWidth };
+        });
+        expect(geometry.width).toBeGreaterThan(150);
+        expect(geometry.height).toBeLessThan(92);
+        expect(geometry.left).toBeGreaterThanOrEqual(-1);
+        expect(geometry.right).toBeGreaterThanOrEqual(-1);
+        expect(geometry.overflow).toBeLessThanOrEqual(1);
+      }
+    }
+    await expect(main.locator(".avd-chart-tooltip strong")).toContainText(/\d{2}\/\d{4}/);
+    await expect(range).toHaveAttribute("aria-valuetext", /Aktienquote am Monatsende/);
+    await range.press("Escape");
+    await expect(study.locator(".avd-chart-tooltip")).toHaveCount(0);
+  }
+});
+
+test("A4.2 POLISH: pending scenario assumptions, fair references, and separate hybrid pools", async ({ page }) => {
+  await enter(page, false, "2045-12");
+  await openStress(page);
+  await retirementButton(page, "Produktszenario").click();
+  await expect(products(page)).toHaveValue("product-open");
+  await expect(metric(page, "end-base")).toHaveCount(0);
+  await selectProduct(page, "pro");
+  const variant = page.getByRole("combobox", { name: "Modellvariante", exact: true });
+  await variant.selectOption("free");
+  await expect(metric(page, "end-base")).toHaveCount(0);
+  const assumption = field(page, "Angenommene Aktienquote während Stabilisierung in %");
+  await expect(assumption).toHaveValue("");
+  await assumption.fill("50");
+  await field(page, "Ohne Stabilisierung vergleichen").check();
+  const pro = page.getByRole("table", { name: "Stabilisierung im Vergleich" });
+  await expect(pro.getByRole("columnheader", { name: "Kapital ohne Crash" })).toBeVisible();
+  await expect(pro.getByRole("rowheader", { name: "Ohne · durchgehend 100 % Aktien" })).toBeVisible();
+  await expect(pro.getByRole("cell", { name: "Offen" })).toHaveCount(0);
+  await expect(page.getByLabel("Garantie am Stichtag")).toHaveCount(0);
+  await selectProduct(page, "ruv-garantie-80");
+  await variant.selectOption("60");
+  await expect(page.getByText("Fondsanlage mit Crash", { exact: true })).not.toBeVisible();
+  await page.getByText("Sicherungsvermögen und Fondsanlage bei Auszahlbeginn", { exact: true }).click();
+  for (const name of ["Fondsanlage mit Crash", "Sicherungsvermögen mit Crash"]) {
+    const value = page.getByText(name, { exact: true }).locator("..").locator("dd");
+    await expect(value).toHaveText(/\d.*€/);
+  }
+  const label = page.getByRole("figure", { name: "Tatsächliche Aktienquote am Monatsende", exact: true });
+  await expect(label.locator(".avd-stress-equity-point")).toBeVisible();
+  expect(Number(await label.locator(".avd-stress-equity-point").getAttribute("data-value"))).toBeLessThan(20);
+  await variant.selectOption("free");
+  await field(page, "Aktien in %").fill("100");
+  await expect(metric(page, "end-base")).toHaveCount(0);
+  await expect(page.getByText("Die gewählten Anlageklassen müssen zusammen 100 % ergeben.")).toBeVisible();
+  await field(page, "Anleihen in %").fill("0");
+  await expect(metric(page, "end-base")).toBeVisible();
+  await retirementButton(page, "Allgemeiner Stresstest").click();
+  await expect(concepts(page)).toHaveValue("equity");
+  await expect(page.getByLabel("Garantie am Stichtag")).toHaveCount(0);
+});
+
+test("A4.2 POLISH Q06: annual A4.1 checkpoints equal the published stress reference across both price bases", async ({ page }) => {
+  await enter(page, true, "2029-12");
+  await retirementButton(page, "+ Einmalzahlung ergänzen").click();
+  await field(page, "Einmalzahlung in Euro").fill("700");
+  await field(page, "Monat der Einmalzahlung").fill("2028-07");
+  for (const [mode, netReturn] of [["Nominal", "6"], ["Kaufkraft", "0"]]) {
+    await retirementButton(page, mode).click();
+    await field(page, "Nettomodellrendite in %").fill(netReturn);
+    const opening = await page.getByTestId("capital-opening").textContent();
+    const plot = page.getByRole("figure", { name: "Kapitalverlauf", exact: true });
+    const slider = plot.getByRole("slider", { name: /Jahreswerte erkunden/ });
+    await slider.press("Home");
+    const values: string[] = [];
+    for (const month of ["2027", "2028", "2029"]) {
+      await slider.press("ArrowRight");
+      await expect(plot.locator(".avd-chart-tooltip strong")).toContainText(month);
+      values.push((await plot.locator(".avd-chart-tooltip .avd-chart-primary b").textContent())!);
+    }
+    await openStress(page);
+    const stress = page.getByRole("figure", { name: "Kapital mit und ohne Crash", exact: true });
+    await field(page, "Aktienmarktverlust in %").fill("0");
+    await expect(stress.locator(".avd-stress-gap")).toHaveCount(0);
+    await expect(stress.locator(".avd-stress-shared-path")).toBeVisible();
+    await expect(page.locator(".avd-stress-period")).toContainText(opening!);
+    await stress.getByText("Wertetabelle · Kapital mit und ohne Crash", { exact: true }).click();
+    for (const [i, value] of values.entries()) {
+      await expect(stress.getByRole("row", { name: new RegExp(`^12/${2027 + i} `) }).getByRole("cell")).toHaveText([value, value]);
+    }
+    await retirementButton(page, "Sparplan in A4.1 bearbeiten").click();
+  }
+});
+
+test("A4.2 POLISH: short windows deduplicate shortcuts and a zero balance has no exposure point", async ({ page }) => {
+  await enter(page, false, "2027-01");
+  await field(page, "Anfangsbestand in Euro").fill("0");
+  await field(page, "Monatsrate in Euro").fill("0");
+  await openStress(page);
+  await expect(field(page, "Crashmonat")).toHaveValue("2027-01");
+  const presets = page.getByRole("group", { name: "Crashzeitpunkt schnell wählen" });
+  await expect(presets).toHaveCount(0);
+  await expect(page.locator(".avd-stress-equity-point")).toHaveCount(0);
+  await expect(metric(page, "equity-before")).toHaveText("Offen");
+  await expect(metric(page, "end-difference").locator("..").locator("small")).toHaveCount(0);
+  await field(page, "Angenommener Auszahlbeginn").fill("2032-01");
+  await expect(presets.getByRole("button")).toHaveCount(2);
+  await presets.getByRole("button", { name: "Kurz vor Auszahlung" }).click();
+  await expect(field(page, "Crashmonat")).toHaveValue("2031-12");
+  await field(page, "Angenommener Auszahlbeginn").fill("2029-01");
+  await expect(metric(page, "end-base")).toHaveCount(0);
+  await retirementButton(page, "Standardmonat einsetzen").click();
+  await expect(metric(page, "end-base")).toBeVisible();
 });

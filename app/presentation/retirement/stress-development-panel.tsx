@@ -1,5 +1,5 @@
-import { useId, useMemo, useState, type Ref } from "react";
-import { monthIndex } from "../../domain/retirement/premium-calendar";
+import { useId, useMemo, useState, type ReactNode, type Ref } from "react";
+import { monthIndex, shiftMonth } from "../../domain/retirement/premium-calendar";
 import { COMFORT_60, COMFORT_100, PRODUCT_IDS, PRODUCT_RETURNS, publicScenarioProduct, withoutLifecycle, type StressProfile } from "../../domain/retirement/stress-profiles";
 import type { CapitalTerms } from "./capital-development";
 import type { CustomerPlan } from "./customer-plan-adapter";
@@ -7,7 +7,7 @@ import { chartMoney, monthLabel, PremiumChart } from "./premium-chart";
 import { ownPaymentIssueText, type BoundFundingEvidence, type SelectedFunding, type timedPaymentBasis } from "./premium-plan-adapter";
 import { lossBps, projectStress, stressCalendar } from "./stress-development";
 
-type Model = StressProfile["kind"];
+type Model = StressProfile["kind"] | "product-open";
 type Variant = "default" | "free" | "100" | "60" | "20" | "40";
 type Mix = typeof COMFORT_100;
 export interface StressSettings {
@@ -37,22 +37,28 @@ const neutral = [
   ["equity", "100 % Aktien"], ["balanced", "60 % Aktien / 40 % defensiv"],
   ["lifecycle", "Ablaufmanagement"], ["custom", "Freie Aktienquote"],
 ] as const;
-const stressColor = "#a42d48", baseColor = "#073566";
+const stressColor = "#126b83", baseColor = "#376284";
+const wholeEuro = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const pct = new Intl.NumberFormat("de-DE", { style: "percent", maximumFractionDigits: 2 });
 const rate = (value: number | null) => value === null ? "Offen" : pct.format(value / 100);
+const readRate = (text: string) => {
+  const clean = text.trim().replace(",", ".");
+  return clean && Number.isFinite(Number(clean)) ? rate(Number(clean)) : "Offen";
+};
 const money = (value: number | null | undefined) => value == null ? "Offen" : chartMoney(value || 0);
 const formatMonth = (month: string | null | undefined) => month ? monthLabel(month) : "Offen";
 
 function chosenScenario(s: StressSettings): StressProfile | null {
   const { model, variant, equity, from, to, years, phase2, phase3, fund, secured } = s;
   switch (model) {
+    case "product-open": return null;
     case "equity": case "balanced": return { kind: model };
     case "custom": return { kind: model, equity };
     case "lifecycle": return { kind: model, from, to, years };
     case "basis": return variant === "100" ? { kind: model, before: 100, phase2: 100, phase3: 100 }
       : variant === "free" ? { kind: model, before: equity, phase2, phase3 } : { kind: model, before: equity };
-    case "pro": return variant === "free" ? { kind: model, stabilizedEquity: equity } : { kind: model };
-    case "garantie": return variant === "default" ? null : { kind: model, equity: variant === "free" ? equity : Number(variant) };
+    case "pro": return variant === "free" ? Number.isFinite(equity) ? { kind: model, stabilizedEquity: equity } : null : { kind: model };
+    case "garantie": return variant === "default" || variant === "free" && !Number.isFinite(equity) ? null : { kind: model, equity: variant === "free" ? equity : Number(variant) };
     case "ruv-standard": return { kind: model, equity, caps: variant === "default" };
     case "ruv-individuell": return { kind: model, weights: variant === "free" ? fund : variant === "60" ? COMFORT_60 : COMFORT_100 };
     case "ruv-garantie-80": return { kind: model, weights: variant === "free" ? fund : variant === "60" ? COMFORT_60 : COMFORT_100, securedOpening: secured };
@@ -60,7 +66,7 @@ function chosenScenario(s: StressSettings): StressProfile | null {
 }
 
 const productOptions: Partial<Record<Model, readonly (readonly [Variant, string])[]>> = {
-  basis: [["default", "Standard-Lifecycle"], ["100", "Durchgehend 100 % Aktien"], ["free", "Eigene Quoten nach Phase"]],
+  basis: [["default", "Standard-Ablaufmanagement"], ["100", "Durchgehend 100 % Aktien"], ["free", "Eigene Quoten nach Phase"]],
   pro: [["default", "Ohne Stabilisierung · 100 % Aktien"], ["free", "Stabilisierung als Szenario"]],
   garantie: [["default", "Bitte Szenarioprofil wählen"], ["20", "20 % Aktien als Szenario"], ["40", "40 % Aktien als Szenario"],
     ["60", "60 % Aktien als Szenario"], ["free", "Eigene Aktienquote als Szenario"]],
@@ -105,12 +111,14 @@ function stressIssue(reason: string) {
   return "Kapitalverlauf offen. Bitte Zahlungsplan und Modellannahmen prüfen.";
 }
 
-function StressResults({ result, savingsEnd, moveCrash, birthYear, birthMonth }: { result: Projection; savingsEnd: string | null;
-  moveCrash: (month: string) => void; birthYear: string; birthMonth: string }) {
+function StressResults({ result, savingsEnd, scenario, moveCrash, birthYear, birthMonth }: {
+  result: Projection; savingsEnd: string | null; scenario: StressProfile;
+  moveCrash: (month: string) => void; birthYear: string; birthMonth: string;
+}) {
   const { base, stressed, month, stress, compare, payout, endDifferenceCents } = result;
   const [selected, inspect] = useState<number | null>(null);
-  const event = eventAt(stressed, month);
-  const eventIssue = stressed.rows.find(row => row.month === month)?.balance;
+  const eventRow = stressed.rows.find(row => row.month === month);
+  const event = eventRow?.portfolio?.event;
   const months = base.rows.map(row => row.month);
   const age = (value: string) => {
     if (!/^\d{4}$/.test(birthYear) || !birthMonth && !value.endsWith("-12")) return null;
@@ -120,61 +128,146 @@ function StressResults({ result, savingsEnd, moveCrash, birthYear, birthMonth }:
   const displayEnd = (curve: Curve) => curve.end.status === "computed" ? curve.end.cents : null;
   const amount = (curve: Curve) => curve.rows.map(row => row.balance.status === "computed" ? row.balance.cents : null);
   const equity = (curve: Curve) => curve.rows.map(row => row.portfolio?.equityShare ?? null);
+  const baseEquity = equity(base), stressedEquity = equity(stressed);
   const altCurve = compare?.stress.status === "computed" ? compare.stress.value : null;
+  const altBase = compare?.base.status === "computed" ? compare.base.value : null;
   const altEvent = altCurve && eventAt(altCurve, month);
   const eventAge = age(month);
+  const referenceEnd = displayEnd(base), stressEnd = displayEnd(stressed);
+  const altReferenceEnd = altBase ? displayEnd(altBase) : null, altStressEnd = altCurve ? displayEnd(altCurve) : null;
+  const difference = (value: number | null, reference: number | null) => value === null || reference === null ? null : value - reference;
+  const endChange = endDifferenceCents === null ? null : -endDifferenceCents;
+  const endRate = referenceEnd && endChange !== null ? endChange / referenceEnd * 100 : null;
+  const pools = stressed.rows.at(-1)?.portfolio?.fundPools;
+  const beforeShare = event?.beforeEquity ?? null;
+  const lossShare = event?.lossShare ?? null;
+  const afterStockShare = beforeShare === null || lossShare === null ? null : Math.max(0, beforeShare - lossShare);
+  const comparator = comparisonNames(scenario);
+  const shortQuota = scenario.kind === "equity" || scenario.kind === "balanced" || scenario.kind === "custom" ||
+    scenario.kind === "garantie" || (scenario.kind === "pro" && scenario.stabilizedEquity === undefined);
+
   return <div className="avd-stress-results">
-    <dl className="avd-stress-kpis" aria-label="Kapital bei Auszahlbeginn">
-      <div><dt>Ohne Crash</dt><dd data-testid="stress-end-base">{money(displayEnd(base))}</dd></div>
-      <div><dt>Mit Crash</dt><dd data-testid="stress-end-impact">{money(displayEnd(stressed))}</dd></div>
-      <div><dt>Kapitaldifferenz</dt><dd data-testid="stress-end-difference">{money(endDifferenceCents === null ? null : -endDifferenceCents)}</dd></div>
+    <dl className="avd-stress-kpis avd-stress-end" aria-label="Kapital bei Auszahlbeginn">
+      <Metric label="Mit Crash" metric="end-impact" cents={stressEnd} />
+      <Metric label="Ohne Crash" metric="end-base" cents={referenceEnd} />
+      <Metric label="Kapitaldifferenz" metric="end-difference" cents={endChange}>
+        {endRate !== null && <small>{rate(endRate)}</small>}
+      </Metric>
     </dl>
-    <p className="avd-note">Modellkapital vor Auszahlung {formatMonth(payout)}
+    <p className="avd-note avd-stress-period">Modellkapital vor Auszahlung {formatMonth(payout)}
       {savingsEnd ? ` · Letzter Sparmonat ${formatMonth(savingsEnd)}` : " · Bestandsprojektion"}
       {result.opening ? ` · Anfangsbestand ${money(result.opening)}` : ""}</p>
     <section className="avd-stress-impact" aria-label="Unmittelbare Wirkung">
-      <div className="avd-stress-kicker">Wirkung im {formatMonth(month)}{eventAge !== null && ` · ${eventAge} Jahre`}</div>
+      <h2>Wirkung im {formatMonth(month)}{eventAge !== null && <small> · {eventAge} Jahre</small>}</h2>
       <dl className="avd-effect-chain" aria-label="Wirkungskette des Stressereignisses">
-        <div><dt>Aktienmarkt</dt><dd>{rate(-stress.lossBps / 100)}</dd></div><span aria-hidden="true">×</span>
-        <div><dt>Tatsächliche Aktienquote</dt><dd data-testid="stress-equity-before">{rate(event?.beforeEquity ?? null)}</dd></div><span aria-hidden="true">=</span>
-        <div><dt>Verlust des Gesamtvermögens</dt><dd>{rate(event?.lossShare == null ? null : -event.lossShare)}</dd></div>
+        <div><dt>Aktienmarkt</dt><dd data-loss={stress.lossBps > 0}>{rate(-stress.lossBps / 100)}</dd></div><span aria-hidden="true">×</span>
+        <div><dt>Aktienquote vor Crash</dt><dd data-testid="stress-equity-before">{rate(beforeShare)}</dd></div><span aria-hidden="true">=</span>
+        <div><dt>Verlust des Gesamtvermögens</dt><dd data-loss={Boolean(lossShare)}>{rate(lossShare === null ? null : -lossShare)}</dd></div>
       </dl>
       <dl className="avd-stress-kpis avd-stress-cash">
-        <div><dt>Direkt vorher</dt><dd data-testid="stress-before">{money(event?.beforeCents)}</dd></div>
-        <div><dt>Sofortverlust</dt><dd data-testid="stress-loss">{money(event ? -event.lossCents : null)}</dd></div>
-        <div><dt>Direkt danach</dt><dd data-testid="stress-after">{money(event?.afterCents)}</dd></div>
+        <Metric label="Direkt vorher" metric="before" cents={event?.beforeCents} />
+        <Metric label="Sofortverlust" metric="loss" cents={event ? -event.lossCents : null} />
+        <Metric label="Direkt danach" metric="after" cents={event?.afterCents} />
       </dl>
-      <p className="avd-note">Aktienquote nach dem Crash {rate(event?.afterEquity ?? null)} · Monatsendbestand {money(balanceAt(stressed, month))} · Aktienquote am Monatsende {rate(stressed.rows.find(row => row.month === month)?.portfolio?.equityShare ?? null)}</p>
-      {eventIssue?.status === "O" && <p className="avd-open" role="status">{stressIssue(eventIssue.reason)}</p>}
+      {event && beforeShare !== null && afterStockShare !== null && lossShare !== null && <div className="avd-stress-allocation">
+        <div className="avd-stress-allocation-bar" aria-hidden="true">
+          <span data-part="stock" style={{ flexBasis: `${afterStockShare}%` }} />
+          <span data-part="rest" style={{ flexBasis: `${Math.max(0, 100 - beforeShare)}%` }} />
+          <span data-part="loss" style={{ flexBasis: `${lossShare}%` }} />
+        </div>
+        <p>Aufteilung gemessen am Vermögen vor dem Crash</p>
+        <ul aria-label="Vermögensaufteilung bezogen auf den Stand vor dem Crash">
+          <li data-part="stock">Verbleibende Aktien <b>{rate(afterStockShare)}</b></li>
+          <li data-part="rest">Andere Anlagen <b>{rate(Math.max(0, 100 - beforeShare))}</b></li>
+          {lossShare > 0 && <li data-part="loss">Verlust <b>{rate(lossShare)}</b></li>}
+        </ul>
+      </div>}
+      {eventRow?.balance.status === "O" && <p className="avd-open" role="status">{stressIssue(eventRow.balance.reason)}</p>}
     </section>
+    {result.guarantee && <aside className="avd-stress-guarantee" aria-label="Garantie am Stichtag">
+      <strong>Beitragsgarantie bei Auszahlbeginn {formatMonth(payout)}</strong>
+      <span>{pct.format(result.guarantee.rate)} der maßgeblichen Einzahlungen und Zulagen</span>
+      <b>{result.guarantee.cents === null ? "Betrag offen" : money(result.guarantee.cents)}</b>
+      <small>{result.guarantee.cents === null ? "Die Garantiebasis ist unvollständig. " : ""}
+        Die Stichtagsgarantie ist separat vom modellierten Marktwert ausgewiesen.</small>
+    </aside>}
+    {pools && <details className="avd-stress-pools">
+      <summary>Sicherungsvermögen und Fondsanlage bei Auszahlbeginn</summary>
+      <dl>
+        <div><dt>Sicherungsvermögen mit Crash</dt><dd>{money(pools.securedCents)}</dd></div>
+        <div><dt>Fondsanlage mit Crash</dt><dd>{money(pools.fundCents)}</dd></div>
+      </dl>
+      <p>Der Fondsbestand kann neben Aktien weitere Anlageklassen enthalten. Die Aktienquote zeigt den Aktienanteil am gesamten Vermögen.</p>
+    </details>}
     <div className="avd-linked-plots avd-stress-plots">
       <PremiumChart title="Kapital mit und ohne Crash" months={months} selected={selected} inspect={inspect}
-        monthly={{ axisLabel: stressed.price ? `Kaufkraft · Preise von ${monthLabel(stressed.price.referenceMonth)}` : "Kapital in Euro", age }}
-        eventMonth={month} moveEvent={moveCrash} series={[
+        monthly={{
+          axisLabel: stressed.price ? `Kaufkraft · Preise von ${monthLabel(stressed.price.referenceMonth)}` : "Kapital in Euro",
+          age, capitalComparison: true,
+          describeLinked: index => `. Aktienquote am Monatsende ohne Crash ${rate(baseEquity[index])}, mit Crash ${rate(stressedEquity[index])}`,
+        }} eventMonth={month} moveEvent={moveCrash} series={[
           { label: "Ohne Crash", color: baseColor, values: amount(base), dashed: true },
           { label: "Mit Crash", color: stressColor, values: amount(stressed), primary: true,
             jump: event ? { month, before: event.beforeCents, after: event.afterCents } : undefined },
         ]} />
       <PremiumChart title="Tatsächliche Aktienquote am Monatsende" months={months} selected={selected} inspect={inspect}
-        compact isPercent monthly={{ axisLabel: "Anteil am modellierten Vermögen", age }} eventMonth={month} series={[
-          { label: "Ohne Crash", color: baseColor, values: equity(base), dashed: true },
-          { label: "Mit Crash", color: stressColor, values: equity(stressed), primary: true },
+        compact={shortQuota} isPercent monthly={{
+          axisLabel: beforeShare === null ? "Aktienquote vor Crash offen · Linien zeigen Monatsendwerte"
+            : `${rate(beforeShare)} direkt vor dem Crash · Linien zeigen Monatsendwerte`,
+          age, secondary: true, eventValue: beforeShare, phases: result.phases,
+        }} eventMonth={month} series={[
+          { label: "Ohne Crash", color: baseColor, values: baseEquity, dashed: true },
+          { label: "Mit Crash", color: stressColor, values: stressedEquity, primary: true },
         ]} />
     </div>
-    {result.guarantee && <p className="avd-note avd-stress-guarantee"><strong>Beitragsgarantie bei Auszahlbeginn {formatMonth(payout)}</strong><br />
-      {pct.format(result.guarantee.rate)} der maßgeblichen Einzahlungen und Zulagen
-      {result.guarantee.cents === null ? " · Betrag offen, soweit die Garantiebasis unvollständig ist." : ` · modellhafte Bezugsgröße ${money(result.guarantee.cents)}.`}
-      {" "}Die vereinfachte Marktwertrechnung und der garantierte Betrag verwenden unterschiedliche Grundlagen.</p>}
-    {compare && <div className="avd-table-scroll"><table className="avd-stress-compare">
-      <caption>Ablaufmanagement im Vergleich</caption>
-      <thead><tr><th scope="col">Modell</th><th scope="col">Sofortverlust</th><th scope="col">Kapital mit Crash</th><th scope="col">Differenz zur eigenen Referenz</th></tr></thead>
-      <tbody><tr><th scope="row">Mit</th><td>{money(event ? -event.lossCents : null)}</td><td>{money(displayEnd(stressed))}</td>
-        <td>{money(endDifferenceCents === null ? null : -endDifferenceCents)}</td></tr>
-      <tr><th scope="row">Ohne</th><td>{money(altEvent ? -altEvent.lossCents : null)}</td>
-        <td>{money(altCurve ? displayEnd(altCurve) : null)}</td><td>{money(compare.endDifferenceCents === null ? null : -compare.endDifferenceCents)}</td></tr></tbody>
-    </table></div>}
+    <details className="avd-stress-month-end"><summary>Bestand und Aktienquote im Crashmonat</summary>
+      <dl>
+        <div><dt>Aktienquote sofort nach Crash</dt><dd>{rate(event?.afterEquity ?? null)}</dd></div>
+        <div><dt>Monatsendbestand</dt><dd>{money(balanceAt(stressed, month))}</dd></div>
+        <div><dt>Aktienquote am Monatsende</dt><dd>{rate(eventRow?.portfolio?.equityShare ?? null)}</dd></div>
+      </dl>
+    </details>
+    {compare && comparator && <section className="avd-stress-comparison" aria-label={comparator.title}>
+      <div className="avd-table-scroll" tabIndex={0} role="region" aria-label="Vergleichswerte">
+        <table className="avd-stress-compare">
+          <caption>{comparator.title}</caption>
+          <thead><tr><th scope="col">Strategie</th><th scope="col">Sofortverlust</th><th scope="col">Kapital ohne Crash</th>
+            <th scope="col">Kapital mit Crash</th><th scope="col">Differenz zur eigenen Referenz</th></tr></thead>
+          <tbody><tr><th scope="row">{comparator.main}</th><td>{money(event ? -event.lossCents : null)}</td>
+            <td>{money(referenceEnd)}</td><td>{money(stressEnd)}</td><td>{money(endChange)}</td></tr>
+          <tr><th scope="row">{comparator.alternate}</th><td>{money(altEvent ? -altEvent.lossCents : null)}</td>
+            <td>{money(altReferenceEnd)}</td><td>{money(altStressEnd)}</td>
+            <td>{money(compare.endDifferenceCents === null ? null : -compare.endDifferenceCents)}</td></tr></tbody>
+          <tfoot><tr><th scope="row">Kapitaldifferenz der Strategien (erste minus zweite)</th><td></td>
+            <td>{money(difference(referenceEnd, altReferenceEnd))}</td><td>{money(difference(stressEnd, altStressEnd))}</td><td></td></tr></tfoot>
+        </table>
+      </div>
+      <p className="avd-note">Eine geringere Aktienquote kann den Sofortverlust verringern. Die Endwerte mit und ohne Crash zeigen, wie sich die Strategien unter diesen Annahmen wirtschaftlich unterscheiden.</p>
+    </section>}
     {result.fundingIssue && <p className="avd-note" role="status">Die Förderung ist teilweise oder vollständig offen. Die Grafik enthält die bereits berechenbaren Zahlungen.</p>}
   </div>;
+}
+
+function Metric({ label, metric, cents, children }: { label: string; metric: string; cents?: number | null; children?: ReactNode }) {
+  return <div data-loss={cents != null && cents < 0}>
+    <dt>{label}</dt>
+    <dd><span data-testid={`stress-${metric}`} data-cents={cents ?? undefined}>{cents == null ? "Offen" : wholeEuro.format(cents / 100)}</span>
+      {children}</dd>
+  </div>;
+}
+
+function comparisonNames(scenario: StressProfile) {
+  switch (scenario.kind) {
+    case "lifecycle": return { title: "Ablaufmanagement im Vergleich", main: "Mit Ablaufmanagement",
+      alternate: `Ohne · konstante Zielquote ${rate(scenario.from)}` };
+    case "basis": return { title: "Ablaufmanagement im Vergleich", main: "Mit Basis-Sicherungsphasen",
+      alternate: `Ohne · ${rate(scenario.before)} Aktienquote der Zuflüsse` };
+    case "pro": return { title: "Stabilisierung im Vergleich", main: "Mit Szenario-Stabilisierung",
+      alternate: "Ohne · durchgehend 100 % Aktien" };
+    case "ruv-standard": return { title: "Ablaufmanagement im Vergleich", main: "Mit gestaffelten Obergrenzen",
+      alternate: `Ohne · konstante Zielquote ${rate(scenario.equity)}` };
+    default: return null;
+  }
 }
 
 export function StressDevelopmentPanel({ settings, change, terms, changeTerms, headingRef, basis, plan, caseId, selection, fundingEvidence,
@@ -188,6 +281,7 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
   const id = useId();
   const { model, variant } = settings;
   const modelOptions = productOptions[model];
+  const productMode = model === "product-open" || Boolean(modelOptions);
   const scenario = useMemo(() => chosenScenario(settings), [settings]);
   const calendar = useMemo(() => {
     if (!basis.timeline) return null;
@@ -208,47 +302,75 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
   const allowEquity = model === "custom" || model === "basis" && variant !== "100" || model === "ruv-standard"
     || (model === "pro" || model === "garantie") && variant === "free";
   const setVariant = (next: Variant) => change({ ...settings, variant: next, compare: false,
-    equity: model === "pro" || model === "garantie" ? 50 : settings.equity });
+    equity: (model === "pro" || model === "garantie") && next === "free" ? NaN : settings.equity });
+  const selectModel = (next: Model) => change({ ...settings, model: next, variant: "default",
+    equity: next === "custom" ? 60 : 100, compare: false });
+  const presets = calendar ? [
+    { label: "Früh", value: calendar.months[0] },
+    { label: "5 Jahre vorher", value: monthIndex(calendar.dates.payoutStart!.month) - monthIndex(calendar.months[0]) >= 60
+      ? shiftMonth(calendar.dates.payoutStart!.month, -60) : "" },
+    { label: "Kurz vor Auszahlung", value: calendar.months.at(-1)! },
+  ].filter((item, index, entries) => calendar.months.includes(item.value) && entries.findIndex(entry => entry.value === item.value) === index) : [];
   const numberControl = (key: "equity" | "from" | "to" | "years" | "phase2" | "phase3" | "secured", label: string,
     step = 1, min = 0, max = 100) => <label>{label}<input type="number" step={step} min={min} max={max}
       value={Number.isNaN(settings[key]) ? "" : settings[key]} onChange={event => update(key, event.target.valueAsNumber)} /></label>;
   const orderedProducts = [...products.filter(item => selectedProducts.includes(item.id)), ...products.filter(item => !selectedProducts.includes(item.id))];
   const failure = result?.status === "O" ? stressIssue(result.reason)
-    : !screenAllowed ? "Die Anzeige der Berechnung ist hier gesperrt." : !scenario ? "Bitte ein Szenarioprofil wählen."
+    : !screenAllowed ? "Die Anzeige der Berechnung ist hier gesperrt."
+      : model === "product-open" ? "Wählen Sie ein Produkt für den Stresstest."
+      : !scenario ? variant === "free" ? "Legen Sie die angenommene Aktienquote für dieses Szenario fest."
+        : "Wählen Sie eine Annahme für die Aktienquote."
       : basis.issue ?? (basis.payments.status === "invalid_input" ? basis.payments.message : "Bitte den Sparplan prüfen.");
+
+  const showCompare = scenario && withoutLifecycle(scenario);
+  const ownCents = result?.status === "computed" ? result.base.ownPaymentEvents.reduce((sum, item) => sum + item.cents, 0) : null;
+  const grantCents = result?.status === "computed" ? result.base.grantEvents.reduce((sum, item) => sum + item.cents, 0) : null;
+  const price = result?.status === "computed" ? result.base.price : null;
+  const costBps = result?.status === "computed" ? result.costBps : null;
 
   return <section className="panel avd-development avd-stress-development" aria-labelledby={id}>
     <header className="avd-development-header">
       <div><h1 ref={headingRef} id={id} tabIndex={-1}>Dynamischer Stresstest</h1>
-        <p>Was bedeutet ein Aktienmarktverlust für Ihr Altersvorsorgevermögen?</p></div>
+        <p>Wie wirkt ein Börsencrash auf Ihr Altersvorsorgevermögen?</p></div>
       <div className="avd-segment" role="group" aria-label="Wertbasis">
         <button type="button" aria-pressed={terms.valueBasis === "nominal"} onClick={() => changeTerms({ ...terms, valueBasis: "nominal" })}>Nominal</button>
         <button type="button" aria-pressed={terms.valueBasis === "real"} onClick={() => changeTerms({ ...terms, valueBasis: "real" })}>Kaufkraft</button>
       </div>
+      <a className="avd-stress-settings-link" href={`#${id}-settings`}>Stressannahmen bearbeiten</a>
     </header>
     <div className="avd-development-grid avd-stress-grid">
-      {result?.status === "computed" ? <StressResults key={result.base.rows[0].month + result.payout}
-        result={result} savingsEnd={basis.timeline?.contributions.kind === "regular" ? basis.timeline.contributions.last : null}
+      {result?.status === "computed" && scenario ? <StressResults key={`${model}/${variant}/${result.base.rows[0].month}/${result.payout}`}
+        result={result} scenario={scenario} savingsEnd={basis.timeline?.contributions.kind === "regular" ? basis.timeline.contributions.last : null}
         birthYear={plan.birthYear} birthMonth={birthMonth} moveCrash={value => update("crash", value)} />
         : <div className="avd-development-empty" role="status"><strong>Stresstest offen</strong><p>{failure}</p></div>}
-      <aside className="avd-development-controls avd-stress-settings" aria-label="Stresstest einstellen">
+      <aside id={`${id}-settings`} className="avd-development-controls avd-stress-settings" aria-label="Stresstest einstellen">
         <h2>Stressannahmen</h2>
-        <label>Anlagekonzept im Stresstest<select value={model} onChange={event => {
-          const next = event.target.value as Model;
-          change({ ...settings, model: next, variant: "default", equity: next === "custom" ? 60 : 100, compare: false });
-        }}>
-          <optgroup label="Produktneutral">{neutral.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
-          <optgroup label="Produktszenarien">{orderedProducts.map(item =>
-            <option key={item.id} value={item.id}>{item.name}{selectedProducts.includes(item.id) ? " · aus A3" : ""}</option>)}</optgroup>
-        </select></label>
+        <div className="avd-segment avd-stress-modes" role="group" aria-label="Art des Stresstests">
+          <button type="button" aria-pressed={!productMode} onClick={() => { if (productMode) selectModel("equity"); }}>Allgemeiner Stresstest</button>
+          <button type="button" aria-pressed={productMode} onClick={() => { if (!productMode) selectModel("product-open"); }}>Produktszenario</button>
+        </div>
+        {productMode ? <label>Produkt im Stresstest<select value={model} onChange={event => selectModel(event.target.value as Model)}>
+          <option value="product-open">Produkt wählen</option>
+          {orderedProducts.map(item =>
+            <option key={item.id} value={item.id}>{item.name}{selectedProducts.includes(item.id) ? " · aus A3" : ""}</option>)}
+        </select></label> : <label>Anlagekonzept im Stresstest<select value={model} onChange={event => selectModel(event.target.value as Model)}>
+          {neutral.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select></label>}
         {modelOptions && <label>Modellvariante<select value={variant} onChange={event => setVariant(event.target.value as Variant)}>
           {modelOptions.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
         </select></label>}
+        <div className="avd-stress-control-group">
         <label>Crashmonat<input value={month} type="month" min={calendar?.months[0]} max={calendar?.months.at(-1)}
           aria-invalid={Boolean(calendar && monthAt < 0)} onChange={event => update("crash", event.target.value)} /></label>
         {calendar && <input type="range" min={0} max={calendar.months.length - 1} value={Math.max(0, monthAt)}
           aria-label="Crashmonat einstellen" aria-valuetext={formatMonth(month)} onChange={event => monthSlider(event.target.value)} />}
         {monthAt < 0 && calendar && <button type="button" className="secondary" onClick={() => update("crash", null)}>Standardmonat einsetzen</button>}
+        {presets.length > 1 && <div className="avd-stress-presets" role="group" aria-label="Crashzeitpunkt schnell wählen">
+          {presets.map(item => <button key={item.value} type="button" className="secondary" aria-pressed={month === item.value}
+            title={monthLabel(item.value)} onClick={() => update("crash", item.value)}>{item.label}</button>)}
+        </div>}
+        </div>
+        <div className="avd-stress-control-group">
         <label>Aktienmarktverlust in %<input inputMode="decimal" value={settings.loss} aria-invalid={crashBps === null}
           onChange={event => update("loss", event.target.value)} /></label>
         <input type="range" min={0} max={100} value={crashBps === null ? 40 : crashBps / 100}
@@ -257,6 +379,7 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
         <div className="avd-stress-presets" role="group" aria-label="Verlustschnellwahl">{[20, 30, 40, 50].map(value =>
           <button type="button" className="secondary" key={value} aria-pressed={crashBps === value * 100}
             onClick={() => update("loss", String(-value))}>{rate(-value)}</button>)}</div>
+        </div>
         {allowEquity && numberControl("equity", model === "pro" ? "Angenommene Aktienquote während Stabilisierung in %" :
           model === "basis" ? "Aktienquote der Zuflüsse vor der Sicherungsphase in %" :
           model === "ruv-standard" && variant === "default" ? "Angenommene Anfangsquote Aktien in %" : "Aktienquote in %",
@@ -268,10 +391,11 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
           {numberControl("phase2", "Aktienquote zu Beginn der Sicherungsphase in %", 5)}
           {numberControl("phase3", "Aktienquote in den letzten zwei Jahren in %", 5)}
         </>}
-        {model === "lifecycle" && <>
+        {model === "lifecycle" && <details className="avd-development-extra">
+          <summary>Ablaufmanagement einstellen</summary>
           {numberControl("from", "Aktienquote zu Beginn in %")}{numberControl("to", "Aktienquote am Ende in %")}
           {numberControl("years", "Jahre vor der Auszahlung", 1, 1, 50)}
-        </>}
+        </details>}
         {variant === "free" && (model === "ruv-individuell" || model === "ruv-garantie-80") &&
           ["Aktien", "Anleihen", "Geldmarkt", "Rohstoffe"].map((label, index) =>
             <label key={label}>{label} in %<input type="number" min={0} max={100} step={1}
@@ -280,17 +404,31 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
                 fund[index] = event.target.valueAsNumber;
                 update("fund", fund);
               }} /></label>)}
-        {scenario && withoutLifecycle(scenario) && <label className="retirement-checkbox"><input type="checkbox" checked={settings.compare}
-          onChange={event => update("compare", event.target.checked)} />Ohne Ablaufmanagement vergleichen</label>}
+        {showCompare && <label className="retirement-checkbox avd-stress-comparison-toggle">
+          <input type="checkbox" checked={settings.compare} onChange={event => update("compare", event.target.checked)} />
+          <span>{model === "pro" ? "Ohne Stabilisierung vergleichen" : "Ohne Ablaufmanagement vergleichen"}</span>
+        </label>}
+        {model !== "product-open" && <div className="avd-stress-basis">
+          {modelOptions ? <>
+            <strong>Bruttomodellrendite · Kostenabzug</strong>
+            <p>Aktien {rate(PRODUCT_RETURNS.equity / 100)} · Anleihen {rate(PRODUCT_RETURNS.bond / 100)} p. a.
+              {costBps !== null && ` · Effektivkosten (Modellwert) ${rate(costBps / 100)} p. a.`}</p>
+          </> : <>
+            <strong>Nettomodellrendite · wie in A4.1</strong>
+            <p>Aktien {readRate(terms.netReturn)}{model !== "equity" && ` · defensiv ${readRate(settings.defensive)}`} p. a.</p>
+          </>}
+          {price && <p>Kaufkraft in Preisen von {formatMonth(price.referenceMonth)} · Inflation {readRate(terms.inflationText ?? String(terms.inflation / 100))} p. a.</p>}
+        </div>}
         <details className="avd-development-extra"><summary>Weitere Modellannahmen</summary>
-          {modelOptions ? <p>Bruttorenditen p. a. · Aktien {rate(PRODUCT_RETURNS.equity / 100)} · Anleihen {rate(PRODUCT_RETURNS.bond / 100)}
-            {(model === "ruv-individuell" || model === "ruv-garantie-80") && ` · Geldmarkt ${rate(PRODUCT_RETURNS.cash / 100)} · Rohstoffe ${rate(PRODUCT_RETURNS.commodity / 100)}`}
-            {model === "ruv-garantie-80" && ` · Sicherungsvermögen ${rate(PRODUCT_RETURNS.secured_assets / 100)}`}.
-            {result?.status === "computed" && result.costBps !== null && ` Effektivkosten-Arbeitswert ${rate(result.costBps / 100)} p. a.`}</p>
-          : <><label>Aktienrendite netto p. a. in %<input inputMode="decimal" value={terms.netReturn}
+          {modelOptions && <p>{modelNote(settings)}
+            {(model === "ruv-individuell" || model === "ruv-garantie-80") && ` Brutto p. a. für Geldmarkt ${rate(PRODUCT_RETURNS.cash / 100)} und Rohstoffe ${rate(PRODUCT_RETURNS.commodity / 100)}.`}
+            {model === "ruv-garantie-80" && ` Sicherungsvermögen ${rate(PRODUCT_RETURNS.secured_assets / 100)} brutto p. a.`}</p>}
+          {!productMode && <><label>Aktienrendite netto p. a. in %<input inputMode="decimal" value={terms.netReturn}
             onChange={event => changeTerms({ ...terms, netReturn: event.target.value })} /></label>
             {model !== "equity" && <label>Defensive Rendite netto p. a. in %<input inputMode="decimal" value={settings.defensive}
               onChange={event => update("defensive", event.target.value)} /></label>}</>}
+          {ownCents !== null && <p>Einzahlungen im Modellzeitraum {money(ownCents)} · darin keine Zulagen.
+            {grantCents !== null && ` Zulagen im Modell ${money(grantCents)}. Beträge nominal.`}</p>}
           {model === "ruv-garantie-80" && numberControl("secured", "Angenommener Sicherungsanteil im Anfangsbestand in %")}
           {terms.valueBasis === "real" && <label>Inflation p. a. in %<input inputMode="decimal"
             value={terms.inflationText ?? String(terms.inflation / 100).replace(".", ",")}
@@ -298,11 +436,12 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
         </details>
         <label>Angenommener Auszahlbeginn<input type="month" value={payout || calendar?.dates.payoutStart?.month || ""}
           onChange={event => setPayout(event.target.value)} /></label>
-        {!payout && <small>Der Monat nach dem Bewertungsende gilt als Modellannahme.</small>}
+        <small>{payout ? "Modelltermin unabhängig vom vertraglichen Auszahlbeginn."
+          : "Modellannahme: Monat nach dem Bewertungsende."}</small>
         <button type="button" className="avd-savings-link" onClick={editPlan}>Sparplan in A4.1 bearbeiten</button>
         {legacy && <button type="button" className="secondary" onClick={legacy}>Freigegebenes Tarifprofil öffnen</button>}
       </aside>
     </div>
-    <p className="avd-note">{modelNote(settings)} Der einmalige Schock wirkt auf Aktien. Danach gelten die gewählten Modellrenditen weiter.</p>
+    <p className="avd-note">Der einmalige Crash betrifft nur den Aktienanteil. Danach gelten die gewählten Modellrenditen weiter.</p>
   </section>;
 }
