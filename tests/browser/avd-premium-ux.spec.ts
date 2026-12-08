@@ -305,7 +305,7 @@ test("AVD A4: Szenario, exakte Rendite, negativer Kapitalaufbau, Wertbasis und T
   await enterStep(page, "A4");
   const figure = page.getByRole("figure", { name: "Kapitalverlauf", exact: true });
   const rate = retirementInput(page, "Nettomodellrendite in %");
-  const legend = figure.getByRole("listitem");
+  const legend = figure.getByRole("listitem").locator("span");
   await expect(legend).toHaveText(["Hauptszenario · 6 %"]);
   await page.getByRole("checkbox", { name: "Renditespanne von ±3 Prozentpunkten" }).check();
   await expect(legend).toHaveText(["Hauptszenario · 6 %", "3 %", "9 %"]);

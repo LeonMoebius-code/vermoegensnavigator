@@ -8,9 +8,10 @@ import { ownPaymentIssueText, type BoundFundingEvidence, type SelectedFunding, t
 import type { TimelineDraft } from "./premium-timeline";
 import { parseEuroCents } from "./direct-grant-adapter";
 import { chartMoney, monthLabel, PremiumChart, type ChartSeries } from "./premium-chart";
+import { monthIndex } from "../../domain/retirement/premium-calendar";
 
-const percent = (bps: number) => (bps / 100).toLocaleString("de-DE", { maximumFractionDigits: 2 }) + " %";
-const colors = { opening: "#525a94", own: "#206da5", grants: "#76499c", growth: "#00776d", loss: "#a22c45", balance: "#06366c" };
+const percent = (bps: number) => (bps / 100).toLocaleString("de-DE", { maximumFractionDigits: 2 }) + "\u00a0%";
+const colors = { opening: "#536580", own: "#1467a0", grants: "#884c82", growth: "#177365", loss: "#a42d48", balance: "#073566" };
 const money = (value: number | null) => value === null ? "Offen" : chartMoney(value);
 const issueText = (issue: string) => {
   if (issue.startsWith("OWN_") && issue.endsWith("_OPEN")) return ownPaymentIssueText(issue);
@@ -27,8 +28,8 @@ const issueText = (issue: string) => {
 
 type Projection = Extract<ReturnType<typeof projectCapitalDevelopment>, { status: "computed" }>;
 
-function CapitalPlot({ result }: { result: Projection }) {
-  const { points, scenarios, without, issue } = result;
+function CapitalPlot({ result, birthYear, birthMonth }: { result: Projection; birthYear: string; birthMonth: string }) {
+  const { points, scenarios, without, issue, price, otherValue } = result;
   const end = points.at(-1)!;
   const noGrant = without?.at(-1)?.balance ?? null;
   const advantage = noGrant === null || end.balance === null ? null : end.balance - noGrant;
@@ -39,32 +40,52 @@ function CapitalPlot({ result }: { result: Projection }) {
     { key: "growth", label: "Wertentwicklung", color: end.growth !== null && end.growth < 0 ? colors.loss : colors.growth },
   ] as const;
   const before = points.map(p => p.opening + p.own + p.grants);
+  const balance = points.map(p => p.balance);
   const series: ChartSeries[] = [
+    { label: `Hauptszenario · ${percent(result.rate)}`, color: colors.balance, values: balance, primary: true },
     { ...parts[0], values: points.map(p => p.opening), band: { from: points.map(() => 0), to: points.map(p => p.opening) } },
     { ...parts[1], values: points.map(p => p.own), band: { from: points.map(p => p.opening), to: points.map(p => p.opening + p.own) } },
     { ...parts[2], values: points.map(p => p.grants), band: { from: points.map(p => p.opening + p.own), to: before } },
-    { ...parts[3], color: colors.growth, values: points.map(p => p.growth),
-      band: { from: before, to: points.map((p, i) => p.balance === null ? null : Math.max(before[i], p.balance)) } },
-    { label: "Verlust", color: colors.loss, values: points.map(p => p.growth === null ? null : Math.min(0, p.growth)),
-      band: { from: before, to: points.map((p, i) => p.balance === null ? null : Math.min(before[i], p.balance)) }, detail: false },
-    { label: `Hauptszenario · ${percent(result.rate)}`, color: colors.balance, values: points.map(p => p.balance) },
-    ...scenarios.map((scenario, i) => ({ label: percent(scenario.rate), dashed: true,
-      color: i === 0 ? "#925322" : "#00776d", values: scenario.points.map(p => p.balance) })),
-    ...(without ? [{ label: "Ohne Zulagen", color: "#5c6373", dashed: true, values: without.map(p => p.balance) }] : []),
+    { ...parts[3], color: "#b8dfd3", values: points.map(p => p.growth), band: { from: before, to: balance, side: "positive" } },
+    { label: "Wertverlust", color: colors.loss, values: [], band: { from: before, to: balance, side: "negative" }, detail: false },
+    ...scenarios.map((scenario, i) => ({ label: percent(scenario.rate), dashed: true, dashPattern: i === 0 ? "4 3" : "10 4",
+      color: i === 0 ? "#935020" : "#08706e", values: scenario.points?.map(p => p.balance) ?? [] })),
+    ...(without ? [{ label: "Ohne Zulagen", color: "#536275", dashed: true, dashPattern: "2 4",
+      endTestId: "capital-without", values: without.map(p => p.balance) }] : []),
   ];
+  const ageAt = (month: string, opening: boolean) => {
+    if (!birthYear || !validBirthYear(birthYear, points[0].month)) return null;
+    const observed = monthIndex(month) - Number(opening);
+    const calendarMonth = observed % 12 + 1;
+    if (!birthMonth && calendarMonth !== 12) return null;
+    const age = Math.floor(observed / 12) - Number(birthYear) - Number(calendarMonth < Number(birthMonth));
+    return age >= 0 ? age : null;
+  };
+  const priceLabel = (basis: NonNullable<Projection["price"]>) =>
+    `In Preisen von ${monthLabel(basis.referenceMonth)} · ${percent(basis.inflation.bps)} Inflation p. a.`;
+  const hasLoss = points.some(p => p.growth !== null && p.growth < 0);
   return <div className="avd-development-results" data-testid="capital-development-results">
-    <div className="avd-development-headline" aria-live="polite">
-      <span>{issue ? "Berechenbares Kapital" : "Modelliertes Endkapital"} · {monthLabel(end.month)}</span>
-      <strong data-testid="capital-end">{money(end.balance)}</strong>
-      <small>{result.price ? `In Preisen von ${monthLabel(result.price.referenceMonth)}` : "Nominal"} · {percent(result.rate)} Rendite p. a.</small>
+    <div className="avd-development-valuation" aria-live="polite">
+      <div className="avd-development-headline">
+        <span>{issue ? "Berechenbares Kapital" : "Modelliertes Endkapital"} · {monthLabel(end.month)}</span>
+        <strong data-testid="capital-end">{money(end.balance)}</strong>
+        <small>{price ? priceLabel(price) : `Nominal · ${percent(result.rate)} Rendite p. a.`}</small>
+      </div>
+      <div className="avd-development-reference">
+        <span>{otherValue.basis === "real" ? "Heutige Kaufkraft" : "Nominalwert"}</span>
+        <strong data-testid="capital-other-basis">{money(otherValue.cents)}</strong>
+        {otherValue.price && <small>{priceLabel(otherValue.price)}</small>}
+      </div>
     </div>
-    <PremiumChart title="Kapitalverlauf" months={points.map(p => p.month)} series={series} annual />
+    <PremiumChart title="Kapitalverlauf" months={points.map(p => p.month)} series={series}
+      annual={{ axisLabel: price ? "Kapital in € · heutige Kaufkraft" : "Kapital in € · nominal", age: ageAt }} />
     <dl className="avd-development-parts">{parts.map(part => <div key={part.key} style={{ "--avd-part": part.color } as CSSProperties}>
       <dt>{part.label}</dt><dd data-testid={`capital-${part.key}`}>{money(end[part.key])}</dd>
+      {part.key === "growth" && hasLoss && <small className="avd-development-loss-key">Schraffur zeigt Wertverlust</small>}
     </div>)}</dl>
     {advantage !== null && <div className="avd-development-advantage">
-      <span>Ohne Zulagen <strong data-testid="capital-without">{money(noGrant)}</strong></span>
-      <span>{issue ? "Berechenbarer Kapitalvorteil" : "Kapitalvorteil"} inkl. Wertentwicklung <strong data-testid="capital-advantage">{money(advantage)}</strong></span>
+      <span>{issue ? "Berechenbarer Kapitalvorteil" : "Kapitalvorteil"} durch Zulagen inkl. Wertentwicklung</span>
+      <strong data-testid="capital-advantage">{money(advantage)}</strong>
     </div>}
     {issue && <p className="avd-open" role="status">{issueText(issue)}</p>}
   </div>;
@@ -107,7 +128,8 @@ export function CapitalDevelopmentPanel({ headingRef, plan, change, timing, chan
       </div>
     </header>
     <div className="avd-development-grid">
-      {result?.status === "computed" ? <CapitalPlot result={result} /> : <div className="avd-development-empty" role="status">
+      {result?.status === "computed" ? <CapitalPlot result={result} birthYear={plan.birthYear}
+        birthMonth={timing.birthMonthAssumed ? "" : timing.birthMonth} /> : <div className="avd-development-empty" role="status">
         <strong>Endkapital offen</strong>
         <p>{!screenAllowed ? "Die Anzeige der Berechnung ist hier gesperrt." : rate === null ? "Bitte eine Rendite von −10 bis 15 % mit höchstens zwei Nachkommastellen eingeben."
           : paymentIssue ? ownPaymentIssueText(paymentIssue) : error?.message ?? (problem ? issueText(problem) : "Bitte den Sparplan prüfen.")}</p>
