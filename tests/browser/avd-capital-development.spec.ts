@@ -91,6 +91,8 @@ test("A4.1 polish: keyboard reads loss, reconciles the year and dismisses select
   await expect(tooltip.getByText("Wertentwicklung", { exact: true }).locator("..").locator("b"))
     .toHaveText((await capital(page, "growth").textContent())!);
   await expect(figure.locator('path[data-band="negative"]')).toHaveAttribute("d", /^M/);
+  await expect(figure.locator('path[data-band="negative"]')).toHaveAttribute("fill", /^url\(#.+-loss\)$/);
+  await expect(page.getByText("Schraffur zeigt Wertverlust", { exact: true })).toBeVisible();
   await expect(figure.locator('path[data-band="positive"]')).toHaveAttribute("d", "");
   const end = (await capital(page).textContent())!.replace(/[^\d,]/g, "").replace(",", ".");
   const amounts = await Promise.all(["opening", "own", "grants", "growth"].map(part => capital(page, part).textContent()));

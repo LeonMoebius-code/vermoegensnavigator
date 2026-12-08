@@ -192,11 +192,19 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
         {tickMonths.map((i, position) => <text key={i} x={x(i)} y={height - 8}
           className={!annual && position % 2 === 1 && position !== tickMonths.length - 1 ? "avd-minor-tick" : undefined}
           textAnchor={position === 0 ? "start" : position === tickMonths.length - 1 ? "end" : "middle"}>{annual && i === 0 && width < 470 ? monthLabel(months[i]) : periodLabel(i)}</text>)}
-        <defs><clipPath id={id + "-plot"}><rect x={left - 3} y={top - 3} width={right - left + 6} height={bottom - top + 6} /></clipPath></defs>
+        <defs>
+          <clipPath id={id + "-plot"}><rect x={left - 3} y={top - 3} width={right - left + 6} height={bottom - top + 6} /></clipPath>
+          {series.filter(line => line.band?.side === "negative").map(line =>
+            <pattern key={line.label} id={id + "-loss"} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(135)">
+              <rect width="7" height="7" fill={line.color} opacity=".10" />
+              <line x1="0" x2="0" y1="0" y2="7" stroke={line.color} strokeWidth="1.25" opacity=".65" />
+            </pattern>)}
+        </defs>
         <g clipPath={`url(#${id}-plot)`}>
         {series.filter(line => line.band).map(line => {
           const band = line.band!;
-          if (band.side) return <path key={line.label} data-band={band.side} d={signedBandPath(band, x, y)} fill={line.color} />;
+          if (band.side) return <path key={line.label} data-band={band.side} d={signedBandPath(band, x, y)}
+            fill={band.side === "negative" ? `url(#${id}-loss)` : line.color} />;
           const segments: number[][] = [];
           band.to.forEach((value, i) => {
             if (value === null || band.from[i] === null) return;

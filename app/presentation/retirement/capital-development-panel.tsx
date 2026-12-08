@@ -47,7 +47,7 @@ function CapitalPlot({ result, birthYear, birthMonth }: { result: Projection; bi
     { ...parts[1], values: points.map(p => p.own), band: { from: points.map(p => p.opening), to: points.map(p => p.opening + p.own) } },
     { ...parts[2], values: points.map(p => p.grants), band: { from: points.map(p => p.opening + p.own), to: before } },
     { ...parts[3], color: "#b8dfd3", values: points.map(p => p.growth), band: { from: before, to: balance, side: "positive" } },
-    { label: "Wertverlust", color: "#efbdc9", values: [], band: { from: before, to: balance, side: "negative" }, detail: false },
+    { label: "Wertverlust", color: colors.loss, values: [], band: { from: before, to: balance, side: "negative" }, detail: false },
     ...scenarios.map((scenario, i) => ({ label: percent(scenario.rate), dashed: true, dashPattern: i === 0 ? "4 3" : "10 4",
       color: i === 0 ? "#935020" : "#08706e", values: scenario.points?.map(p => p.balance) ?? [] })),
     ...(without ? [{ label: "Ohne Zulagen", color: "#536275", dashed: true, dashPattern: "2 4",
@@ -64,7 +64,6 @@ function CapitalPlot({ result, birthYear, birthMonth }: { result: Projection; bi
   const priceLabel = (basis: NonNullable<Projection["price"]>) =>
     `In Preisen von ${monthLabel(basis.referenceMonth)} · ${percent(basis.inflation.bps)} Inflation p. a.`;
   const hasLoss = points.some(p => p.growth !== null && p.growth < 0);
-  const hasGain = points.some(p => p.growth !== null && p.growth > 0);
   return <div className="avd-development-results" data-testid="capital-development-results">
     <div className="avd-development-valuation" aria-live="polite">
       <div className="avd-development-headline">
@@ -82,7 +81,7 @@ function CapitalPlot({ result, birthYear, birthMonth }: { result: Projection; bi
       annual={{ axisLabel: price ? "Kapital in € · heutige Kaufkraft" : "Kapital in € · nominal", age: ageAt }} />
     <dl className="avd-development-parts">{parts.map(part => <div key={part.key} style={{ "--avd-part": part.color } as CSSProperties}>
       <dt>{part.label}</dt><dd data-testid={`capital-${part.key}`}>{money(end[part.key])}</dd>
-      {part.key === "growth" && hasLoss && hasGain && <small className="avd-development-loss-key">Rot markiert Wertverlust</small>}
+      {part.key === "growth" && hasLoss && <small className="avd-development-loss-key">Schraffur zeigt Wertverlust</small>}
     </div>)}</dl>
     {advantage !== null && <div className="avd-development-advantage">
       <span>{issue ? "Berechenbarer Kapitalvorteil" : "Kapitalvorteil"} durch Zulagen inkl. Wertentwicklung</span>
