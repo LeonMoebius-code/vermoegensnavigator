@@ -32,16 +32,22 @@ export function annualCapital(curve: Curve) {
   })];
 }
 
+export function capitalModelBasis(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
+  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, now: string) {
+  const { savings, ownIssue, historicalOnly } = premiumPaymentInputs(plan, caseId, selection, timeline, fundingEvidence);
+  const { price, inflation } = premiumPriceTerms(terms);
+  const reservation = terms.valueBasis === "real" ? reservePrice(price, BERLIN_CALENDAR, now, inflation) : null;
+  const perspective: FundingPerspective = historicalOnly ? "NUR_BELEGTE_HISTORIE"
+    : savings.funding ? "BEDINGT_KOMBINIERT" : "OHNE_ZULAGEN";
+  return { savings, ownIssue, reservation, perspective };
+}
+
 export function projectCapitalDevelopment(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
   selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, fundingOpen: boolean, now: string) {
   try {
     const rate = parseCustomerTotalReturn(terms.netReturn);
-    const { savings, ownIssue, historicalOnly } = premiumPaymentInputs(plan, caseId, selection, timeline, fundingEvidence);
-    const { price, inflation } = premiumPriceTerms(terms);
-    const reservation = terms.valueBasis === "real" ? reservePrice(price, BERLIN_CALENDAR, now, inflation) : null;
+    const { savings, ownIssue, reservation, perspective } = capitalModelBasis(plan, caseId, terms, timeline, selection, fundingEvidence, now);
     const funding = savings.funding;
-    const perspective: FundingPerspective = historicalOnly ? "NUR_BELEGTE_HISTORIE"
-      : funding ? "BEDINGT_KOMBINIERT" : "OHNE_ZULAGEN";
     const evaluate = (annualBps: number, basis: FundingPerspective, valueBasis = terms.valueBasis, priceBasis = reservation) =>
       calculateCurve({ ...savings, profiles: [] }, {
       id: `capital:${basis}:${annualBps}`, scenarioVersion: String(annualBps),

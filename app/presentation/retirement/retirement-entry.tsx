@@ -12,7 +12,8 @@ import { finderTiming } from "./product-finder-timing";
 import { criteriaSummary, evaluateFinder, fitLabels, nextProductCriteria, suggestedProducts } from "./product-finder";
 import type { RetirementCapital, CapitalView } from "./retirement-capital";
 import { CapitalDevelopmentPanel } from "./capital-development-panel";
-import { DEFAULT_CAPITAL_TERMS } from "./capital-development";
+import { DEFAULT_CAPITAL_TERMS, type CapitalTerms } from "./capital-development";
+import { START_STRESS_SETTINGS, StressDevelopmentPanel } from "./stress-development-panel";
 import { analyses, type Analysis } from "./premium-analysis";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { RetirementAdvisorFunding } from "./retirement-advisor-funding";
@@ -80,6 +81,9 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
   const currentTiming = useRef(premiumTiming);
   const [analysis, setAnalysis] = useState<Analysis>("capital");
   const [capitalTerms, setCapitalTerms] = useState(DEFAULT_CAPITAL_TERMS);
+  const [stressSettings, setStressSettings] = useState(START_STRESS_SETTINGS);
+  const [tariffStress, setTariffStress] = useState<boolean | null>(null);
+  const changeCapitalTerms = (terms: CapitalTerms) => { setCapitalTerms(terms); setDirty(true); };
   const [premiumTerms, setPremiumTerms] = useState<PremiumTerms>(DEFAULT_PREMIUM_TERMS);
   const [fundingState, setFundingState] = useState<{ manual: SelectedFunding | null; dossier: BoundFundingEvidence | null }>(
     { manual: null, dossier: null });
@@ -244,6 +248,11 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
       for (const key of removed) delete retained[key];
       return retained;
     });
+    if (current.selected.some(id => !next.selected.includes(id))) {
+      setStressSettings(prior => current.selected.some(id => prior.model === id && !next.selected.includes(id))
+        ? { ...prior, model: "equity", variant: "default", compare: false } : prior);
+      setTariffStress(null);
+    }
     storeProductFinder(next);
     if (next.selected === current.selected && next.answers === current.answers) return;
     storePlan(revokeCapitalConfirmations(currentPlan.current));
@@ -334,7 +343,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
     setBDraft(emptyOldDraft()); setBPreview(null); setBJourney(emptyRiesterJourney());
     storeProductFinder(emptyFinder); setProductStep("entry");
     setResult(null); setRefresh("none"); setCapitalView("neutral");
-    setCapitalTerms(DEFAULT_CAPITAL_TERMS); setAnalysis("capital");
+    setCapitalTerms(DEFAULT_CAPITAL_TERMS); setStressSettings(START_STRESS_SETTINGS); setTariffStress(null); setAnalysis("capital");
     const fresh = emptyCustomerPlan();
     storePlan(fresh); storeAnswers({ ...emptyRetirementAnswers(), year: paymentYear(fresh.capital.start) });
     setChildEndYears({}); setTaxRate("");
@@ -377,6 +386,10 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
   const autoSelection = useMemo(() => activePaymentBasis.effective && activePaymentBasis.timeline
     ? selectSavingsFunding(activePaymentBasis.effective, premiumId, activePaymentBasis.timeline, savingsYears) : null,
   [activePaymentBasis, premiumId, savingsYears]);
+  const capitalFundingOpen = premiumTiming.mode !== "holdings_only" && !fundingEvidence
+    && (existingContract || savingsYears.some(year => year.check.rule && year.amounts?.total == null));
+  const screenAllowed = allowedWorkspace?.rights.screen.allowed ?? PUBLIC_MODEL_RIGHTS.screen.allowed;
+  const tariffAvailable = Boolean(premiumProducts && activePaths.some(path => configurations[productPathKey(path)]));
   const capitalSelection = useMemo(() => activeSelection && activePaymentBasis.effective && activePaymentBasis.timeline
     ? selectSavingsFunding(activePaymentBasis.effective, premiumId, activePaymentBasis.timeline, savingsYears, activeSelection) ?? activeSelection
     : autoSelection, [activeSelection, activePaymentBasis, premiumId, savingsYears, autoSelection]);
@@ -512,13 +525,21 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
         {!referenceCapital && analysis === "capital" ? <>
           <CapitalDevelopmentPanel headingRef={title} plan={plan} change={updatePlan} timing={premiumTiming} changeTiming={changeTiming}
             basis={activePaymentBasis} caseId={premiumId} selection={capitalSelection} fundingEvidence={fundingEvidence}
-            fundingOpen={premiumTiming.mode !== "holdings_only" && !fundingEvidence
-              && (existingContract || savingsYears.some(year => year.check.rule && year.amounts?.total == null))}
-            terms={capitalTerms} changeTerms={terms => { setCapitalTerms(terms); setDirty(true); }}
-            screenAllowed={allowedWorkspace?.rights.screen.allowed ?? PUBLIC_MODEL_RIGHTS.screen.allowed}
+            fundingOpen={capitalFundingOpen}
+            terms={capitalTerms} changeTerms={changeCapitalTerms}
+            screenAllowed={screenAllowed}
             paymentIssue={ownBasis?.issue ?? null} usesDossier={Boolean(ownBasis?.usesDossier)} advisor={advisor}
             editFunding={() => navigateA("a2")} />
-        </> : <>
+        </> : !referenceCapital && analysis === "stress" && !(tariffAvailable && tariffStress !== false) ?
+          <StressDevelopmentPanel headingRef={title} settings={stressSettings} change={settings => { setStressSettings(settings); setDirty(true); }}
+            terms={capitalTerms} changeTerms={changeCapitalTerms} basis={activePaymentBasis} plan={plan} caseId={premiumId}
+            selection={capitalSelection} fundingEvidence={fundingEvidence} fundingOpen={capitalFundingOpen}
+            existingContract={existingContract} screenAllowed={screenAllowed} selectedProducts={productFinder.selected} payout={premiumTiming.payoutMonth}
+            setPayout={payoutMonth => changeTiming({ ...premiumTiming, payoutMonth })}
+            birthMonth={premiumTiming.birthMonthAssumed ? "" : premiumTiming.birthMonth} editPlan={() => setAnalysis("capital")}
+            legacy={tariffAvailable ? () => setTariffStress(true) : undefined} /> : <>
+        {!referenceCapital && analysis === "stress" && tariffAvailable && <button type="button" className="secondary"
+          onClick={() => setTariffStress(false)}>Öffentliche Stresstest-Szenarien öffnen</button>}
         {selectedFinderConflicts.length > 0 && <p className="avd-note">
           Manuelle Auswahl · {selectedFinderConflicts.map(({ product, fit }) => `${product.name}: ${fitLabels[fit]}`).join(" · ")}
         </p>}

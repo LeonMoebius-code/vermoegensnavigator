@@ -6,8 +6,9 @@ import { valuationMonths, type Timeline } from "./premium-calendar";
 import { deflatorFor, priceComparisonBasis, type PriceReservation } from "./premium-price";
 import { modelIssue, open, type Cashflow, type Evidence, type FundingPerspective, type Open, type Outcome, type ProductVersion } from "./premium-contract";
 import { deriveFunding, type FundingRegister } from "./premium-funding";
-import { portfolioRows, type AllocationProfile, type CashflowOrder, type MonthlyReturnPath, type StressEvent } from "./premium-portfolio";
+import { portfolioRows, portfolioShare, type AllocationProfile, type ProductId, type CashflowOrder, type ScenarioPortfolio, type MonthlyReturnPath, type StressEvent } from "./premium-portfolio";
 import { costsFor, guaranteeFor, portfolioCostFactor, validateAllocation, type CostChoice } from "./premium-products";
+import { publicScenarioProduct } from "./stress-profiles";
 import type { ModelCatalog } from "./model-catalog";
 
 export const CUSTOMER_RETURN = Object.freeze({ defaultText: "6,00", minBps: -1000, maxBps: 1500,
@@ -25,6 +26,8 @@ export function parseCustomerTotalReturn(text: string) {
 export type CurveMode =
   | { readonly mode: "NEUTRAL" | "ETF_BRUTTO"; readonly annualBps: number }
   | { readonly mode: "M1"; readonly annualBps: number; readonly product: ProductVersion; readonly cost: CostChoice }
+  | { readonly mode: "SCENARIO_PORTFOLIO"; readonly returns: MonthlyReturnPath; readonly profile: ScenarioPortfolio;
+    readonly stress: StressEvent | null; readonly product: ProductId | null }
   | { readonly mode: "M2"; readonly returns: MonthlyReturnPath; readonly product: ProductVersion; readonly cost: CostChoice;
     readonly stress: StressEvent | null; readonly cashflowOrders: readonly CashflowOrder[] };
 export interface CurveRequest {
@@ -135,6 +138,12 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
       costEvidence = cost.evidence;
       scalar = singleRateRows(months, opening, model.annualBps, cost.ratio, byMonth);
       productGuarantee = guaranteeFor(catalog, model.product);
+    } else if (model.mode === "SCENARIO_PORTFOLIO") {
+      const terms = model.product ? publicScenarioProduct(model.product) : null;
+      if (terms) { costMode = "K1"; costEvidence = terms.costEvidence; }
+      portfolio = portfolioRows({ months, timeline: inputs.timeline, opening, profile: model.profile, returns: model.returns,
+        stress: model.stress, costs: terms ? portfolioCostFactor(terms.ratio) : { mode: "gross" },
+        payments: byMonth, cashflowOrders: [] });
     } else if (model.mode === "M2") {
       requireAvd(catalog, "PRODUCT_CATALOG_OPEN", "catalog");
       const configuration = inputs.profiles.filter(item => item.product.product.hash === model.product.product.hash
@@ -168,8 +177,18 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
       if (numeric.status === "O") return { month, balance: numeric, ownCents, grantCents } as const;
       const value = deflate(numeric.total, month);
       const gross = "gross" in numeric ? deflate(numeric.gross, month) : null;
+      const impact = allocation?.status === "computed" ? allocation.stressValuation : null;
+      const event = impact ? {
+        beforeCents: outputCents(deflate(impact.before, month), month),
+        afterCents: outputCents(deflate(impact.after, month), month),
+        lossCents: outputCents(deflate(impact.loss, month), month),
+        exposedCents: outputCents(deflate(impact.exposed, month), month),
+        beforeEquity: impact.beforeEquity, afterEquity: impact.afterEquity,
+        lossShare: portfolioShare(impact.loss, impact.before),
+      } : null;
       const portfolioState = allocation?.status === "computed" ? {
         positionCents: allocation.positionCents, actualWeights: allocation.actualWeights, stress: allocation.stress,
+        event, equityShare: allocation.equityShare,
         profileWindowId: allocation.profileWindowId, targetWeightsBps: allocation.targetWeightsBps,
         cashflowWeightsBps: allocation.cashflowWeightsBps, endAction: allocation.endAction, bookedCostCents: allocation.bookedCostCents,
       } : null;
@@ -180,11 +199,15 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
     });
     const specifiedEnd = rows.at(-1)!.balance;
     const end = fundingIssues.at(0) ?? specifiedEnd;
-    const stressComparisonBasis = model.mode === "M2" ? jsonHash([inputs.caseId, inputs.timeline, inputs.openingVersion,
-      inputs.openingCents, dependency, profileIdentity, model.product, model.cost, costEvidence, model.returns,
-      model.cashflowOrders, curve.contractId, curve.scenarioVersion, curve.returnEvidence, curve.valueBasis,
-      curve.valueBasis === "real" ? priceComparisonBasis(price) : null, catalog?.catalog.hash ?? null]) : null;
-    const result = { stressComparisonBasis, stressEventId: model.mode === "M2" ? model.stress?.id ?? null : null, modelMode: model.mode, marketBasis: model.mode === "M2" ? jsonHash(model.returns) : model.annualBps, costMode, costEvidence, curveId: curve.id, label: curve.label ?? null, valueBasis: curve.valueBasis, profileIdentity,
+    const isPortfolio = model.mode === "M2" || model.mode === "SCENARIO_PORTFOLIO";
+    const marketBasis = isPortfolio ? jsonHash(model.returns) : model.annualBps;
+    const assumptions = model.mode === "M2"
+      ? [profileIdentity, model.product, model.cost, model.cashflowOrders, catalog?.catalog.hash ?? null]
+      : model.mode === "SCENARIO_PORTFOLIO" ? [model.profile, model.product] : null;
+    const stressComparisonBasis = isPortfolio ? jsonHash([inputs.caseId, inputs.timeline, inputs.openingVersion,
+      inputs.openingCents, dependency, assumptions, costEvidence, marketBasis, curve.contractId, curve.scenarioVersion,
+      curve.returnEvidence, curve.valueBasis, curve.valueBasis === "real" ? priceComparisonBasis(price) : null]) : null;
+    const result = { stressComparisonBasis, stressEventId: isPortfolio ? model.stress?.id ?? null : null, modelMode: model.mode, marketBasis, costMode, costEvidence, curveId: curve.id, label: curve.label ?? null, valueBasis: curve.valueBasis, profileIdentity,
       returnEvidence: curve.returnEvidence, scenarioVersion: curve.scenarioVersion, fundingPerspective: curve.perspective,
       price: curve.valueBasis === "real" ? price : null, openingCents: inputs.openingCents, paymentDependency: dependency,
       ownPaymentHash: jsonHash(ownScoped), ownPaymentEvents: ownScoped, grantEvents: grants, fundingIssues, productGuarantee,
@@ -201,7 +224,7 @@ export function compareOwnBasis(left: ReturnType<typeof calculateCurve>, right: 
   const a = left.value, b = right.value;
   const amounts = (curve: typeof a) => curve.ownPaymentEvents.map(item => [item.month, item.cents]).sort();
   if (a.valueBasis !== b.valueBasis || jsonHash(a.price) !== jsonHash(b.price)
-    || a.openingCents !== b.openingCents || a.costMode !== b.costMode || a.modelMode === "M2" || b.modelMode === "M2"
+    || a.openingCents !== b.openingCents || a.costMode !== b.costMode || a.stressComparisonBasis !== null || b.stressComparisonBasis !== null
     || !a.comparableOwnPayments || !b.comparableOwnPayments || jsonHash(amounts(a)) !== jsonHash(amounts(b))
     || a.rows.length !== b.rows.length || a.rows[0]?.month !== b.rows[0]?.month
     || a.scenarioVersion !== b.scenarioVersion || a.marketBasis !== b.marketBasis) return open("PAYMENT_OR_MARKET_BASIS_DIFFERS", "comparison");
@@ -210,7 +233,7 @@ export function compareOwnBasis(left: ReturnType<typeof calculateCurve>, right: 
 }
 
 export function calculateStressPair(inputs: SavingsInputs, stressed: CurveRequest, price: PriceReservation | null, catalog: ModelCatalog | null) {
-  requireAvd(stressed.model.mode === "M2" && stressed.model.stress, "M2_STRESS_PROFILE_REQUIRED", "stress");
+  requireAvd((stressed.model.mode === "M2" || stressed.model.mode === "SCENARIO_PORTFOLIO") && stressed.model.stress, "M2_STRESS_PROFILE_REQUIRED", "stress");
   const unstressed = { ...stressed, model: { ...stressed.model, stress: null } };
   const base = calculateCurve(inputs, unstressed, price, catalog);
   const stress = calculateCurve(inputs, stressed, price, catalog);
