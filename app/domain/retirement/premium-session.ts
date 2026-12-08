@@ -95,7 +95,8 @@ export function createPremiumSession(options: { readonly rights: ChannelRights; 
     try {
       const candidate = freeze(validate(input));
       requireAvd(candidate.caseRevision === caseRevision && candidate.savings.caseId === caseId
-        && candidate.curves.length > 0 && new Set(candidate.curves.map(keyFor)).size === candidate.curves.length,
+        && candidate.curves.length > 0 && candidate.curves.every(curve => curve.model.mode !== "SCENARIO_PORTFOLIO")
+        && new Set(candidate.curves.map(keyFor)).size === candidate.curves.length,
       "COMPARISON_CONTEXT_OPEN", "draft");
       draft = candidate;
       return { revision, issue: null };

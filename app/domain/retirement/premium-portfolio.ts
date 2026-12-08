@@ -56,6 +56,15 @@ export interface AllocationProfile {
   readonly endActions: readonly EndAction[];
   readonly resolutions: readonly ActionResolution[];
 }
+export type PortfolioPolicy =
+  | { readonly kind: "glide"; readonly months: number; readonly reductionMonths: number;
+    readonly fromBps: number; readonly toBps: number }
+  | { readonly kind: "step"; readonly months: number; readonly equityBps: number }
+  | { readonly kind: "caps" }
+  | { readonly kind: "fund-only"; readonly fundWeightsBps: readonly number[]; readonly securedOpeningBps: number };
+export type ScenarioPortfolio = Pick<AllocationProfile, "positions" | "openingWeightsBps" | "windows" | "annualRebalance" | "endActions" | "resolutions">
+  & { readonly policy: PortfolioPolicy | null };
+
 export interface MonthlyReturnPath {
   readonly version: string;
   readonly evidence: Evidence & { readonly class: "S" };
@@ -92,12 +101,14 @@ export function lifecycleBoundaries(timeline: Timeline) {
   return [shiftMonth(timeline.payoutStart.month, -60), shiftMonth(timeline.payoutStart.month, -24)] as const;
 }
 
-function profileWindows(profile: AllocationProfile, timeline: Timeline) {
-  if (profile.option !== "basis_lifecycle") return profile.windows;
+function profileWindows(profile: AllocationProfile | ScenarioPortfolio, timeline: Timeline) {
+  if (!("option" in profile) || profile.option !== "basis_lifecycle") return profile.windows;
   const [early, late] = lifecycleBoundaries(timeline);
   const [initial] = profile.windows;
+  const monthlyBasis = profile.product.product.id === "basis";
   requireAvd(initial && profile.windows.length === 1 && initial.toMonthExclusive === null
-    && initial.fromMonth <= early, "LIFECYCLE_BASE_PROFILE_OPEN", "profile.windows");
+    && (monthlyBasis || initial.fromMonth <= early), "LIFECYCLE_BASE_PROFILE_OPEN", "profile.windows");
+  if (monthlyBasis) return profile.windows;
   const position = profile.positions.findIndex(p => p.assetClass === "equity");
   requireAvd(profile.positions.length === 2 && position >= 0
     && profile.positions[1 - position].assetClass !== "equity", "LIFECYCLE_ASSETS_OPEN", "profile.positions");
@@ -112,7 +123,7 @@ function profileWindows(profile: AllocationProfile, timeline: Timeline) {
   ];
 }
 
-function actionAt(profile: AllocationProfile, orders: readonly EndAction[], month: string, index: number,
+function actionAt(profile: Pick<AllocationProfile, "annualRebalance" | "resolutions">, orders: readonly EndAction[], month: string, index: number,
   weights: readonly number[], firstMonth: string): EndAction | null {
   const candidates = orders.filter(order => order.month === month);
   const [first] = candidates;
@@ -161,7 +172,7 @@ function asOrdered(events: readonly Cashflow[], orders: readonly CashflowOrder[]
   return chosen.map(id => byId.get(id)!);
 }
 
-function moveCash(balances: readonly bigint[], event: Cashflow, defaultWeights: readonly number[]) {
+function moveCash(balances: readonly bigint[], event: Cashflow, defaultWeights: readonly number[], denominator: number) {
   const value = euros(Math.abs(event.cents));
   const total = sumBalances(balances);
   const allocation = event.allocation;
@@ -183,8 +194,8 @@ function moveCash(balances: readonly bigint[], event: Cashflow, defaultWeights: 
   }
   requireAvd(allocation?.kind !== "pro_rata", "INVALID_POSITIVE_ALLOCATION", event.id);
   const weights = allocation?.weightsBps ?? defaultWeights;
-  checkWeights(weights, balances.length, event.id);
-  const portions = splitBalance(value, weights);
+  if (allocation) checkWeights(weights, balances.length, event.id);
+  const portions = splitBalance(value, weights, allocation ? 10000 : denominator);
   return balances.map((balance, index) => {
     const result = event.cents < 0 ? balance - portions[index] : balance + portions[index];
     requireAvd(result >= 0n, "UNTERDECKUNG", event.id);
@@ -192,11 +203,82 @@ function moveCash(balances: readonly bigint[], event: Cashflow, defaultWeights: 
   });
 }
 
+function exposureFor(positions: readonly Position[], balances: readonly bigint[], month: string) {
+  return balances.map((balance, i) => {
+    if (balance === 0n) return 0n;
+    const matches = positions[i].exposure.filter(item => includesMonth(item, month));
+    const weight = matches[0]?.weightBps;
+    return matches.length === 1 && Number.isInteger(weight) && weight >= 0 && weight <= 10000 && matches[0].evidence.version
+      ? applyFactor(balance, basisPoints(weight)) : null;
+  });
+}
+export function portfolioShare(part: bigint, total: bigint) {
+  return total === 0n ? null : Number(part) / Number(total) * 100;
+}
+type StressValuation = {
+  before: bigint; after: bigint; loss: bigint; exposed: bigint;
+  beforeEquity: number | null; afterEquity: number | null;
+};
+
+function allocationPolicy(profile: AllocationProfile | ScenarioPortfolio, timeline: Timeline) {
+  const policy = "policy" in profile ? profile.policy
+    : profile.option === "basis_lifecycle" && profile.product.product.id === "basis"
+      ? { kind: "glide" as const, months: 60, reductionMonths: 36, fromBps: 5000, toBps: 3000 } : null;
+  if (!policy || policy.kind === "fund-only") return { policy, payout: null, equity: -1 };
+  requireAvd(timeline.payoutStart?.evidence === "S", "PAYOUT_ANCHOR_OPEN", "payoutStart");
+  const equity = profile.positions.findIndex(position => position.assetClass === "equity");
+  requireAvd(profile.positions.length === 2 && equity >= 0 && profile.positions[1 - equity].assetClass === "bond",
+    "LIFECYCLE_ASSETS_OPEN", "profile.positions");
+  return { policy, payout: monthIndex(timeline.payoutStart.month), equity };
+}
+
+const HYBRID_WEIGHT_BASE = 100_000_000;
+function hybridWeights(securedBps: number, fundBps: readonly number[]) {
+  return [securedBps * 10000, ...fundBps.map(weight => (10000 - securedBps) * weight)];
+}
+
+function scheduledAllocation(context: ReturnType<typeof allocationPolicy>, month: string, index: number,
+  balances: readonly bigint[], window: AllocationWindow) {
+  const { policy, payout, equity } = context;
+  const remaining = payout === null ? Infinity : payout - monthIndex(month);
+  const two = (share: number, total: number) => equity === 0 ? [share, total - share] : [total - share, share];
+  const cap = policy?.kind === "caps" && remaining <= 60 ? remaining <= 24 ? 3000 : 5000 : null;
+  let opening = balances, cash = window.cashflowWeightsBps;
+  let target = window.targetWeightsBps, denominator = 10000;
+  let rebalance: ((current: readonly bigint[]) => readonly bigint[]) | null = null;
+  const limit = (current: readonly bigint[], max: number) => {
+    const total = sumBalances(current);
+    const permitted = applyFactor(total, basisPoints(max));
+    return current[equity] <= permitted ? current : equity === 0 ? [permitted, total - permitted] : [total - permitted, permitted];
+  };
+  if (policy?.kind === "fund-only") {
+    denominator = HYBRID_WEIGHT_BASE;
+    target = cash = hybridWeights(8000, policy.fundWeightsBps);
+  } else if (cap !== null) {
+    opening = limit(opening, cap);
+    cash = two(Math.min(cash[equity], cap), denominator);
+    target = cash;
+    rebalance = current => limit(current, cap);
+  } else if (policy?.kind === "glide" && remaining <= policy.months) {
+    const elapsed = Math.max(0, policy.months - remaining);
+    denominator *= policy.reductionMonths;
+    const at = (completed: number) => two(policy.fromBps * policy.reductionMonths
+      + (policy.toBps - policy.fromBps) * Math.min(completed, policy.reductionMonths), denominator);
+    target = cash = at(elapsed);
+    if (index === 0 || elapsed === 0) opening = splitBalance(sumBalances(opening), target, denominator);
+    rebalance = current => splitBalance(sumBalances(current), at(elapsed + 1), denominator);
+  } else if (policy?.kind === "step" && remaining <= policy.months) {
+    target = cash = two(policy.equityBps, denominator);
+    if (index === 0 || remaining === policy.months) opening = splitBalance(sumBalances(opening), target);
+  }
+  return { opening, cash, target, denominator, rebalance };
+}
+
 export function portfolioRows(input: {
   readonly months: readonly string[];
   readonly timeline: Timeline;
   readonly opening: bigint;
-  readonly profile: AllocationProfile;
+  readonly profile: AllocationProfile | ScenarioPortfolio;
   readonly returns: MonthlyReturnPath;
   readonly stress: StressEvent | null;
   readonly costs: PortfolioCosts;
@@ -205,6 +287,7 @@ export function portfolioRows(input: {
 }) {
   const { months, timeline, profile, opening, returns, stress, costs, payments, cashflowOrders } = input;
   const windows = profileWindows(profile, timeline);
+  const allocation = allocationPolicy(profile, timeline);
   const { positions } = profile;
   requireAvd(positions.length > 0 && positions.length <= 16 && new Set(positions.map(p => p.id)).size === positions.length,
     "POSITION_IDENTITY_OPEN", "profile.positions");
@@ -226,7 +309,23 @@ export function portfolioRows(input: {
   }
   if (stress) requireAvd(months.includes(stress.month) && Number.isInteger(stress.lossBps) && stress.lossBps >= 0
     && stress.lossBps <= 10000 && stress.evidence.class === "S" && Boolean(stress.id), "INVALID_STRESS_EVENT", "stress");
-  let balances = splitBalance(opening, profile.openingWeightsBps);
+  if (allocation.policy?.kind === "fund-only") {
+    requireAvd(positions[0].assetClass === "secured_assets", "GUARANTEE_INFLOW_PROXY_OPEN", "profile.positions");
+    checkWeights(allocation.policy.fundWeightsBps, positions.length - 1, "profile.funds");
+  }
+  const factors = new Map<string, bigint>();
+  const growth = (month: string, asset: AssetClass) => {
+    const key = asset + ":" + (returns.monthlyBps[month]?.[asset] === undefined ? "annual" : month);
+    const cached = factors.get(key);
+    if (cached !== undefined) return cached;
+    const factor = perMonthFactor(returns, month, asset);
+    factors.set(key, factor);
+    return factor;
+  };
+  const hybrid = allocation.policy?.kind === "fund-only" ? allocation.policy : null;
+  let balances: readonly bigint[] = hybrid
+    ? splitBalance(opening, hybridWeights(hybrid.securedOpeningBps, hybrid.fundWeightsBps), HYBRID_WEIGHT_BASE)
+    : splitBalance(opening, profile.openingWeightsBps);
   let blocked: Open | null = null;
   return months.map((month, index) => {
     if (blocked) return { month, outcome: blocked } as const;
@@ -236,22 +335,23 @@ export function portfolioRows(input: {
       const window = matches[0];
       if (window.fromMonth === month && window.openingAction === "HOLDINGS_SWITCH")
         balances = splitBalance(sumBalances(balances), window.targetWeightsBps);
-      balances = balances.map((balance, i) => balance === 0n ? 0n : applyFactor(balance, perMonthFactor(returns, month, positions[i].assetClass)));
+      const rules = scheduledAllocation(allocation, month, index, balances, window);
+      balances = rules.opening.map((balance, i) => balance === 0n ? 0n : applyFactor(balance, growth(month, positions[i].assetClass)));
+      let stressValuation: StressValuation | null = null;
       let stressDetails: { eventId: string; exposedCents: number; postMarketCents: number; lossCents: number } | null = null;
       if (stress?.month === month) {
         const before = sumBalances(balances);
-        const affected = balances.map((balance, i) => {
-          if (balance === 0n) return 0n;
-          const matching = positions[i].exposure.filter(item => includesMonth(item, month));
-          requireAvd(matching.length === 1 && Number.isInteger(matching[0].weightBps)
-            && matching[0].weightBps >= 0 && matching[0].weightBps <= 10000 && matching[0].evidence.version,
-          "EXPOSURE_OPEN", positions[i].id);
-          return applyFactor(balance, basisPoints(matching[0].weightBps));
+        const affected = exposureFor(positions, balances, month).map((value, i) => {
+          requireAvd(value !== null, "EXPOSURE_OPEN", positions[i].id);
+          return value;
         });
         const losses = affected.map(value => applyFactor(value, basisPoints(stress.lossBps)));
         balances = balances.map((balance, i) => balance - losses[i]);
-        stressDetails = { eventId: stress.id, exposedCents: outputCents(sumBalances(affected), month),
-          postMarketCents: outputCents(before, month), lossCents: outputCents(sumBalances(losses), month) };
+        const exposed = sumBalances(affected), loss = sumBalances(losses), after = sumBalances(balances);
+        stressValuation = { before, after, loss, exposed, beforeEquity: portfolioShare(exposed, before),
+          afterEquity: portfolioShare(exposed - loss, after) };
+        stressDetails = { eventId: stress.id, exposedCents: outputCents(exposed, month),
+          postMarketCents: outputCents(before, month), lossCents: outputCents(loss, month) };
       }
       const events = payments.get(month) ?? [];
       let bookedCostCents: number | null = null;
@@ -273,17 +373,27 @@ export function portfolioRows(input: {
         }
         bookedCostCents = outputCents(charged, month);
       }
-      for (const event of asOrdered(events, cashflowOrders, month)) balances = moveCash(balances, event, window.cashflowWeightsBps);
-      const endAction = actionAt(profile, orders, month, index, window.targetWeightsBps, months[0]);
+      for (const event of asOrdered(events, cashflowOrders, month)) balances = moveCash(balances, event, rules.cash, rules.denominator);
+      const policy = allocation.policy;
+      const endAction = actionAt(profile, orders, month, index, rules.target, months[0]);
       const total = sumBalances(balances);
-      if (endAction) {
+      if (endAction && profile.endActions.some(action => action.actionId === endAction.actionId)) {
         checkWeights(endAction.weightsBps, positions.length, endAction.actionId);
         balances = splitBalance(total, endAction.weightsBps);
+      } else if (rules.rebalance) {
+        balances = rules.rebalance(balances);
+      } else if (endAction && policy?.kind === "fund-only") {
+        balances = [balances[0], ...splitBalance(total - balances[0], policy.fundWeightsBps)];
+      } else if (endAction) {
+        balances = splitBalance(total, endAction.weightsBps, rules.denominator);
       }
       const positionCents = balances.map(value => outputCents(value, month));
       const actualWeights = balances.map(value => total === 0n ? null : Number(value * 10_000_000n / total) / 1000);
-      return { month, outcome: { status: "computed", total, positionCents, actualWeights, stress: stressDetails,
-        profileWindowId: window.id, targetWeightsBps: window.targetWeightsBps, cashflowWeightsBps: window.cashflowWeightsBps,
+      const exposures = exposureFor(positions, balances, month);
+      const equityShare = exposures.some(value => value === null) ? null : portfolioShare(sumBalances(exposures.map(value => value ?? 0n)), total);
+      const asBps = (weights: readonly number[]) => weights.map(weight => weight * 10000 / rules.denominator);
+      return { month, outcome: { status: "computed", total, positionCents, actualWeights, stress: stressDetails, stressValuation, equityShare,
+        profileWindowId: window.id, targetWeightsBps: asBps(rules.target), cashflowWeightsBps: asBps(rules.cash),
         endAction: endAction ?? "NO_END_ACTION", bookedCostCents } } as const;
     } catch (error) {
       blocked = modelIssue(error, month);

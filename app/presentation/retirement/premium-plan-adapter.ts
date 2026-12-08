@@ -299,11 +299,12 @@ export function boundFundingRegister(plan: CustomerPlan, timeline: Timeline, bou
   return issues.length ? { ...register, claimIssues: [...(register.claimIssues ?? []), ...issues] } : register;
 }
 
-export function effectiveOwnPayments(plan: CustomerPlan, timeline: Timeline, bound: BoundFundingEvidence | null) {
+export function effectiveOwnPayments(plan: CustomerPlan, timeline: Timeline, bound: BoundFundingEvidence | null,
+  valuationEnd = timeline.valuationEnd) {
   const effective = effectivePaymentPlan(plan, timeline);
   const shared = customerPayments(effective);
   requireAvd(shared.status === "valid", "OWN_PAYMENT_INVALID", shared.status === "invalid_input" ? shared.field : "payments");
-  const months = valuationMonths(timeline);
+  const months = valuationMonths({ ...timeline, valuationEnd });
   const period = new Set(months);
   const domain = timeline.contributions;
   const imported = bound?.data.ownPayments;
@@ -324,7 +325,7 @@ export function effectiveOwnPayments(plan: CustomerPlan, timeline: Timeline, bou
       append(month, shared.monthly, "regular", `regular:${month}`);
     }
     if (domain.kind === "regular" && shared.remainder > 0) append(shared.remainderMonth, shared.remainder, "regular", "first-year-remainder");
-    if (plan.capital.oneOffEnabled) {
+    if (plan.capital.oneOffEnabled && period.has(plan.capital.oneOffMonth)) {
       const cents = parseEuroCents(plan.capital.oneOff);
       requireAvd(cents !== null, "OWN_PAYMENT_INVALID", "oneOff");
       append(plan.capital.oneOffMonth, cents, "special", "one-off");
@@ -379,19 +380,21 @@ export const ownPaymentIssueText = (issue: string) => {
 };
 
 export function premiumPaymentInputs(plan: CustomerPlan, caseId: string, selection: SelectedFunding | null,
-  dates: Timeline | undefined, bound: BoundFundingEvidence | null) {
+  dates: Timeline | undefined, bound: BoundFundingEvidence | null, valuationEnd?: string) {
   const { start, end } = plan.capital;
   const preliminary: Timeline = dates ?? { valuationStart: start, valuationEnd: end,
     contributions: { kind: "regular", first: start, last: end }, finalFundingYear: null, payoutStart: null };
   const effective = effectivePaymentPlan(plan, preliminary);
   const selected = preliminary.contributions.kind === "regular" ? matchingFunding(effective, selection, preliminary) : null;
-  const { events, booked, issue: ownIssue } = effectiveOwnPayments(plan, preliminary, bound);
+  // The projection window scopes cashflows. The original plan still binds funding approvals.
+  const { events, booked, issue: ownIssue } = effectiveOwnPayments(plan, preliminary, bound, valuationEnd);
   const historicalOnly = ownIssue === "OWN_CONTRACT_YEAR_OPEN" || ownIssue === "OWN_PLAN_OVERLAP_OPEN";
   const own = events ?? (historicalOnly ? booked : null);
   requireAvd(own, ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments");
   const activeFunding = bound ? boundFundingRegister(plan, preliminary, bound, ownIssue)
     : selected?.caseId === caseId ? selected.register : null;
-  const timeline = { ...preliminary, finalFundingYear: dates ? preliminary.finalFundingYear : activeFunding?.hypothesis?.lastYear ?? null };
+  const timeline = { ...preliminary, valuationEnd: valuationEnd ?? preliminary.valuationEnd,
+    finalFundingYear: dates ? preliminary.finalFundingYear : activeFunding?.hypothesis?.lastYear ?? null };
   const initial = parseEuroCents(plan.capital.initial);
   requireAvd(initial !== null, "OPENING_INVALID", "initial");
   return { savings: { caseId, timeline, openingCents: initial, openingVersion: jsonHash(initial), own, funding: activeFunding }, ownIssue, historicalOnly, booked };

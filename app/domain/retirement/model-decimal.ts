@@ -34,14 +34,14 @@ export function advanceSavingsMonth(balance: bigint, factor: bigint, monthEndCas
   return applyFactor(balance, factor) + monthEndCashflow;
 }
 
-export function splitBalance(value: bigint, weights: readonly number[]) {
+export function splitBalance(value: bigint, weights: readonly number[], denominator = Number(BASIS_POINTS)) {
   // Carry the fixed-point remainder through the cumulative targets. Shares
   // are nonnegative and sum to the original balance even for tiny amounts.
   let allocated = 0n;
   let cumulative = 0n;
   return weights.map(weight => {
     cumulative += BigInt(weight);
-    const target = round(value * cumulative, BASIS_POINTS);
+    const target = round(value * cumulative, BigInt(denominator));
     const share = target - allocated;
     allocated = target;
     return share;

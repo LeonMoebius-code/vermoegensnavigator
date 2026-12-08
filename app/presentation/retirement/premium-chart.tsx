@@ -10,6 +10,7 @@ export type ChartSeries = {
   readonly primary?: boolean;
   readonly endTestId?: string;
   readonly detail?: boolean;
+  readonly jump?: { readonly month: string; readonly before: number; readonly after: number };
   readonly band?: {
     readonly from: readonly (number | null)[];
     readonly to: readonly (number | null)[];
@@ -32,13 +33,13 @@ export const chartMoney = (cents: number) => money.format(cents / 100);
 
 function scaleFor(series: readonly ChartSeries[], isPercent: boolean, bandsUsePlotCoordinates: boolean) {
   if (isPercent) return { low: 0, high: 100, ticks: [0, 25, 50, 75, 100] };
-  const values = series.flatMap(({ values, band }) => {
+  const values = series.flatMap(({ values, band, jump }) => {
     const coordinates = band ? [...band.from, ...band.to.map((value, i) => {
       const base = band.from[i];
       if (value === null || base === null || !band.side) return value;
       return band.side === "positive" ? Math.max(base, value) : Math.min(base, value);
     })] : [];
-    return (bandsUsePlotCoordinates && band ? coordinates : [...values, ...coordinates])
+    return (bandsUsePlotCoordinates && band ? coordinates : [...values, ...coordinates, ...(jump ? [jump.before, jump.after] : [])])
       .filter(value => value !== null);
   });
   const min = Math.min(0, ...values), max = Math.max(0, ...values);
@@ -72,16 +73,18 @@ function signedBandPath(band: NonNullable<ChartSeries["band"]>, x: (i: number) =
   return path.join(" ");
 }
 
-export function PremiumChart({ title, months, series, isPercent = false, selected, inspect, eventMonth, moveEvent, compact = false, annual }: {
+export function PremiumChart({ title, months, series, isPercent = false, selected, inspect, eventMonth, moveEvent, compact = false, annual, monthly }: {
   title: string; months: readonly string[]; series: readonly ChartSeries[]; isPercent?: boolean;
   selected?: number | null; inspect?: (index: number | null) => void; eventMonth?: string;
-  moveEvent?: (month: string) => void; compact?: boolean; annual?: AnnualChart;
+  moveEvent?: (month: string) => void; compact?: boolean; annual?: AnnualChart; monthly?: AnnualChart;
 }) {
   const id = useId(), svg = useRef<SVGSVGElement>(null);
   const yearControl = useRef<HTMLLabelElement>(null);
   const pendingTouch = useRef<number | null>(null);
   const lastMouse = useRef<{ x: number; y: number } | null>(null);
-  const responsive = Boolean(annual);
+  const linkedMonths = Boolean(monthly);
+  const responsive = Boolean(annual) || linkedMonths;
+  const [tableOpen, setTableOpen] = useState(false);
   const [size, setSize] = useState({ width: 900, height: 250 });
   const hasData = months.length > 0 && series.some(line => line.values.some(value => value !== null));
   useEffect(() => {
@@ -105,13 +108,15 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
     const dismiss = () => {
       pendingTouch.current = null;
       setAnnualSelection(null);
+      if (linkedMonths) { setFocus(false); inspect?.(null); }
     };
     const dismissOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") dismiss();
     };
     const dismissOutside = (event: globalThis.PointerEvent) => {
       const target = event.target as Node;
-      if (!svg.current?.contains(target) && !yearControl.current?.contains(target)) dismiss();
+      const surface = linkedMonths ? svg.current?.closest(".avd-linked-plots") : svg.current;
+      if (!surface?.contains(target) && !yearControl.current?.contains(target)) dismiss();
     };
     // Observe dismissal without cancelling the focused control's key or pointer event.
     document.addEventListener("keydown", dismissOnEscape, true);
@@ -120,12 +125,12 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
       document.removeEventListener("keydown", dismissOnEscape, true);
       document.removeEventListener("pointerdown", dismissOutside, true);
     };
-  }, [responsive, hasData]);
+  }, [responsive, hasData, linkedMonths, inspect]);
   const active = annual ? annualSelection?.index ?? null : drag ?? (inspect ? selected ?? null : local);
   const setIndex = (index: number | null) => inspect ? inspect(index) : setLocal(index);
-  const width = annual ? size.width : 900, height = annual ? size.height : compact ? 157 : 250;
-  const left = annual ? (width < 400 ? 55 : 66) : 65;
-  const right = width - (annual ? 12 : 22), top = annual ? 11 : 13, bottom = height - 30;
+  const width = responsive ? size.width : 900, height = responsive ? size.height : compact ? 157 : 250;
+  const left = responsive ? (width < 400 ? 55 : 66) : 65;
+  const right = width - (responsive ? 12 : 22), top = responsive ? 11 : 13, bottom = height - 30;
   const last = months.length - 1;
   const index = active === null ? null : Math.min(Math.max(active, 0), last);
   const { low, high, ticks } = scaleFor(series, isPercent, responsive);
@@ -139,10 +144,10 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
       : months[index].endsWith("-12") ? months[index].slice(0, 4) : monthLabel(months[index]);
   const event = eventMonth ? months.indexOf(eventMonth) : -1;
   const marker = drag ?? event;
-  const tickCount = annual && width < 470 ? 4 : 6;
+  const tickCount = responsive && width < 470 ? 4 : 6;
   const tickMonths = [...new Set(Array.from({ length: tickCount }, (_, i) => Math.round(last * i / (tickCount - 1))))]
-    .filter(i => !annual || i === 0 || i === last || (x(i) - left >= 74 && right - x(i) >= 66));
-  const pointAge = (i: number) => annual?.age(months[i], i === 0) ?? null;
+    .filter(i => !responsive || i === 0 || i === last || (x(i) - left >= 74 && right - x(i) >= 66));
+  const pointAge = (i: number) => (annual ?? monthly)?.age(months[i], Boolean(annual && i === 0)) ?? null;
   const locate = (clientX: number) => {
     const bounds = svg.current!.getBoundingClientRect();
     const position = ((clientX - bounds.left) * width / bounds.width - left) / (right - left);
@@ -187,23 +192,27 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
       {annual ? <span>{line.label}</span> : line.label}
       {showEndValues && <b data-testid={line.endTestId}>{format(line.values[last])}</b>}
     </li>)}</ul>
-    {annual && <div className="avd-chart-axis-label">{annual.axisLabel}</div>}
+    {(annual || monthly) && <div className="avd-chart-axis-label">{(annual ?? monthly)?.axisLabel}</div>}
     <div className="avd-chart-surface">
       <svg ref={svg} className={compact ? "avd-chart-compact" : undefined} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true"
-        onPointerDown={annual ? e => {
+        onPointerDown={responsive ? e => {
           if (e.button !== 0 || !e.isPrimary) return;
-          if (e.pointerType === "mouse") selectWithMouse(e, true);
+          if (e.pointerType === "mouse") {
+            if (annual) selectWithMouse(e, true);
+            else setIndex(locate(e.clientX));
+          }
           else pendingTouch.current = e.pointerId;
         } : undefined}
-        onPointerUp={annual ? e => {
+        onPointerUp={responsive ? e => {
           if (e.pointerType === "mouse" || pendingTouch.current !== e.pointerId) return;
           pendingTouch.current = null;
           const hit = document.elementFromPoint(e.clientX, e.clientY);
           if (!e.currentTarget.contains(hit)) return;
           const next = locate(e.clientX);
-          setAnnualSelection(current => current?.source === "touch" && current.index === next ? null : { index: next, source: "touch" });
+          if (annual) setAnnualSelection(current => current?.source === "touch" && current.index === next ? null : { index: next, source: "touch" });
+          else setIndex(index === next ? null : next);
         } : undefined}
-        onPointerCancel={annual ? e => {
+        onPointerCancel={responsive ? e => {
           if (pendingTouch.current === e.pointerId) pendingTouch.current = null;
         } : undefined}
         onPointerMove={e => {
@@ -216,9 +225,9 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
             if (e.pointerType !== "mouse") return;
             lastMouse.current = null;
             setAnnualSelection(current => current?.source === "mouse" ? null : current);
-          } else if (!focus && drag === null) setIndex(null);
+          } else if ((!linkedMonths || e.pointerType === "mouse") && !focus && drag === null) setIndex(null);
         }}>
-        {annual && <rect width={width} height={height} fill="transparent" pointerEvents="all" />}
+        {responsive && <rect width={width} height={height} fill="transparent" pointerEvents="all" />}
         {ticks.map(tick => <g key={tick}><line x1={left} x2={right} y1={y(tick)} y2={y(tick)} className={tick === 0 ? "avd-axis" : "avd-gridline"} />
           <text x={left - (annual ? 9 : 10)} y={y(tick) + 4} textAnchor="end">{isPercent ? tick + " %" : annual
             ? Math.abs(tick) >= 1e5 && Math.abs(tick) < 1e8 ? `${axisNumber.format(tick / 1e5)} Tsd.` : shortMoney.format(tick / 100)
@@ -257,9 +266,13 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
             parts.at(-1)!.push(i);
           });
           return <g key={line.label}>{parts.map((part, i) => {
-            const points = part.map(p => `${x(p)},${y(line.values[p]!)}`).join(" ");
+            const points = part.flatMap(p => {
+              const jump = line.jump;
+              const balance = `${x(p)},${y(line.values[p]!)}`;
+              return jump?.month === months[p] ? [`${x(p)},${y(jump.before)}`, `${x(p)},${y(jump.after)}`, balance] : [balance];
+            }).join(" ");
             return <g key={i}>
-              {part.length === 1 ? <circle cx={x(part[0])} cy={y(line.values[part[0]]!)} r="4" fill={line.color} /> : <polyline points={points}
+              {part.length === 1 && !line.jump ? <circle cx={x(part[0])} cy={y(line.values[part[0]]!)} r="4" fill={line.color} /> : <polyline points={points}
                 fill="none" stroke={line.color} strokeWidth={line.primary ? "3.2" : annual ? "1.75" : "2.4"}
                 strokeDasharray={line.dashPattern ?? (line.dashed ? "6 5" : undefined)} vectorEffect="non-scaling-stroke" />}
               {annual && part.includes(last) && part.length > 1 &&
@@ -276,7 +289,8 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
           <circle cx={x(marker)} cy={top + 5} r="5" className="avd-event-dot" />
           {moveEvent && <rect x={x(marker) - 12} y={top} width={24} height={bottom - top} fill="transparent" className="avd-event-grab"
             data-testid="avd-crash-marker" onPointerDown={e => {
-              if (e.button !== 0) return;
+              if (e.button !== 0 || !e.isPrimary) return;
+              if (monthly) e.stopPropagation();
               e.currentTarget.setPointerCapture(e.pointerId);
               const next = locate(e.clientX);
               setDrag(next);
@@ -300,7 +314,7 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
       </div>}
     </div>
     <div className="avd-chart-tools">
-    <label ref={annual ? yearControl : undefined} className="avd-chart-keyboard">{annual ? "Jahreswerte erkunden" : "Monatswerte erkunden"}
+    <label ref={responsive ? yearControl : undefined} className="avd-chart-keyboard">{annual ? "Jahreswerte erkunden" : "Monatswerte erkunden"}
       <input type="range" aria-label={`${annual ? "Jahreswerte" : "Monatswerte"} erkunden · ${title}`} min={0} max={Math.max(0, last)} value={index ?? last}
         aria-valuetext={`${periodLabel(index ?? last)}. ${pointAge(index ?? last) !== null ? pointAge(index ?? last) + " Jahre. " : ""}${details.map(line => line.label + " " + format(line.values[index ?? last])).join(". ")}`}
         onFocus={() => {
@@ -324,12 +338,12 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
           else setIndex(next);
         }} />
     </label>
-    {!annual && <details className="avd-chart-alternative"><summary>Wertetabelle · {title}</summary>
-      <div className="avd-table-scroll" tabIndex={0} role="region" aria-label={title}>
+    {!annual && <details className="avd-chart-alternative" onToggle={monthly ? e => setTableOpen(e.currentTarget.open) : undefined}><summary>Wertetabelle · {title}</summary>
+      {(!monthly || tableOpen) && <div className="avd-table-scroll" tabIndex={0} role="region" aria-label={title}>
         <table><thead><tr><th scope="col">Monat</th>{series.map(line => <th key={line.label} scope="col">{line.label}</th>)}</tr></thead>
           <tbody>{months.map((month, i) => <tr key={month}><th scope="row">{monthLabel(month)}</th>
             {series.map(line => <td key={line.label}>{format(line.values[i])}</td>)}</tr>)}</tbody></table>
-      </div>
+      </div>}
     </details>}
     </div>
   </figure>;
