@@ -42,24 +42,41 @@ export function projectCapitalDevelopment(plan: CustomerPlan, caseId: string, te
     const funding = savings.funding;
     const perspective: FundingPerspective = historicalOnly ? "NUR_BELEGTE_HISTORIE"
       : funding ? "BEDINGT_KOMBINIERT" : "OHNE_ZULAGEN";
-    const evaluate = (annualBps: number, basis: FundingPerspective) => calculateCurve({ ...savings, profiles: [] }, {
+    const evaluate = (annualBps: number, basis: FundingPerspective, valueBasis = terms.valueBasis, priceBasis = reservation) =>
+      calculateCurve({ ...savings, profiles: [] }, {
       id: `capital:${basis}:${annualBps}`, scenarioVersion: String(annualBps),
       returnEvidence: { class: "S", source: "A4-net-return", version: String(annualBps) },
-      perspective: basis, valueBasis: terms.valueBasis, contractId: null, model: { mode: "NEUTRAL", annualBps },
-    }, reservation, null);
+      perspective: basis, valueBasis, contractId: null, model: { mode: "NEUTRAL", annualBps },
+    }, priceBasis, null);
     const primary = evaluate(rate, perspective);
     if (primary.status === "O") return primary;
     const issue = ownIssue ?? (primary.value.end.status === "O" ? primary.value.end.reason
       : fundingOpen && !funding ? "FUNDING_SELECTION_OPEN" : null);
-    const scenarios = terms.scenarios ? CUSTOMER_RETURN.offsetsBps.filter(offset => offset !== 0).flatMap(offset => {
+    const scenarios = terms.scenarios ? CUSTOMER_RETURN.offsetsBps.filter(offset => offset !== 0).map(offset => {
       const curve = evaluate(rate + offset, perspective);
-      return curve.status === "computed" ? [{ rate: rate + offset, points: annualCapital(curve.value) }] : [];
+      return { rate: rate + offset, points: curve.status === "computed" ? annualCapital(curve.value) : null };
     }) : [];
     const without = terms.compareWithout && !ownIssue ? evaluate(rate, "OHNE_ZULAGEN") : null;
     return { status: "computed" as const, rate, issue, points: annualCapital(primary.value), scenarios,
-      without: without?.status === "computed" ? annualCapital(without.value) : null, price: reservation };
+      without: without?.status === "computed" ? annualCapital(without.value) : null, price: reservation,
+      otherValue: oppositeEndValue(terms, now, (basis, priceBasis) => evaluate(rate, perspective, basis, priceBasis)) };
   } catch (error) {
     if (!(error instanceof AvdError)) throw error;
     return open(error.code, error.at);
+  }
+}
+
+function oppositeEndValue(terms: CapitalTerms, now: string,
+  evaluate: (basis: CapitalTerms["valueBasis"], price: ReturnType<typeof reservePrice> | null) => ReturnType<typeof calculateCurve>) {
+  const basis = terms.valueBasis === "real" ? "nominal" : "real";
+  try {
+    const { price, inflation } = premiumPriceTerms({ ...terms, valueBasis: basis });
+    const reservation = basis === "real" ? reservePrice(price, BERLIN_CALENDAR, now, inflation) : null;
+    const curve = evaluate(basis, reservation);
+    const end = curve.status === "computed" ? curve.value.specifiedEnd : null;
+    return { basis, price: reservation, cents: end?.status === "computed" ? end.cents : null };
+  } catch (error) {
+    if (!(error instanceof AvdError)) throw error;
+    return { basis, price: null, cents: null };
   }
 }

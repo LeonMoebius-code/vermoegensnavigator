@@ -126,7 +126,8 @@ test("A1 neutral model and A/B route retain answers without creating persisted e
   await expect(page.getByTestId("funding-from-a1")).toContainText("Die Zulagenzuordnung bei mehreren Verträgen ist offen.");
   await enterStep(page, "A4");
   await page.getByRole("checkbox", { name: "Renditespanne von ±3 Prozentpunkten", exact: true }).check();
-  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true }).getByRole("listitem")).toHaveText(["Hauptszenario · 6 %", "3 %", "9 %"]);
+  await expect(page.getByRole("figure", { name: "Kapitalverlauf", exact: true }).getByRole("listitem").locator("span"))
+    .toHaveText(["Hauptszenario · 6 %", "3 %", "9 %"]);
   await expect(page.getByText(/^Berechenbares Kapital ·/)).toBeVisible();
   await expect(page.getByTestId("capital-grants")).toHaveText("0,00 €");
   await enterStep(page, "A1");

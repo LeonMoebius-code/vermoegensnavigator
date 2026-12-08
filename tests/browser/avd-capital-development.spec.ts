@@ -11,6 +11,133 @@ async function enter(page: Page) {
 const capital = (page: Page, part = "end") => page.getByTestId(`capital-${part}`);
 const setRate = (page: Page, value: string) => retirementInput(page, "Nettomodellrendite in %").fill(value);
 const money = (euros: number) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(euros);
+const capitalFigure = (page: Page) => page.getByRole("figure", { name: "Kapitalverlauf", exact: true });
+
+async function enterWithComparisons(page: Page) {
+  await enter(page);
+  await retirementInput(page, "Geburtsjahr (optional)").fill("1995");
+  await retirementInput(page, "Berufsgruppe im Beitragsjahr").selectOption("employee");
+  await retirementInput(page, "Gibt es im Beitragsjahr Kinder mit Kindergeld?").selectOption("no");
+  await enterStep(page, "A4");
+  await retirementInput(page, "Letzter Sparmonat").fill("2056-12");
+  await retirementInput(page, "Monatsrate in Euro").fill("150");
+  await page.getByText("Anfangsbestand und Einmalzahlung", { exact: true }).click();
+  await retirementInput(page, "Anfangsbestand in Euro").fill("10000");
+  await page.getByLabel("Renditespanne von ±3 Prozentpunkten", { exact: true }).check();
+  await page.getByLabel("Vergleich ohne Zulagen", { exact: true }).check();
+}
+
+test("A4.1 polish: end values for both price bases and all rendered comparisons", async ({ page }) => {
+  await enterWithComparisons(page);
+  await retirementInput(page, "Letzter Sparmonat").fill("2027-12");
+  const figure = capitalFigure(page);
+  const rates = [0.06, 0.03, 0.09, 0.06];
+  const values = rates.map((rate, index) => 10000 * (1 + rate) + (index === 3 ? 0 : 1800 * .3)
+    + Array.from({ length: 12 }, (_, i) => 150 * (1 + rate) ** (i / 12)).reduce((a, b) => a + b));
+  const scenarioValues = figure.getByRole("listitem").locator("b");
+  await expect(scenarioValues).toHaveText(values.map(money));
+  await expect(capital(page, "other-basis")).toHaveText(money(values[0] / 1.02));
+  await retirementButton(page, "Kaufkraft").click();
+  await expect(scenarioValues).toHaveText(values.map(value => money(value / 1.02)));
+  await expect(capital(page, "other-basis")).toHaveText(money(values[0]));
+  await retirementInput(page, "Inflation in % pro Jahr").fill("-100");
+  await expect(figure).toHaveCount(0);
+  await retirementButton(page, "Nominal").click();
+  await expect(scenarioValues).toHaveText(values.map(money));
+  await expect(capital(page, "other-basis")).toHaveText("Offen");
+});
+
+test("A4.1 polish: mouse details stay inside the plot area and clear on exit", async ({ page }) => {
+  await enterWithComparisons(page);
+  const figure = capitalFigure(page);
+  const svg = figure.locator("svg");
+  const tooltip = figure.locator(".avd-chart-tooltip");
+  for (const width of [1440, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await svg.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+    const plot = (await svg.boundingBox())!;
+    for (const [x, y] of [[2, 2], [plot.width - 2, 2], [plot.width - 2, plot.height - 2], [2, plot.height - 2]]) {
+      await page.mouse.move(plot.x + x, plot.y + y);
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip.locator("strong")).toContainText(x === 2 ? "Start" : "2056");
+      await expect(tooltip.locator("b")).toHaveCount(8);
+      await expect(figure.locator(".avd-crosshair")).toHaveCount(1);
+      expect(await figure.locator(".avd-crosshair").evaluate(line => (line as SVGLineElement).getTotalLength())).toBeGreaterThan(100);
+      await expect(figure.locator(".avd-chart-selected-point")).toBeVisible();
+      const card = (await tooltip.boundingBox())!;
+      expect(card.x).toBeGreaterThanOrEqual(plot.x - 1);
+      expect(card.x + card.width).toBeLessThanOrEqual(plot.x + plot.width + 1);
+      expect(await tooltip.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(Math.ceil(card.width));
+    }
+    await page.mouse.move(plot.x + plot.width / 2, plot.y - 5);
+    await expect(tooltip).toHaveCount(0);
+    await expect(figure.locator(".avd-crosshair")).toHaveCount(0);
+    expect(plot.x + plot.width).toBeLessThanOrEqual(width);
+    expect(await page.locator(".avd-development").evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(
+      await page.locator(".avd-development").evaluate(node => node.clientWidth));
+  }
+});
+
+test("A4.1 polish: keyboard reads loss, reconciles the year and dismisses selection", async ({ page }) => {
+  await enterWithComparisons(page);
+  await retirementInput(page, "Letzter Sparmonat").fill("2028-03");
+  await setRate(page, "-8");
+  const figure = capitalFigure(page);
+  const tooltip = figure.locator(".avd-chart-tooltip");
+  const years = figure.getByRole("slider", { name: /Jahreswerte erkunden/ });
+  await years.focus();
+  await years.press("End");
+  await expect(tooltip.locator("strong")).toHaveText("03/2028");
+  await expect(tooltip.getByText("Wertentwicklung", { exact: true }).locator("..").locator("b"))
+    .toHaveText((await capital(page, "growth").textContent())!);
+  await expect(figure.locator('path[data-band="negative"]')).toHaveAttribute("d", /^M/);
+  await expect(figure.locator('path[data-band="positive"]')).toHaveAttribute("d", "");
+  const end = (await capital(page).textContent())!.replace(/[^\d,]/g, "").replace(",", ".");
+  const amounts = await Promise.all(["opening", "own", "grants", "growth"].map(part => capital(page, part).textContent()));
+  expect(amounts.reduce((sum, amount) => sum + Number(amount!.replace(/[^\d,-]/g, "").replace(",", ".")), 0))
+    .toBeCloseTo(Number(end), 2);
+  await years.press("ArrowLeft");
+  await expect(tooltip.locator("strong")).toHaveText(/2027.*32 Jahre/);
+  await years.press("Escape");
+  await expect(tooltip).toHaveCount(0);
+  await expect(figure.locator(".avd-crosshair")).toHaveCount(0);
+  await expect(years).toBeFocused();
+  await years.press("Home");
+  await expect(tooltip.locator("strong")).toContainText("Start · 01/2027");
+  await years.press("Tab");
+  await expect(tooltip).toHaveCount(0);
+});
+
+test("A4.1 polish: touch can select, replace and dismiss the mobile details", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: "http://127.0.0.1:4173/vermoegensnavigator/", viewport: { width: 390, height: 844 },
+    isMobile: true, hasTouch: true, locale: "de-DE", timezoneId: "Europe/Berlin",
+  });
+  try {
+    const page = await context.newPage();
+    await enterWithComparisons(page);
+    const figure = capitalFigure(page);
+    const svg = figure.locator("svg");
+    const tooltip = figure.locator(".avd-chart-tooltip");
+    await svg.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+    const plot = (await svg.boundingBox())!;
+    const tap = (offset: number) => page.touchscreen.tap(plot.x + offset, plot.y + 35);
+    await tap(plot.width - 3);
+    await expect(tooltip.locator("strong")).toHaveText(/2056.*61 Jahre/);
+    await expect(tooltip.getByText("Ohne Zulagen", { exact: true })).toBeVisible();
+    expect((await tooltip.boundingBox())!.y).toBeGreaterThanOrEqual(plot.y + plot.height);
+    await tap(3);
+    await expect(tooltip.locator("strong")).toContainText("Start");
+    await tap(3);
+    await expect(tooltip).toHaveCount(0);
+    await tap(plot.width - 3);
+    await retirementButton(page, "Kaufkraft").tap();
+    await expect(tooltip).toHaveCount(0);
+    await expect(figure.locator(".avd-crosshair")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
 
 test("A4.1: exactly 6 % on opening capital through product and adviser changes", async ({ page }) => {
   await enter(page);
