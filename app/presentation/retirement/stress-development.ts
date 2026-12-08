@@ -36,9 +36,10 @@ export function projectStress(args: { plan: CustomerPlan; caseId: string; terms:
   try {
     const { plan, caseId, terms, timeline, explicitPayout, selection, fundingEvidence, fundingOpen, now } = args;
     const { dates, months, defaultMonth } = stressCalendar(timeline, explicitPayout);
-    const { savings, ownIssue, reservation, perspective } = capitalModelBasis(plan, caseId, terms, timeline, selection, fundingEvidence, now);
+    const { savings, ownIssue, reservation, perspective } = capitalModelBasis(
+      plan, caseId, terms, timeline, selection, fundingEvidence, now, dates.valuationEnd);
     requireAvd(!ownIssue, ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments");
-    const inputs = { ...savings, timeline: dates, own: savings.own.filter(event => event.month <= dates.valuationEnd), profiles: [] };
+    const inputs = { ...savings, timeline: { ...savings.timeline, payoutStart: dates.payoutStart }, profiles: [] };
     const month = args.crashMonth ?? defaultMonth;
     requireAvd(months.includes(month), "INVALID_STRESS_EVENT", "stress");
     const stress = { id: "A4.2-once", month, lossBps: lossBps(args.marketLoss), evidence: STRESS_EVIDENCE };

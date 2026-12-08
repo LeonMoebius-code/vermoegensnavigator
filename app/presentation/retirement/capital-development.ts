@@ -33,8 +33,8 @@ export function annualCapital(curve: Curve) {
 }
 
 export function capitalModelBasis(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
-  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, now: string) {
-  const { savings, ownIssue, historicalOnly } = premiumPaymentInputs(plan, caseId, selection, timeline, fundingEvidence);
+  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, now: string, valuationEnd?: string) {
+  const { savings, ownIssue, historicalOnly } = premiumPaymentInputs(plan, caseId, selection, timeline, fundingEvidence, valuationEnd);
   const { price, inflation } = premiumPriceTerms(terms);
   const reservation = terms.valueBasis === "real" ? reservePrice(price, BERLIN_CALENDAR, now, inflation) : null;
   const perspective: FundingPerspective = historicalOnly ? "NUR_BELEGTE_HISTORIE"

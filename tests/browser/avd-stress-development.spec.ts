@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { enterStep, retirementButton, retirementInput, useAdvisorView } from "./ap04b-ux2-helpers";
 
+import { evidenceB, fundingFile, personYear } from "./avd-r88-fixtures";
+
 const money = (value: number) => value.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
 const field = retirementInput;
 const concepts = (page: Page) => page.getByRole("combobox", { name: "Anlagekonzept im Stresstest", exact: true });
@@ -156,4 +158,48 @@ test("A4.2 mobile: marker accepts touch and both charts keep the selected month"
     await retirementButton(page, "Nominal").tap();
     await expect(shares.locator(".avd-crosshair")).toHaveCount(0);
   } finally { await context.close(); }
+});
+
+test("A4.2 HOLD-01: an imported February 2031 special payment survives only in windows containing that month", async ({ page }) => {
+  await enter(page, false, "2029-12");
+  await field(page, "Anfangsbestand in Euro").fill("0");
+  await field(page, "Nettomodellrendite in %").fill("0");
+  await field(page, "Monatsrate in Euro").fill("0");
+
+  await enterStep(page, "A2");
+  await useAdvisorView(page);
+  await page.getByText("Förderbelege und mehrere Verträge", { exact: true }).click();
+  const first = personYear({ children: [], contracts: [{ id: "V1", ownCents: 100000, eligibility: evidenceB }] });
+  const later = personYear({ ...first, year: 2031, contracts: [{ id: "V1", ownCents: 70000, eligibility: evidenceB }] });
+  const evidence = fundingFile([first, later]);
+  const data = { ...evidence, ownPayments: evidence.ownPayments.map((event, i) => ({ ...event, month: i ? "2031-02" : "2027-01" })) };
+  await field(page, "Förderakte auswählen").setInputFiles({ name: "synthetische-sonderzahlung.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(data)) });
+  await expect(page.getByText("Förderakte übernommen.", { exact: true })).toBeVisible();
+
+  await enterStep(page, "A4");
+  await openStress(page);
+  const payout = field(page, "Angenommener Auszahlbeginn");
+  const month = field(page, "Crashmonat");
+  const figure = page.getByRole("figure", { name: "Kapital mit und ohne Crash", exact: true });
+  const feb = figure.getByRole("row", { name: /^02\/2031 / });
+  const jan = figure.getByRole("row", { name: /^01\/2031 / });
+  await payout.fill("2035-01");
+  await month.fill("2031-02");
+  await figure.getByText("Wertetabelle · Kapital mit und ohne Crash", { exact: true }).click();
+  await expect(jan.getByRole("cell")).toHaveText([money(1000), money(1000)]);
+  await expect(feb.getByRole("cell")).toHaveText([money(1700), money(1300)]);
+  await expect(metric(page, "after")).toHaveText(money(600));
+  await expect(figure.getByRole("row", { name: /^12\/2034 / }).getByRole("cell")).toHaveText([money(1700), money(1300)]);
+
+  await month.fill("2031-01");
+  await payout.fill("2031-02");
+  await figure.getByText("Wertetabelle · Kapital mit und ohne Crash", { exact: true }).click();
+  await expect(feb).toHaveCount(0);
+  await expect(jan.getByRole("cell")).toHaveText([money(1000), money(600)]);
+
+  await payout.fill("2035-01");
+  await month.fill("2031-02");
+  await figure.getByText("Wertetabelle · Kapital mit und ohne Crash", { exact: true }).click();
+  await expect(feb.getByRole("cell")).toHaveText([money(1700), money(1300)]);
 });

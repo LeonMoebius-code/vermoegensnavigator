@@ -9,7 +9,13 @@ import { COMFORT_60, COMFORT_100, PRODUCT_IDS, publicScenarioProduct, scenarioPo
   withoutLifecycle, type StressProfile } from "../app/domain/retirement/stress-profiles";
 import { createPremiumSession, PUBLIC_MODEL_RIGHTS } from "../app/domain/retirement/premium-session";
 import { BERLIN_CALENDAR, DEFAULT_INFLATION, reservePrice } from "../app/domain/retirement/premium-price";
-import { lossBps, stressCalendar } from "../app/presentation/retirement/stress-development";
+import { lossBps, projectStress, stressCalendar } from "../app/presentation/retirement/stress-development";
+import { readFundingEvidence } from "../app/domain/retirement/premium-funding-input";
+import { DEFAULT_CAPITAL_TERMS } from "../app/presentation/retirement/capital-development";
+import { emptyCustomerPlan } from "../app/presentation/retirement/customer-plan-adapter";
+import { importBoundFunding, hypothesisBinding } from "../app/presentation/retirement/premium-plan-adapter";
+import { DEFAULT_TIMELINE_DRAFT } from "../app/presentation/retirement/premium-timeline";
+import { confirmedTransfer, evidenceB, evidenceS, fundingFile, personYear } from "../tests/browser/avd-r88-fixtures";
 import { record, reseal, syntheticCatalog } from "../tests/browser/avd-catalog-fixture";
 import { reference } from "../app/domain/retirement/identity-contract";
 import { modelCatalog } from "../app/domain/retirement/model-catalog";
@@ -190,4 +196,71 @@ test("A4.2 R+V caps preserve a lower allocation; six public scenarios bind appro
   }
   assert.deepEqual(PRODUCT_IDS.map(id => Math.round(publicScenarioProduct(id).costBps)), [65, 150, 150, 73, 107, 119]);
   assert.deepEqual(PRODUCT_IDS.map(id => publicScenarioProduct(id).guaranteeRate), [null, null, 1, null, null, .8]);
+});
+
+test("A4.2 HOLD-01: recorded special payment enters both paths at its actual month and only within the model", () => {
+  const draft = emptyCustomerPlan();
+  const plan = { ...draft, capital: { ...draft.capital, start: "2027-01", end: "2029-12", monthly: "0" } };
+  const timeline: Timeline = { valuationStart: "2027-01", valuationEnd: "2029-12", paymentMode: "dated",
+    contributions: { kind: "regular", first: "2027-01", last: "2029-12" }, finalFundingYear: null, payoutStart: null };
+  const original = personYear({ children: [], contracts: [{ id: "V1", ownCents: 120000, eligibility: evidenceB }],
+    allocations: [{ component: "base", contractId: "V1", childId: null, cents: 39000, evidence: evidenceB }] });
+  const special = personYear({ ...original, year: 2031, allocations: [], contracts: [{ id: "V1", ownCents: 70000, eligibility: evidenceB }] });
+  const border = personYear({ ...original, year: 2034, allocations: [], contracts: [{ id: "V1", ownCents: 20000, eligibility: evidenceB }] });
+  const excluded = personYear({ ...original, year: 2035, allocations: [], contracts: [{ id: "V1", ownCents: 90000, eligibility: evidenceB }] });
+  const grant = confirmedTransfer(original, 39000, "V1", "2031-02");
+  const dossier = fundingFile([original, special, border, excluded], [grant]);
+  const records = dossier.ownPayments.map((item, index) => ({ ...item, month: ["2027-01", "2031-02", "2034-12", "2035-01"][index],
+    kind: index === 0 ? "regular" : "special", amountEvidence: index === 0 ? evidenceS : evidenceB }));
+  const withEvidence = (ownPayments: typeof records) => importBoundFunding(plan, DEFAULT_TIMELINE_DRAFT,
+    readFundingEvidence({ ...dossier, ownPayments }), null);
+  const binding = withEvidence(records);
+  const run = (explicitPayout: string, crashMonth: string, fundingEvidence = binding) =>
+    projectStress({ plan, caseId: "HOLD-01", terms: { ...DEFAULT_CAPITAL_TERMS, netReturn: "0" }, timeline,
+      explicitPayout, selection: null, fundingEvidence, fundingOpen: false, scenario: { kind: "equity" },
+      defensiveReturn: "0", crashMonth, marketLoss: "-40", compare: false, existingContract: true, now: "2026-12-08T10:00:00.000Z" });
+  const checkLong = () => {
+    const result = run("2035-01", "2031-02");
+    assert.equal(result.status, "computed");
+    for (const [curve, after, end] of [[result.base, 229000, 249000], [result.stressed, 181000, 201000]] as const) {
+      const ordered = [...curve.ownPaymentEvents].sort((a, b) => a.month.localeCompare(b.month));
+      assert.deepEqual(ordered.map(e => [e.id, e.month, e.kind, e.cents]), [
+        ["P-V1-2027", "2027-01", "regular", 120000], ["P-V1-2031", "2031-02", "special", 70000],
+        ["P-V1-2034", "2034-12", "special", 20000],
+      ]);
+      assert.deepEqual(curve.grantEvents.map(e => [e.id, e.month, e.cents]), [[grant.id, "2031-02", 39000]]);
+      const feb = curve.rows.find(row => row.month === "2031-02");
+      assert.deepEqual(feb?.balance, { status: "computed", cents: after });
+      assert.deepEqual(curve.specifiedEnd, { status: "computed", cents: end });
+    }
+  };
+  checkLong();
+  const shortened = run("2031-02", "2031-01");
+  assert.equal(shortened.status, "computed");
+  for (const [curve, expected] of [[shortened.base, 120000], [shortened.stressed, 72000]] as const) {
+    assert.equal(curve.rows.at(-1)?.month, "2031-01");
+    assert.deepEqual(curve.ownPaymentEvents.map(e => e.id), ["P-V1-2027"]);
+    assert.deepEqual(curve.grantEvents, []);
+    assert.deepEqual(curve.specifiedEnd, { status: "computed", cents: expected });
+  }
+  checkLong();
+
+  const wrongTerm = withEvidence(records.map(event => event.month === "2031-02"
+    ? { ...event, kind: "regular", amountEvidence: evidenceS } : event));
+  const blocked = run("2035-01", "2031-02", wrongTerm);
+  assert.equal(blocked.status === "O" && blocked.reason, "OWN_CONTRACT_YEAR_OPEN");
+
+  const schedule = { version: "late-grant-booking", firstYear: 2027, lastYear: 2027, events: [{
+    personId: original.personId, year: 2027, component: "base", childId: null, contractId: "V1", month: "2031-02", cents: 39000,
+    confirmedBookingIds: [],
+  }] };
+  const assumed = importBoundFunding(plan, DEFAULT_TIMELINE_DRAFT, readFundingEvidence({
+    ...fundingFile([original]), chosenSchedule: schedule, ownPayments: [records[0]],
+  }), null);
+  assert.ok(assumed.activation);
+  assert.equal(assumed.activation, hypothesisBinding(plan, timeline, assumed));
+  const approved = run("2035-01", "2031-02", assumed);
+  assert.equal(approved.status === "computed" && approved.base.grantEvents[0]?.month, "2031-02");
+  const revoked = run("2035-01", "2031-02", { ...assumed, activation: null });
+  assert.equal(revoked.status === "computed" && revoked.base.grantEvents.length, 0);
 });
