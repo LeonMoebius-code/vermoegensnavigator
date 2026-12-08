@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { monthIndex } from "../../domain/retirement/premium-calendar";
 
 export type ChartSeries = {
@@ -112,7 +112,7 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
   const dragIndex = useRef<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [legacyDrag, setLegacyDrag] = useState<number | null>(null);
-  const endDrag = useCallback(() => {
+  const endDrag = useMemo(() => () => {
     const pointer = dragPointer.current;
     dragPointer.current = null;
     dragIndex.current = null;
