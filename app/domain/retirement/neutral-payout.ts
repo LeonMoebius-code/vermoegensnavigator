@@ -1,20 +1,16 @@
 import { requireAvd } from "./avd-data";
-import { advanceSavingsMonth, applyFactor, basisPoints, euros, monthlyFactor, outputCents, splitBalance } from "./model-decimal";
-import { monthIndex, shiftMonth } from "./premium-calendar";
+import { advanceSavingsMonth, applyFactor, basisPoints, euros, monthlyFactor, outputCents } from "./model-decimal";
+import { shiftMonth } from "./premium-calendar";
 import { CUSTOMER_RETURN } from "./premium-series";
 import { SCALE } from "./projection-decimal";
+import { payoutDuration, payoutSplit } from "./product-payout";
 
 export function calculateNeutralPayout(capitalCents: number, start: string, endExclusive: string, annualBps: number, lumpBps: number) {
-  const count = monthIndex(endExclusive) - monthIndex(start);
-  requireAvd(count > 0 && count <= 1200, "PAYOUT_DURATION_INVALID", "end");
-  requireAvd(Number.isSafeInteger(capitalCents) && capitalCents >= 0, "PAYOUT_CAPITAL_OPEN", "capital");
-  requireAvd(Number.isInteger(lumpBps) && lumpBps >= 0 && lumpBps <= 3000, "PAYOUT_LUMP_INVALID", "lump");
+  const count = payoutDuration(start, endExclusive);
+  const { lumpCents, planStartCents } = payoutSplit(capitalCents, lumpBps, start);
   requireAvd(Number.isInteger(annualBps) && annualBps >= CUSTOMER_RETURN.minBps && annualBps <= CUSTOMER_RETURN.maxBps,
     "TOTAL_RETURN_RANGE", "payoutReturn");
 
-  const [lump] = splitBalance(euros(capitalCents), [lumpBps]);
-  const lumpCents = outputCents(lump, start);
-  const planStartCents = capitalCents - lumpCents;
   let balance = euros(planStartCents);
   const factor = monthlyFactor(SCALE + basisPoints(annualBps), "payoutReturn");
   // Equivalent to K * i / (1 - (1+i)^(-n)), including the limit at i = 0.

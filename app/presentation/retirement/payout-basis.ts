@@ -1,11 +1,12 @@
 import { jsonHash } from "../../domain/case/recovery-hash";
+import { type GuaranteeYears, type HybridPools, type SeparatePayoutCost, type Surplus, type TaxPosition } from "../../domain/retirement/product-payout";
 import { requireAvd } from "../../domain/retirement/avd-data";
 import { monthIndex, shiftMonth, type Timeline } from "../../domain/retirement/premium-calendar";
 import { modelIssue, newPremiumIdentity, type Cashflow, type Evidence } from "../../domain/retirement/premium-contract";
 import { claimVersion } from "../../domain/retirement/premium-funding";
 import { BERLIN_CALENDAR, priceComparisonBasis, reservePrice } from "../../domain/retirement/premium-price";
 import { CUSTOMER_RETURN, type calculateCurve } from "../../domain/retirement/premium-series";
-import { publicScenarioProduct, PRODUCT_IDS, PRODUCT_RETURNS, withoutLifecycle } from "../../domain/retirement/stress-profiles";
+import { publicScenarioProduct, PRODUCT_IDS, PRODUCT_RETURNS, withoutLifecycle, type ScenarioProductId } from "../../domain/retirement/stress-profiles";
 import { capitalModelCurves, type CapitalTerms } from "./capital-development";
 import type { CustomerPlan } from "./customer-plan-adapter";
 import { parseEuroCents } from "./direct-grant-adapter";
@@ -15,7 +16,7 @@ import type { TimelineDraft } from "./premium-timeline";
 import { chosenScenario, projectStress, type StressSettings } from "./stress-development";
 
 export type PayoutSource = "main" | "lower" | "higher" | "without" | "reference" | "stress" | "alternateReference" | "alternateStress" | "confirmed";
-type Position = { readonly kind: "funded" | "unfunded" | "unknown"; readonly cents: number | null };
+type Position = TaxPosition;
 type TaxPayment = Cashflow & { readonly personId: string | null; readonly regime: string | null; readonly attribution: Position["kind"] };
 type Curve = Extract<ReturnType<typeof calculateCurve>, { status: "computed" }>["value"];
 
@@ -27,6 +28,20 @@ export type PayoutProof = {
   readonly cents: number;
   readonly evidence: Evidence & { readonly class: "B" };
   readonly taxCapital: readonly Position[] | null;
+  readonly productId?: ScenarioProductId;
+  readonly contractTerms?: { start: string; earlierStatutoryPension: string };
+};
+
+export type AnnuityProof = {
+  scope: string;
+  contractId: string;
+  offerDate: string;
+  validUntil: string;
+  reference: string;
+  factorCents: number | null;
+  guaranteedCents: number | null;
+  totalCents: number | null;
+  smallPensionCents: number | null;
 };
 
 export type PayoutProofs = {
@@ -34,6 +49,9 @@ export type PayoutProofs = {
   readonly contractId: string;
   readonly minimum?: PayoutProof;
   readonly confirmed?: PayoutProof;
+  readonly annuity?: AnnuityProof;
+  readonly hybrid?: { scope: string; reference: string; pools: HybridPools };
+  readonly cost?: { scope: string; reference: string; cost: SeparatePayoutCost };
 };
 
 export type PayoutProofScope = {
@@ -60,11 +78,13 @@ export function recordPayoutProof(prior: PayoutProofs | null, scope: PayoutProof
   const current = currentPayoutProofs(prior, scope);
   const contractId = scope.contractId ?? current?.contractId ?? proof.contractId;
   if (!matchesPayoutProof(proof, { ...scope, contractId })) return prior;
-  return { ...current, binding: scope.binding, contractId, [proof.kind]: proof };
+  return { ...current, binding: scope.binding, contractId, [proof.kind]: proof,
+    ...(proof.kind === "confirmed" ? { annuity: undefined, hybrid: undefined, cost: undefined } : {}) };
 }
 
 export function confirmPayoutProof(input: { kind: PayoutProof["kind"]; payout: string; month: string;
-  amount: string; contractId: string; reference: string; attested: boolean; funded: string; unfunded: string }, binding: string, expectedContractId: string | null = null): PayoutProof | null {
+  amount: string; contractId: string; reference: string; attested: boolean; funded: string; unfunded: string;
+  productId?: ScenarioProductId; contractTerms?: PayoutProof["contractTerms"] }, binding: string, expectedContractId: string | null = null): PayoutProof | null {
   const contractId = input.contractId.trim();
   const cents = parseEuroCents(input.amount);
   const funded = input.funded ? parseEuroCents(input.funded) : null;
@@ -74,6 +94,8 @@ export function confirmPayoutProof(input: { kind: PayoutProof["kind"]; payout: s
     || !contractId || expectedContractId !== null && expectedContractId !== contractId || !input.reference.trim() || input.funded && funded === null
     || input.unfunded && unfunded === null || allocated > cents) return null;
   return { kind: input.kind, binding, contractId, month: input.month, cents,
+    productId: input.productId,
+    contractTerms: input.contractTerms,
     evidence: { class: "B", source: input.reference.trim(), version: newPremiumIdentity() },
     taxCapital: input.kind === "confirmed" ? [
       { kind: "funded", cents: funded }, { kind: "unfunded", cents: unfunded }, { kind: "unknown", cents: cents - allocated },
@@ -129,6 +151,7 @@ export function projectPayoutBasis(args: {
     fundingOpen, stressSettings, existingContract, now, source } = args;
   try {
     let curve: Curve, assumptions: string, inputs: unknown, grantRemainderOpen = false;
+    let product: ScenarioProductId | null = null, contributionWeights: readonly number[] | null = null;
     const nominal = { ...terms, valueBasis: "nominal" as const };
     const register = fundingEvidence?.data.register ?? selection?.register ?? null;
     const stressPath = source === "reference" || source === "stress" || source === "alternateReference" || source === "alternateStress";
@@ -149,6 +172,8 @@ export function projectPayoutBasis(args: {
       const activeProfile = alternate ? withoutLifecycle(scenario) ?? scenario : scenario;
       const profile = activeProfile.kind;
       const productId = PRODUCT_IDS.find(id => id === profile);
+      product = productId ?? null;
+      contributionWeights = activeProfile.kind === "ruv-garantie-80" ? activeProfile.weights : null;
       const profileLabel = activeProfile.kind === "custom" ? `${activeProfile.equity} % Aktien`
         : activeProfile.kind === "lifecycle" ? `Ablaufmanagement · Aktienquote ${activeProfile.from} auf ${activeProfile.to} %`
           : scenarioNames[profile as keyof typeof scenarioNames];
@@ -192,7 +217,6 @@ export function projectPayoutBasis(args: {
     let price = null;
     try { price = payoutPrice(terms, now); }
     catch (error) { modelIssue(error); }
-    const product = stressPath && PRODUCT_IDS.some(id => id === stressSettings.model) ? stressSettings.model : null;
     return { status: "computed" as const, nominalCents: balance.cents, price, assumptions,
       provenance: {
         caseId, caseRevision, personId: fundingEvidence ? null : caseId, product, source, valuationEnd: calendar.valuationEnd, payout: calendar.payout,
@@ -201,7 +225,40 @@ export function projectPayoutBasis(args: {
         evidence: curve.returnEvidence, perspective: curve.fundingPerspective,
         fundingOpen: grantRemainderOpen || curve.fundingIssues.length > 0, payments, taxCapital,
         assetPools: curve.rows.at(-1)?.portfolio?.fundPools ?? null,
+        portfolio: curve.rows.at(-1)?.portfolio ?? null, contributionWeights,
       },
     };
   } catch (error) { return modelIssue(error); }
+}
+
+export function annuityProofScope(args: { binding: string; confirmed: PayoutProof | null; productId: ScenarioProductId | undefined;
+  tariff: string | null; capitalCents: number | null; lumpBps: number | null; guarantee: GuaranteeYears; surplus: Surplus }) {
+  const { binding, confirmed, productId, tariff, capitalCents, lumpBps, guarantee, surplus } = args;
+  if (!binding || !confirmed || !productId || confirmed.productId !== productId || !tariff || capitalCents !== confirmed.cents || lumpBps === null) return "";
+  return jsonHash([binding, confirmed.contractId, confirmed.evidence.version, productId, tariff,
+    confirmed.month, capitalCents, lumpBps, guarantee, surplus]);
+}
+
+export function validPayoutDay(value: string) {
+  const date = new Date(value);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function activeAnnuityProof(proof: AnnuityProof | undefined, scope: string, contractId: string | null, today: string) {
+  return proof && scope && proof.scope === scope && proof.contractId === contractId
+    && proof.offerDate <= today && today <= proof.validUntil ? proof : null;
+}
+
+export function confirmAnnuityProof(input: { scope: string; contractId: string; reference: string; attested: boolean;
+  offerDate: string; validUntil: string; today: string; factor: string; guaranteed: string; total: string; smallPension: string }): AnnuityProof | null {
+  const { scope, contractId, offerDate, validUntil, today } = input;
+  const reference = input.reference.trim();
+  if (!scope || !contractId || !reference || !input.attested || !validPayoutDay(offerDate) || !validPayoutDay(validUntil)
+    || offerDate > today || validUntil < today) return null;
+  const entries = [input.factor, input.guaranteed, input.total, input.smallPension].map(value => value.trim());
+  const [factorCents, guaranteedCents, totalCents, smallPensionCents] = entries.map(value => value ? parseEuroCents(value) : null);
+  const values = [factorCents, guaranteedCents, totalCents, smallPensionCents];
+  if (entries.some((value, i) => value && values[i] === null) || values.every(value => value === null)
+    || totalCents !== null && guaranteedCents !== null && totalCents < guaranteedCents) return null;
+  return { scope, contractId, reference, offerDate, validUntil, factorCents, guaranteedCents, totalCents, smallPensionCents };
 }

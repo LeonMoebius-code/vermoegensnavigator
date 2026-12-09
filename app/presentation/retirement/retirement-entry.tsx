@@ -528,6 +528,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
           selection={capitalSelection} caseId={premiumId} caseRevision={premiumRevision} fundingEvidence={fundingEvidence}
           fundingOpen={capitalFundingOpen} screenAllowed={screenAllowed} existingContract={existingContract} previewBlocked={previewBlocked}
           multipleContracts={multipleContracts} advisor={advisor} proofs={payoutProofs}
+          finderContext={finderContext} selectedProducts={productFinder.selected}
           changeProofs={update => { setPayoutProofs(update); setDirty(true); }}
           editCapital={() => navigateA("a4")} editStress={() => { navigateA("a4"); setAnalysis("stress"); setTariffStress(false); }} />
         : <>

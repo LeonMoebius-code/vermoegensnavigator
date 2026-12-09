@@ -332,3 +332,234 @@ test("A5.1 HOLD-01: maintains one contract through replacement, removal, deliber
   await source(page).selectOption("main");
   await expect(amount(page)).toHaveText(money(94000));
 });
+
+const product = (page: Page) => retirementInput(page, "Produkt für die Auszahlung");
+const form = (page: Page) => page.getByLabel(/^Auszahlform/);
+const endAge = (page: Page) => page.getByLabel(/^Auszahlende mit Lebensalter/);
+const payoutReturn = (page: Page) => retirementInput(page, "Auszahlungsrendite in % p. a.");
+const guarantee = (page: Page) => retirementInput(page, "Rentengarantiezeit");
+const guaranteed = (page: Page) => page.getByTestId("payout-guaranteed");
+
+test("A5.2: product switching, R+V annual rates and shared monthly chart navigation", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await enter(page);
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await expect(endAge(page)).toHaveValue("90");
+  await expect(rate(page)).toHaveText(money(1249.86));
+  await captureProductPayout(page, info, "01-Desktop-Neutral.png");
+
+  await product(page).selectOption("ruv-standard");
+  await expect(endAge(page)).toHaveValue("85");
+  await endAge(page).fill("90");
+  await payoutReturn(page).fill("2");
+  await expect(rate(page)).toHaveText(money(905.80));
+  const monthlyChart = page.getByRole("figure", { name: "Monatliche Bruttoauszahlung" });
+  await expect(monthlyChart).toBeVisible();
+  const navigator = chart(page).getByRole("slider", { name: /Monatswerte erkunden/ });
+  await navigator.focus();
+  await navigator.press("Home");
+  for (let i = 0; i < 13; i++) await navigator.press("ArrowRight");
+  await expect(monthlyChart.locator(".avd-chart-tooltip")).toContainText(money(924.36));
+  await captureProductPayout(page, info, "02-Desktop-RUV-Fondsplan.png");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".avd-payout-plot .avd-crosshair")).toHaveCount(0);
+  await retirementButton(page, "Kaufkraft").click();
+  await expect(rate(page)).toHaveText(money(905.80 / 1.02 ** (97 / 12)));
+  await retirementButton(page, "Nominal").click();
+  await endAge(page).fill("95");
+  await expect(rate(page)).toHaveText(money(744.05));
+  await endAge(page).fill("96");
+  await expect(rate(page)).toHaveCount(0);
+  await endAge(page).fill("90");
+  await page.getByText("Tarifmerkmale, Voraussetzungen und Todesfall", { exact: true }).click();
+  await expect(page.getByText(/12 Monate vor Beginn.*6 bis 1 Monate vor Beginn/)).toBeVisible();
+
+  for (const id of ["basis", "pro", "garantie", "ruv-individuell", "ruv-garantie-80"]) {
+    await product(page).selectOption(id);
+    const union = !id.startsWith("ruv-");
+    await expect(form(page).locator('option[value="annuity"]')).toHaveCount(union ? 0 : 1);
+    await expect(monthlyChart).toHaveCount(union ? 0 : 1);
+    if (union) {
+      await expect(page.getByText(/Die tatsächliche Rate kann abweichen/)).toBeVisible();
+      await expect(endAge(page)).toHaveValue(id === "basis" ? "85" : "90");
+    }
+  }
+  await product(page).selectOption("neutral");
+  await expect(endAge(page)).toHaveValue("90");
+});
+
+test("A5.2: lifetime model, separate documented values and irreversible lapse when scope changes", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await enter(page);
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await product(page).selectOption("ruv-individuell");
+  await form(page).selectOption("annuity");
+  await expect(rate(page)).toHaveText(money(750));
+  await expect(guaranteed(page)).toHaveText("Offen");
+  await expect(endAge(page)).toHaveCount(0);
+  await expect(payoutReturn(page)).toHaveCount(0);
+  await expect(chart(page)).toHaveCount(0);
+  const factor = page.getByLabel(/^Modellfaktor in Euro/);
+  for (const [value, expected] of [["25", 625], ["35", 875], ["0", 0]] as const) {
+    await factor.fill(value);
+    await expect(rate(page)).toHaveText(money(expected));
+  }
+  await factor.fill("-1");
+  await expect(rate(page)).toHaveCount(0);
+  await factor.fill("30");
+  await lump(page).fill("30");
+  await expect(rate(page)).toHaveText(money(525));
+  await captureProductPayout(page, info, "03-Notebook-Leibrente.png");
+
+  await useAdvisorView(page);
+  await page.getByText("Vertrags- oder Angebotswert belegen").click();
+  await submitProof(page, "confirmed", "250000", "V1");
+  await source(page).selectOption("confirmed");
+  await page.getByText("Rentenfaktor oder individuelles Angebot belegen").click();
+  const fillOffer = async () => {
+    await retirementInput(page, "Beleg zum Rentenangebot").fill("Synthetisches Angebot V1");
+    await retirementInput(page, "Angebotsdatum").fill("2026-12-01");
+    await retirementInput(page, "Gültig bis").fill("2026-12-31");
+    await retirementInput(page, "Belegter Faktor je 10.000 €").fill("25");
+    await retirementInput(page, "Garantierte Monatsrente in Euro").fill("420");
+    await retirementInput(page, "Unverbindliche Gesamtrente in Euro").fill("500");
+    await page.getByRole("checkbox", { name: /Ich habe Person, Vertrag, Tarif/ }).check();
+    await retirementButton(page, "Rentenbeleg übernehmen").click();
+  };
+  await fillOffer();
+  await expect(guaranteed(page)).toHaveText(money(420));
+  await expect(page.getByTestId("payout-offer-total")).toHaveText(money(500));
+  await expect(rate(page)).toHaveText(money(525));
+  await guarantee(page).selectOption("10");
+  await expect(guaranteed(page)).toHaveText("Offen");
+  await page.getByText("Tarifmerkmale, Voraussetzungen und Todesfall", { exact: true }).click();
+  await page.getByLabel(/^Todesmonat/).fill("2038-01");
+  await expect(page.getByTestId("payout-death")).toContainText("83 verbleibende Monatszahlungen");
+  await guarantee(page).selectOption("0");
+  await expect(guaranteed(page)).toHaveText("Offen");
+
+  await page.getByText("Rentenfaktor oder individuelles Angebot belegen").click();
+  await fillOffer();
+  await lump(page).fill("0");
+  await expect(guaranteed(page)).toHaveText("Offen");
+  await lump(page).fill("30");
+  await expect(guaranteed(page)).toHaveText("Offen");
+  await product(page).selectOption("ruv-standard");
+  await expect(source(page)).toHaveValue("main");
+  await product(page).selectOption("ruv-individuell");
+  await form(page).selectOption("annuity");
+  await expect(guaranteed(page)).toHaveText("Offen");
+  await expect(source(page).locator('option[value="confirmed"]')).toHaveCount(0);
+});
+
+test("A5.2: hybrid transition from documented pools preserves gross value and leaves missing data open", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await enter(page, "100000");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await product(page).selectOption("ruv-garantie-80");
+  await page.getByText("Anlageübergang Garantie 80 · Aufteilung offen").click();
+  await expect(page.getByText(/Die Bruttosimulation bleibt verfügbar/)).toBeVisible();
+  await captureProductPayout(page, info, "04-Notebook-Hybrid-offen.png");
+  await useAdvisorView(page);
+  await page.getByText("Vertrags- oder Angebotswert belegen").click();
+  await submitProof(page, "confirmed", "100000", "H1");
+  await source(page).selectOption("confirmed");
+  await page.getByText("Anlageübergang Garantie 80 · Aufteilung offen").click();
+  await page.getByText("Guthaben und Beitragsgewichte belegen").click();
+  await retirementInput(page, "Sicherungsguthaben in Euro").fill("80000");
+  await retirementInput(page, "Aktien in Euro").fill("15000");
+  await retirementInput(page, "Anleihen in Euro").fill("5000");
+  await retirementInput(page, "Beitragsgewicht Aktien in %").fill("60");
+  await retirementInput(page, "Beitragsgewicht Anleihen in %").fill("40");
+  await retirementInput(page, "Beleg zur Anlageaufteilung").fill("Synthetische Pools H1");
+  await page.getByRole("checkbox", { name: /Ich habe die Bestände/ }).check();
+  await retirementButton(page, "Anlageaufteilung übernehmen").click();
+  const hybrid = page.getByText("Anlageübergang Garantie 80 · Mit belegten Guthaben").locator("..");
+  await expect(hybrid).toContainText(money(63000));
+  await expect(hybrid).toContainText(money(37000));
+  await expect(amount(page)).toHaveText(money(100000));
+  await hybrid.getByText("Guthaben und Beitragsgewichte belegen").click();
+  await captureProductPayout(page, info, "05-Notebook-Hybrid-Uebergang.png");
+  await payoutReturn(page).fill("0");
+  await page.getByText("Einmalige Auszahlkosten belegen", { exact: true }).click();
+  await retirementInput(page, "Belegte Auszahlkosten in Euro").fill("100001");
+  await retirementInput(page, "Kostenmonat").fill("2035-01");
+  await retirementInput(page, "Beleg zu den Auszahlkosten").fill("Synthetische Kosten H1");
+  await page.getByRole("checkbox", { name: /Ich habe diesen einmaligen Abzug/ }).check();
+  await page.getByRole("checkbox", { name: /bereits in der Rendite/ }).check();
+  await retirementButton(page, "Kostenbeleg übernehmen").click();
+  await expect(rate(page)).toHaveText(money(462.96));
+  await page.getByRole("checkbox", { name: /bereits in der Rendite/ }).uncheck();
+  await retirementButton(page, "Kostenbeleg übernehmen").click();
+  await expect(rate(page)).toHaveText(money(0));
+  await expect(page.getByTestId("payout-total")).toHaveText(money(0));
+  await retirementButton(page, "Kostenbeleg entfernen").click();
+  await lump(page).fill("30");
+  await expect(hybrid).toContainText(money(44100));
+  await expect(hybrid).toContainText(money(25900));
+  await form(page).selectOption("annuity");
+  await expect(page.getByText(/vollständig im Sicherungsvermögen/)).toBeVisible();
+  await expect(hybrid).toHaveCount(0);
+});
+
+test("A5.2: small pension uses full capital, aggregates the matching provider and explains postponement", async ({ page }) => {
+  await enter(page, "13381,20");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await useAdvisorView(page);
+  await product(page).selectOption("ruv-standard");
+  await page.getByText("Vertrags- oder Angebotswert belegen").click();
+  await page.getByText("Belegte Voraussetzungen (optional)").click();
+  await retirementInput(page, "Abschlussmonat im neuen AVD-Tarif").fill("2027-01");
+  await submitProof(page, "confirmed", "13381,20", "K1");
+  await source(page).selectOption("confirmed");
+  // A synthetic start-year limit exercises the comparison without promoting the 2027 reference to 2035.
+  await page.getByText("Kleinbetragsrente prüfen", { exact: true }).click();
+  await expect(page.getByTestId("payout-small-result")).toContainText("Grenze für das Auszahljahr ist offen");
+  await expect(page.getByText(/innerhalb von vier Wochen nach der Mitteilung.*1\. Januar des Folgejahres/)).toBeVisible();
+  await retirementInput(page, "Angenommene Monatsgrenze 2035 in Euro (optional)").fill("61,95");
+  await retirementInput(page, "Weitere geförderte Verträge bei R+V").selectOption("none");
+  await lump(page).fill("30");
+  await expect(page.getByTestId("payout-small-result")).toContainText("genau auf der Grenze");
+  await expect(page.getByText(/Eine Abfindung setzt die Zulässigkeit/)).toBeVisible();
+  await expect(rate(page)).toBeVisible();
+  await retirementInput(page, "Weitere geförderte Verträge bei R+V").selectOption("aggregate");
+  await retirementInput(page, "Maßgebliche Monatsbeträge der weiteren Verträge zusammen in Euro").fill("30");
+  await expect(page.getByTestId("payout-small-result")).toContainText("über der Grenze");
+  await form(page).selectOption("annuity");
+  await page.getByText("Kleinbetragsrente prüfen", { exact: true }).click();
+  await expect(page.getByTestId("payout-small-result")).toContainText("belegte gleichmäßige Verrentung");
+  await expect(guaranteed(page)).toHaveText("Offen");
+});
+
+async function captureProductPayout(page: Page, info: TestInfo, name: string) {
+  if (process.env.AVD_A52_SCREENSHOTS) await page.screenshot({ path: info.outputPath(name), fullPage: true });
+}
+
+test("A5.2: an explicit matching A4.2 hybrid path supplies pools and cannot leak into a different product", async ({ page }) => {
+  await enter(page, "100000");
+  await retirementButton(page, "Dynamischer Stresstest").click();
+  await date(page).fill("2035-01");
+  await retirementButton(page, "Produktszenario").click();
+  await page.getByRole("combobox", { name: "Produkt im Stresstest" }).selectOption("ruv-garantie-80");
+  await page.getByRole("combobox", { name: "Modellvariante" }).selectOption("60");
+  const modeled = await page.getByTestId("stress-end-base").getAttribute("data-cents");
+  expect(Number(modeled)).toBeGreaterThan(10000000);
+  await enterStep(page, "A5");
+  await product(page).selectOption("ruv-garantie-80");
+  await expect(source(page)).toHaveValue("main");
+  await expect(amount(page)).toHaveText(money(100000));
+  await expect(page.getByText("Anlageübergang Garantie 80 · Aufteilung offen")).toBeVisible();
+  await source(page).selectOption("reference");
+  await expect(amount(page)).toHaveText(money(Number(modeled) / 100));
+  await page.getByText("Anlageübergang Garantie 80 · A4-Modell", { exact: true }).click();
+  await expect(page.getByText("Aktien nach dem Übergang", { exact: true })).toBeVisible();
+  await product(page).selectOption("ruv-individuell");
+  await expect(rate(page)).toHaveCount(0);
+  await expect(page.getByText(/A4-Produktpfad gehört zu einem anderen Produkt/)).toBeVisible();
+  await source(page).selectOption("main");
+  await expect(amount(page)).toHaveText(money(100000));
+});
