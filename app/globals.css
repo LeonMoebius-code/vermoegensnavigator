@@ -8928,3 +8928,15 @@ body[data-print-mode="customer"] .internal-only {
 @container retirement-journey (max-width: 720px) {
   .avd-payout-controls { grid-row: 2; }
 }
+.avd-payout-product-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+.avd-payout-product-heading strong { color: var(--navy); font-size: 1.05rem; }
+.avd-payout-product-heading span { color: var(--avd-subtle); font-size: .85rem; }
+.avd-payout .avd-payout-condition { margin-bottom: 8px; }
+.avd-payout-offer { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--avd-edge); border-radius: 8px; }
+.avd-payout-checks { display: grid; gap: 7px; }
+.avd-payout-checks dt { font-weight: 650; color: var(--navy); }
+.avd-payout-checks dd { margin: 0; color: var(--avd-subtle); }
+.avd-payout-inline { display: grid; gap: 5px; max-width: 20rem; }
+.avd-payout-fund-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.avd-workspace .avd-payout-dynamic .avd-chart svg { height: clamp(150px, 19vh, 185px); }
+.avd-workspace .avd-payout-dynamic .avd-chart svg.avd-chart-compact { height: 128px; }
