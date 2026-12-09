@@ -174,15 +174,7 @@ test("A5.1: model changes, separate documented amounts, zero and unknown capital
 
   await useAdvisorView(page);
   await page.getByText("Vertrags- oder Angebotswert belegen").click();
-  const record = async (kind: string, value: string) => {
-    await retirementInput(page, "Wertart").selectOption(kind);
-    await retirementInput(page, "Betrag in Euro").fill(value);
-    await retirementInput(page, "Bezugsmonat").fill("2035-01");
-    await retirementInput(page, "Vertragsreferenz").fill("Synthetischer Vertrag");
-    await retirementInput(page, "Belegreferenz").fill("Synthetisches Angebot");
-    await page.getByRole("checkbox", { name: /Ich habe den Beleg/ }).check();
-    await retirementButton(page, "Belegwert übernehmen").click();
-  };
+  const record = (kind: "minimum" | "confirmed", value: string) => submitProof(page, kind, value, "Synthetischer Vertrag");
   await record("minimum", "100000");
   await details(page).click();
   await expect(page.getByText(money(100000) + " · 01/2035")).toBeVisible();
@@ -230,4 +222,113 @@ test("A5.1: touch exploration closes outside the chart", async ({ browser, baseU
     await page.touchscreen.tap(plot.x + 20, plot.y + 30);
     await expect(chart(page).locator(".avd-chart-tooltip")).toBeVisible();
   } finally { await page.context().close(); }
+});
+
+const proofInput = (page: Page) => retirementInput(page, "Vertragsreferenz");
+const proofAmount = (page: Page, kind: "confirmed" | "minimum") =>
+  page.locator("dt").filter({ hasText: kind === "minimum" ? "Belegte Mindestleistung" : "Bestätigtes Startkapital" })
+    .locator("..").locator("dd");
+
+async function enterProofs(page: Page) {
+  await enter(page, "95000");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await useAdvisorView(page);
+  await details(page).click();
+  await page.getByText("Vertrags- oder Angebotswert belegen").click();
+}
+
+async function submitProof(page: Page, kind: "confirmed" | "minimum", value: string, contract: string, month = "2035-01") {
+  await retirementInput(page, "Wertart").selectOption(kind);
+  await retirementInput(page, "Betrag in Euro").fill(value);
+  await retirementInput(page, "Bezugsmonat").fill(month);
+  const input = proofInput(page);
+  if (await input.isEditable()) await input.fill(contract);
+  else if (await input.inputValue() !== contract) {
+    // Exercise submission validation even when the displayed contract is locked.
+    await input.evaluate((element: HTMLInputElement, id) => { element.value = id; }, contract);
+  }
+  await retirementInput(page, "Belegreferenz").fill("Synthetischer Beleg");
+  await page.getByRole("checkbox", { name: /Ich habe den Beleg/ }).check();
+  await retirementButton(page, "Belegwert übernehmen").click();
+}
+
+for (const first of ["minimum", "confirmed"] as const) {
+  test(`A5.1 HOLD-01: rejects a foreign contract when ${first} was recorded first`, async ({ page }) => {
+    await enterProofs(page);
+    const second = first === "minimum" ? "confirmed" : "minimum";
+    const value = { minimum: "100000", confirmed: "99000" };
+    const contract = { minimum: "V1", confirmed: "V2" };
+    await submitProof(page, first, value[first], contract[first]);
+    await expect(proofAmount(page, first)).toContainText(money(Number(value[first])));
+    await submitProof(page, second, value[second], contract[second]);
+    await expect(proofAmount(page, second)).toHaveText("Offen");
+    await expect(proofAmount(page, first)).toContainText(`Vertrag ${contract[first]}`);
+    await expect(source(page).locator('option[value="confirmed"]')).toHaveCount(first === "confirmed" ? 1 : 0);
+    await expect(amount(page)).toHaveText(money(95000));
+  });
+}
+
+test("A5.1 HOLD-01: maintains one contract through replacement, removal, deliberate switch and revision changes", async ({ page }) => {
+  await enterProofs(page);
+  await submitProof(page, "minimum", "100000", "V1");
+  await expect(proofInput(page)).not.toBeEditable();
+  await expect(proofInput(page)).toHaveValue("V1");
+  await submitProof(page, "confirmed", "99000", "V1");
+  await source(page).selectOption("confirmed");
+  await expect(amount(page)).toHaveText(money(99000));
+
+  await proofAmount(page, "minimum").getByRole("button", { name: "Belegwert entfernen" }).click();
+  await expect(proofAmount(page, "minimum")).toHaveText("Offen");
+  await expect(proofInput(page)).toHaveValue("V1");
+  await submitProof(page, "minimum", "101000", "V1");
+  await expect(proofAmount(page, "minimum")).toContainText(money(101000));
+  await submitProof(page, "confirmed", "98000", "V2");
+  await expect(proofAmount(page, "confirmed")).toContainText(money(99000));
+  await expect(amount(page)).toHaveText(money(99000));
+  await submitProof(page, "confirmed", "98000", "V1");
+  await expect(amount(page)).toHaveText(money(98000));
+
+  await proofAmount(page, "confirmed").getByRole("button", { name: "Belegwert entfernen" }).click();
+  await proofAmount(page, "minimum").getByRole("button", { name: "Belegwert entfernen" }).click();
+  await expect(amount(page)).toHaveCount(0);
+  await expect(proofInput(page)).not.toBeEditable();
+  await expect(proofInput(page)).toHaveValue("V1");
+  await submitProof(page, "minimum", "100000", "V1");
+  await submitProof(page, "confirmed", "99000", "V1");
+  await expect(amount(page)).toHaveText(money(99000));
+
+  const changeContract = retirementButton(page, "Vertrag wechseln und Belegwerte entfernen");
+  await changeContract.click();
+  await expect(proofAmount(page, "minimum")).toHaveText("Offen");
+  await expect(proofAmount(page, "confirmed")).toHaveText("Offen");
+  await expect(amount(page)).toHaveCount(0);
+  await expect(proofInput(page)).toBeEditable();
+  await expect(proofInput(page)).toHaveValue("");
+  await source(page).selectOption("main");
+  await expect(amount(page)).toHaveText(money(95000));
+  await submitProof(page, "confirmed", "97000", "V2");
+  await submitProof(page, "minimum", "105000", "V2");
+  await expect(proofAmount(page, "minimum")).toContainText("Vertrag V2");
+  await source(page).selectOption("confirmed");
+  await expect(amount(page)).toHaveText(money(97000));
+
+  await date(page).fill("2035-02");
+  await expect(amount(page)).toHaveCount(0);
+  await date(page).fill("2035-01");
+  await expect(amount(page)).toHaveCount(0);
+  for (const kind of ["minimum", "confirmed"] as const) {
+    await expect(proofAmount(page, kind)).toContainText("Erneut für den aktuellen Fall und Stichtag prüfen");
+  }
+  await page.getByText("Vertrags- oder Angebotswert belegen").click();
+  await expect(proofInput(page)).toBeEditable();
+  await submitProof(page, "confirmed", "96000", "V2");
+  await expect(amount(page)).toHaveText(money(96000));
+
+  await retirementButton(page, "Sparplan in A4 öffnen").click();
+  await retirementInput(page, "Anfangsbestand in Euro").fill("94000");
+  await enterStep(page, "A5");
+  await expect(amount(page)).toHaveCount(0);
+  await source(page).selectOption("main");
+  await expect(amount(page)).toHaveText(money(94000));
 });

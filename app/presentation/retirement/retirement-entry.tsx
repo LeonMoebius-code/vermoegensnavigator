@@ -15,7 +15,8 @@ import { CapitalDevelopmentPanel } from "./capital-development-panel";
 import { DEFAULT_CAPITAL_TERMS, type CapitalTerms } from "./capital-development";
 import { StressDevelopmentPanel } from "./stress-development-panel";
 import { START_STRESS_SETTINGS } from "./stress-development";
-import { DEFAULT_PAYOUT, PayoutPanel, type PayoutProofs } from "./payout-panel";
+import { DEFAULT_PAYOUT, PayoutPanel } from "./payout-panel";
+import type { PayoutProofs } from "./payout-basis";
 import { analyses, type Analysis } from "./premium-analysis";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { RetirementAdvisorFunding } from "./retirement-advisor-funding";
@@ -85,7 +86,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
   const [analysis, setAnalysis] = useState<Analysis>("capital");
   const [showEvidence, setShowEvidence] = useState(false);
   const [payoutSettings, setPayoutSettings] = useState(DEFAULT_PAYOUT);
-  const [payoutProofs, setPayoutProofs] = useState<PayoutProofs>({});
+  const [payoutProofs, setPayoutProofs] = useState<PayoutProofs | null>(null);
   const [capitalTerms, setCapitalTerms] = useState(DEFAULT_CAPITAL_TERMS);
   const [stressSettings, setStressSettings] = useState(START_STRESS_SETTINGS);
   const [tariffStress, setTariffStress] = useState<boolean | null>(null);
@@ -353,7 +354,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
     const fresh = emptyCustomerPlan();
     storePlan(fresh); storeAnswers({ ...emptyRetirementAnswers(), year: paymentYear(fresh.capital.start) });
     setChildEndYears({}); setTaxRate("");
-    setYearFocus(0); setPayoutSettings(DEFAULT_PAYOUT); setPayoutProofs({}); setShowEvidence(false);
+    setYearFocus(0); setPayoutSettings(DEFAULT_PAYOUT); setPayoutProofs(null); setShowEvidence(false);
   };
 
   const guided = steps.find(s => s.id === step);
@@ -527,8 +528,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
           selection={capitalSelection} caseId={premiumId} caseRevision={premiumRevision} fundingEvidence={fundingEvidence}
           fundingOpen={capitalFundingOpen} screenAllowed={screenAllowed} existingContract={existingContract} previewBlocked={previewBlocked}
           multipleContracts={multipleContracts} advisor={advisor} proofs={payoutProofs}
-          saveProof={proof => { setPayoutProofs(prior => ({ ...prior, [proof.kind]: proof })); setDirty(true); }}
-          removeProof={kind => { setPayoutProofs(prior => ({ ...prior, [kind]: undefined })); setDirty(true); }}
+          changeProofs={update => { setPayoutProofs(update); setDirty(true); }}
           editCapital={() => navigateA("a4")} editStress={() => { navigateA("a4"); setAnalysis("stress"); setTariffStress(false); }} />
         : <>
         {!referenceCapital && <div className="avd-analysis-topbar avd-development-nav">

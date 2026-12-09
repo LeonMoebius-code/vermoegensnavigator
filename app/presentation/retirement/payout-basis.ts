@@ -29,16 +29,51 @@ export type PayoutProof = {
   readonly taxCapital: readonly Position[] | null;
 };
 
+export type PayoutProofs = {
+  readonly binding: string;
+  readonly contractId: string;
+  readonly minimum?: PayoutProof;
+  readonly confirmed?: PayoutProof;
+};
+
+export type PayoutProofScope = {
+  readonly binding: string;
+  readonly contractId: string | null;
+  readonly payout: string;
+};
+
+function matchesPayoutProof(proof: PayoutProof, scope: PayoutProofScope) {
+  return Boolean(scope.binding && scope.payout && proof.binding === scope.binding && proof.month === scope.payout
+    && (scope.contractId === null || scope.contractId === proof.contractId));
+}
+
+export function currentPayoutProofs(proofs: PayoutProofs | null, scope: PayoutProofScope): PayoutProofs | null {
+  if (!scope.binding || !proofs || proofs.binding !== scope.binding
+    || scope.contractId !== null && scope.contractId !== proofs.contractId) return null;
+  const bound = { ...scope, contractId: proofs.contractId };
+  if (proofs.minimum && !matchesPayoutProof(proofs.minimum, bound)
+    || proofs.confirmed && !matchesPayoutProof(proofs.confirmed, bound)) return null;
+  return proofs;
+}
+
+export function recordPayoutProof(prior: PayoutProofs | null, scope: PayoutProofScope, proof: PayoutProof): PayoutProofs | null {
+  const current = currentPayoutProofs(prior, scope);
+  const contractId = scope.contractId ?? current?.contractId ?? proof.contractId;
+  if (!matchesPayoutProof(proof, { ...scope, contractId })) return prior;
+  return { ...current, binding: scope.binding, contractId, [proof.kind]: proof };
+}
+
 export function confirmPayoutProof(input: { kind: PayoutProof["kind"]; payout: string; month: string;
-  amount: string; contractId: string; reference: string; attested: boolean; funded: string; unfunded: string }, binding: string): PayoutProof | null {
+  amount: string; contractId: string; reference: string; attested: boolean; funded: string; unfunded: string }, binding: string, expectedContractId: string | null = null): PayoutProof | null {
+  const contractId = input.contractId.trim();
   const cents = parseEuroCents(input.amount);
   const funded = input.funded ? parseEuroCents(input.funded) : null;
   const unfunded = input.unfunded ? parseEuroCents(input.unfunded) : null;
   const allocated = (funded ?? 0) + (unfunded ?? 0);
   if (!binding || !input.attested || !input.payout || input.month !== input.payout || cents === null
-    || !input.contractId.trim() || !input.reference.trim() || input.funded && funded === null
+    || !contractId || expectedContractId !== null && expectedContractId !== contractId || !input.reference.trim() || input.funded && funded === null
     || input.unfunded && unfunded === null || allocated > cents) return null;
-  return { kind: input.kind, binding, contractId: input.contractId.trim(), month: input.month, cents,
+  return { kind: input.kind, binding, contractId, month: input.month, cents,
     evidence: { class: "B", source: input.reference.trim(), version: newPremiumIdentity() },
     taxCapital: input.kind === "confirmed" ? [
       { kind: "funded", cents: funded }, { kind: "unfunded", cents: unfunded }, { kind: "unknown", cents: cents - allocated },

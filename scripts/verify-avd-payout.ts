@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calculateNeutralPayout } from "../app/domain/retirement/neutral-payout";
 import { shiftMonth } from "../app/domain/retirement/premium-calendar";
-import { confirmPayoutProof, payoutCalendar, projectPayoutBasis } from "../app/presentation/retirement/payout-basis";
+import { confirmPayoutProof, currentPayoutProofs, payoutCalendar, projectPayoutBasis, recordPayoutProof } from "../app/presentation/retirement/payout-basis";
 import { emptyCustomerPlan } from "../app/presentation/retirement/customer-plan-adapter";
 import { DEFAULT_CAPITAL_TERMS } from "../app/presentation/retirement/capital-development";
 import { DEFAULT_TIMELINE_DRAFT } from "../app/presentation/retirement/premium-timeline";
@@ -96,4 +96,38 @@ test("A5.1: a dated minimum remains distinct from confirmed capital and document
   assert.equal(confirmPayoutProof({ ...common, kind: "confirmed", amount: "99000", month: "2034-12" }, "binding"), null);
   const confirmed = confirmPayoutProof({ ...common, kind: "confirmed", amount: "99000", funded: "9000", unfunded: "10000" }, "binding");
   assert.deepEqual(confirmed?.taxCapital?.map(position => position.cents), [900000, 1000000, 8000000]);
+});
+
+test("A5.1 HOLD-01: a single contractual scope governs both proof kinds and every mutation", () => {
+  const scope = { payout: "2035-01", binding: "case-and-revision", contractId: null };
+  const draft = { payout: scope.payout, month: scope.payout, reference: "Synthetischer Beleg",
+    attested: true, funded: "", unfunded: "" };
+  const minimum = confirmPayoutProof({ ...draft, kind: "minimum", amount: "100000", contractId: " V1 " }, scope.binding);
+  const foreign = confirmPayoutProof({ ...draft, kind: "confirmed", amount: "99000", contractId: "V2" }, scope.binding);
+  assert(minimum && foreign);
+  for (const [first, second] of [[minimum, foreign], [foreign, minimum]]) {
+    const recorded = recordPayoutProof(null, scope, first);
+    assert(recorded);
+    assert.equal(recorded.contractId, first.contractId);
+    assert.equal(recordPayoutProof(recorded, scope, second), recorded);
+    assert.equal(currentPayoutProofs({ ...recorded, [second.kind]: second }, scope), null);
+  }
+  assert.equal(confirmPayoutProof({ ...draft, kind: "confirmed", amount: "99000", contractId: "V2" }, scope.binding, "V1"), null);
+  assert.equal(recordPayoutProof(null, { ...scope, contractId: "V1" }, foreign), null);
+
+  const first = recordPayoutProof(null, scope, minimum);
+  assert(first);
+  const confirmed = { ...foreign, contractId: minimum.contractId };
+  const both = recordPayoutProof(first, scope, confirmed);
+  assert(both);
+  assert.equal(both.minimum, minimum);
+  assert.equal(both.confirmed, confirmed);
+  const empty = { ...both, minimum: undefined, confirmed: undefined };
+  assert.equal(recordPayoutProof(empty, scope, foreign), empty);
+  assert.equal(recordPayoutProof(null, scope, foreign)?.contractId, "V2");
+
+  for (const changed of [{ ...scope, binding: "next-revision" }, { ...scope, payout: "2035-02" }, { ...scope, contractId: "V2" }]) {
+    assert.equal(currentPayoutProofs(both, changed), null);
+    assert.equal(recordPayoutProof(both, changed, minimum), both);
+  }
 });

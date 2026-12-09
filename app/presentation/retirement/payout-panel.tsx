@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type FormEvent, type Ref } from "react";
+import { useId, useMemo, useState, type Dispatch, type FormEvent, type Ref, type SetStateAction } from "react";
 import { jsonHash } from "../../domain/case/recovery-hash";
 import { requireAvd } from "../../domain/retirement/avd-data";
 import { euros, outputCents } from "../../domain/retirement/model-decimal";
@@ -11,7 +11,8 @@ import type { CustomerPlan } from "./customer-plan-adapter";
 import { chartMoney, monthLabel, PremiumChart } from "./premium-chart";
 import { ownPaymentIssueText, type timedPaymentBasis, type BoundFundingEvidence, type SelectedFunding } from "./premium-plan-adapter";
 import type { TimelineDraft } from "./premium-timeline";
-import { confirmPayoutProof, payoutCalendar, payoutPrice, payoutSources, projectPayoutBasis, type PayoutProof, type PayoutSource } from "./payout-basis";
+import { confirmPayoutProof, currentPayoutProofs, payoutCalendar, payoutPrice, payoutSources, projectPayoutBasis,
+  recordPayoutProof, type PayoutProof, type PayoutProofs, type PayoutSource } from "./payout-basis";
 import type { StressSettings } from "./stress-development";
 
 export type PayoutSettings = {
@@ -22,7 +23,6 @@ export type PayoutSettings = {
   valueBasis: CapitalTerms["valueBasis"] | null;
 };
 export const DEFAULT_PAYOUT: PayoutSettings = { source: "main", endAge: "90", rate: "3,00", lump: "0", valueBasis: null };
-export type PayoutProofs = Partial<Record<PayoutProof["kind"], PayoutProof>>;
 
 const euroInteger = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 function sumMoney(cents: bigint) {
@@ -72,12 +72,14 @@ function PayoutChart({ result, convert, calendar, basisLabel }: {
   </div>;
 }
 
-function ProofForm({ payout, binding, contractId, save }: {
+function ProofForm({ payout, binding, contractId, save, changeContract }: {
   payout: string; binding: string; contractId: string | null; save: (proof: PayoutProof) => void;
+  changeContract: (() => void) | null;
 }) {
   const id = useId();
   const [kind, setKind] = useState<PayoutProof["kind"]>("confirmed");
   const [status, setStatus] = useState("");
+  const [contractDraft, setContractDraft] = useState("");
   const record = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -85,13 +87,16 @@ function ProofForm({ payout, binding, contractId, save }: {
     const get = (name: string) => String(values.get(name) ?? "");
     const proof = confirmPayoutProof({ kind, payout, month: get("month"), amount: get("amount"),
       reference: get("reference"), contractId: get("contract"), attested: values.has("attested"),
-      funded: get("funded"), unfunded: get("unfunded") }, binding);
-    if (!proof || contractId !== null && proof.contractId !== contractId) {
-      setStatus("Prüfen Sie Betrag, Bezugsmonat und Belegzuordnung. Belegte Teilbeträge dürfen zusammen höchstens dem Gesamtbetrag entsprechen.");
+      funded: get("funded"), unfunded: get("unfunded") }, binding, contractId);
+    if (!proof) {
+      setStatus(contractId !== null && get("contract").trim() !== contractId
+        ? "Der Beleg muss zum gebundenen Vertrag gehören."
+        : "Prüfen Sie Betrag, Bezugsmonat und Belegzuordnung. Belegte Teilbeträge dürfen zusammen höchstens dem Gesamtbetrag entsprechen.");
       return;
     }
     save(proof);
     form.reset();
+    setContractDraft("");
     setStatus("Belegwert für den aktuellen Fall und Stichtag übernommen.");
   };
   return <details className="avd-payout-details">
@@ -102,7 +107,14 @@ function ProofForm({ payout, binding, contractId, save }: {
       </select></label>
       <label>Betrag in Euro<input name="amount" inputMode="decimal" required /></label>
       <label>Bezugsmonat<input type="month" name="month" required /></label>
-      <label>Vertragsreferenz<input name="contract" defaultValue={contractId ?? ""} readOnly={contractId !== null} maxLength={100} required /></label>
+      <label>Vertragsreferenz<input name="contract" value={contractId ?? contractDraft} readOnly={contractId !== null}
+        onChange={event => setContractDraft(event.target.value)} maxLength={100} required /></label>
+      {changeContract && <button type="button" className="secondary" onClick={event => {
+        changeContract();
+        event.currentTarget.form?.reset();
+        setContractDraft("");
+        setStatus("Erfassen Sie die Belege für den neuen Vertrag.");
+      }}>Vertrag wechseln und Belegwerte entfernen</button>}
       <label>Belegreferenz<input name="reference" maxLength={140} required /></label>
       {kind === "confirmed" && <details>
         <summary>Belegte Kapitalanteile (optional)</summary>
@@ -119,13 +131,13 @@ function ProofForm({ payout, binding, contractId, save }: {
 
 export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settings, change, terms, stressSettings, selection,
   caseId, caseRevision, fundingEvidence, fundingOpen, screenAllowed, existingContract, previewBlocked, multipleContracts,
-  advisor, proofs, saveProof, removeProof, editCapital, editStress }: {
+  advisor, proofs, changeProofs, editCapital, editStress }: {
   headingRef: Ref<HTMLHeadingElement>; plan: CustomerPlan; basis: ReturnType<typeof timedPaymentBasis>; timing: TimelineDraft;
   setPayout: (month: string) => void; settings: PayoutSettings; change: (settings: PayoutSettings) => void; terms: CapitalTerms;
   stressSettings: StressSettings; selection: SelectedFunding | null; caseId: string; caseRevision: string;
   fundingEvidence: BoundFundingEvidence | null; fundingOpen: boolean; screenAllowed: boolean; existingContract: boolean;
-  previewBlocked: boolean; multipleContracts: boolean; advisor: boolean; proofs: PayoutProofs;
-  saveProof: (proof: PayoutProof) => void; removeProof: (kind: PayoutProof["kind"]) => void;
+  previewBlocked: boolean; multipleContracts: boolean; advisor: boolean; proofs: PayoutProofs | null;
+  changeProofs: Dispatch<SetStateAction<PayoutProofs | null>>;
   editCapital: () => void; editStress: () => void;
 }) {
   const id = useId();
@@ -146,8 +158,10 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const binding = screenAllowed && !previewBlocked && !multipleContracts && people.size <= 1 && contracts.size <= 1
     && basis.payments.status === "valid" && calendar && !calendar.assumedDate
     ? jsonHash([caseId, caseRevision, personId, contractId, plan.evidence.regime, calendar.payout]) : "";
-  const minimum = binding && proofs.minimum?.binding === binding ? proofs.minimum : null;
-  const confirmed = binding && proofs.confirmed?.binding === binding ? proofs.confirmed : null;
+  const proofScope = { binding, contractId, payout: calendar?.payout ?? "" };
+  const currentProofs = currentPayoutProofs(proofs, proofScope);
+  const minimum = currentProofs?.minimum ?? null;
+  const confirmed = currentProofs?.confirmed ?? null;
   const now = useMemo(() => new Date().toISOString(), [caseId, caseRevision, terms]);
   const modelSource = source === "confirmed" ? "main" : source;
   const projection = useMemo(() => screenAllowed && basis.timeline && calendar && basis.payments.status === "valid" && !previewBlocked
@@ -208,8 +222,11 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const proofValue = (kind: PayoutProof["kind"], current: PayoutProof | null) => current && screenAllowed
     ? <>{chartMoney(current.cents)} · {monthLabel(current.month)}{advisor && <>
       <small>Vertrag {current.contractId} · {current.evidence.source}</small>
-      <button type="button" className="avd-savings-link" onClick={() => removeProof(kind)}>Belegwert entfernen</button>
-    </>}</> : proofs[kind] && screenAllowed ? "Erneut für den aktuellen Fall und Stichtag prüfen" : "Offen";
+      <button type="button" className="avd-savings-link" onClick={() => changeProofs(prior => {
+        const active = currentPayoutProofs(prior, proofScope);
+        return active && active[kind] === current ? { ...active, [kind]: undefined } : prior;
+      })}>Belegwert entfernen</button>
+    </>}</> : proofs?.[kind] && screenAllowed ? "Erneut für den aktuellen Fall und Stichtag prüfen" : "Offen";
 
   return <section className="panel avd-development avd-payout" aria-labelledby={id}>
     <header className="avd-development-header">
@@ -268,7 +285,11 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             </div>)}
           </dl>}
         </details>}
-        {advisor && screenAllowed && <ProofForm key={binding} payout={calendar?.payout ?? ""} binding={binding} contractId={contractId} save={saveProof} />}
+        {advisor && screenAllowed && <ProofForm key={binding} payout={proofScope.payout} binding={binding}
+          contractId={contractId ?? currentProofs?.contractId ?? null}
+          save={proof => changeProofs(prior => recordPayoutProof(prior, proofScope, proof))}
+          changeContract={contractId === null && currentProofs
+            ? () => changeProofs(prior => prior === currentProofs ? null : prior) : null} />}
       </div>
       <aside className="avd-development-controls avd-payout-controls" aria-label="Auszahlplan einstellen">
         <h2>Auszahlplan einstellen</h2>
