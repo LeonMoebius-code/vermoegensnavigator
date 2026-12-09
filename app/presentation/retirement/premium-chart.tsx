@@ -10,6 +10,7 @@ export type ChartSeries = {
   readonly primary?: boolean;
   readonly endTestId?: string;
   readonly detail?: boolean;
+  readonly tooltipOnly?: boolean;
   readonly jump?: { readonly month: string; readonly before: number; readonly after: number };
   readonly band?: {
     readonly from: readonly (number | null)[];
@@ -24,6 +25,7 @@ type AnnualChart = {
 };
 type MonthlyChart = AnnualChart & {
   secondary?: boolean;
+  openingLabel?: string;
   capitalComparison?: boolean;
   eventValue?: number | null;
   phases?: readonly { from: string; label: string }[];
@@ -40,7 +42,8 @@ export const chartMoney = (cents: number) => money.format(cents / 100);
 
 function scaleFor(series: readonly ChartSeries[], isPercent: boolean, bandsUsePlotCoordinates: boolean) {
   if (isPercent) return { low: 0, high: 100, ticks: [0, 25, 50, 75, 100] };
-  const values = series.flatMap(({ values, band, jump }) => {
+  const values = series.flatMap(({ values, band, jump, tooltipOnly }) => {
+    if (tooltipOnly) return [];
     const coordinates = band ? [...band.from, ...band.to.map((value, i) => {
       const base = band.from[i];
       if (value === null || base === null || !band.side) return value;
@@ -157,7 +160,7 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
   const y = (value: number) => bottom - (bottom - top) * (value - low) / (high - low);
   const details = series.filter(line => line.detail !== false);
   const format = (value: number | null | undefined) => value == null ? "Offen" : isPercent ? percent.format(value / 100) : chartMoney(value);
-  const periodLabel = (index: number) => !annual ? monthLabel(months[index])
+  const periodLabel = (index: number) => !annual ? (index === 0 && monthly?.openingLabel || monthLabel(months[index]))
     : index === 0 ? `Start · ${monthLabel(months[index])}`
       : months[index].endsWith("-12") ? months[index].slice(0, 4) : monthLabel(months[index]);
   const event = eventMonth ? months.indexOf(eventMonth) : -1;
@@ -204,7 +207,7 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
   const primary = series.find(line => line.primary);
   const selectedBalance = index === null ? null : primary?.values[index];
   const age = index === null ? null : pointAge(index);
-  const lines = series.filter(line => !line.band);
+  const lines = series.filter(line => !line.band && !line.tooltipOnly);
   const plotLines = annual ? lines.filter(line => !line.primary).concat(lines.filter(line => line.primary)) : lines;
   const showEndValues = annual && lines.some(line => line.dashed);
   const comparison = monthly?.capitalComparison && event >= 0 && primary?.jump ? primary.jump : null;
@@ -221,7 +224,7 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
     <div className="avd-chart-heading"><figcaption id={id + "-title"}>{title}</figcaption>
       {event >= 0 && moveEvent && <span className="avd-chart-event-label">Crashmonat {monthLabel(months[marker])} · Marker ziehbar</span>}
     </div>
-    {!monthly?.secondary && <ul className="avd-chart-legend">{(annual ? lines : series).map(line => <li key={line.label}
+    {!monthly?.secondary && <ul className="avd-chart-legend">{(annual ? lines : series.filter(line => !line.tooltipOnly)).map(line => <li key={line.label}
       className={line.primary ? "avd-chart-primary" : undefined}>
       <i aria-hidden="true" className={line.band ? "avd-band-swatch" : line.dashPattern === "2 4" ? "avd-dotted" : line.dashed ? "avd-dashed" : ""} style={{ color: line.color }} />
       {annual ? <span>{line.label}</span> : line.label}
@@ -429,7 +432,7 @@ export function PremiumChart({ title, months, series, isPercent = false, selecte
     {!annual && <details className="avd-chart-alternative" onToggle={monthly ? e => setTableOpen(e.currentTarget.open) : undefined}><summary>Wertetabelle · {title}</summary>
       {(!monthly || tableOpen) && <div className="avd-table-scroll" tabIndex={0} role="region" aria-label={title}>
         <table><thead><tr><th scope="col">Monat</th>{details.map(line => <th key={line.label} scope="col">{line.label}</th>)}</tr></thead>
-          <tbody>{months.map((month, i) => <tr key={month}><th scope="row">{monthLabel(month)}</th>
+          <tbody>{months.map((month, i) => <tr key={month}><th scope="row">{i === 0 && monthly?.openingLabel || monthLabel(month)}</th>
             {details.map(line => <td key={line.label}>{format(line.values[i])}</td>)}</tr>)}</tbody></table>
       </div>}
     </details>}

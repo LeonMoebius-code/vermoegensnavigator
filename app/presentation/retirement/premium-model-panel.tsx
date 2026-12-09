@@ -10,7 +10,6 @@ import type { BoundFundingEvidence } from "./premium-plan-adapter";
 
 import { PremiumDocumentControls } from "./premium-document-controls";
 import { analyses, PremiumAnalysis, priceValue, type Analysis } from "./premium-analysis";
-import type { ProductId } from "./product-finder-data";
 import type { PremiumWorkspace, ProductDraft, ProductConfiguration } from "./premium-product-configuration";
 
 type ModelView = { revision: string; snapshot: Snapshot | null; issue: string | null; curveIds: readonly string[] };
@@ -19,15 +18,15 @@ export const createModelController = (workspace: PremiumWorkspace | null = null)
   view: null as ModelView | null,
 });
 
-export function PremiumModelPanel({ analysisOverride, headingRef, plan, caseId, caseRevision, terms, change, selection, editFunding, controller, timing, fundingEvidence = null, product = null, showDocuments = false, selectedProducts, toggleProduct, changeConfiguration, editPlan, advisor, toggleReference, configure, workspace }: {
+export function PremiumModelPanel({ analysisOverride, headingRef, plan, caseId, caseRevision, terms, change, selection, editFunding, controller, timing, fundingEvidence = null, product = null, showDocuments = false, evidenceOnly = false, changeConfiguration, editPlan, advisor, configure, workspace }: {
   analysisOverride?: Analysis;
   headingRef: React.Ref<HTMLHeadingElement>;
   plan: CustomerPlan; caseId: string; caseRevision: string; terms: PremiumTerms;
   change: (terms: PremiumTerms) => void; selection: SelectedFunding | null; editFunding: () => void;
   controller: ReturnType<typeof createModelController>; timing: TimelineDraft; fundingEvidence?: BoundFundingEvidence | null; product?: ProductDraft | null; showDocuments?: boolean;
-  selectedProducts: readonly ProductId[]; toggleProduct: (id: ProductId) => boolean;
+  evidenceOnly?: boolean;
   changeConfiguration: (key: string, value: ProductConfiguration | null) => void;
-  editPlan: ReactNode; advisor: boolean; toggleReference: (value: boolean) => void; configure: ReactNode; workspace: PremiumWorkspace | null;
+  editPlan: ReactNode; advisor: boolean; configure: ReactNode; workspace: PremiumWorkspace | null;
 }) {
   const [localAnalysis, setAnalysis] = useState<Analysis>("capital");
   const analysis = analysisOverride ?? localAnalysis;
@@ -77,9 +76,7 @@ export function PremiumModelPanel({ analysisOverride, headingRef, plan, caseId, 
         {editPlan}
       </div>;
   const capitalOptions = <div className="avd-analysis-options">
-        <label className="retirement-checkbox"><input type="checkbox" checked={plan.capital.referenceEnabled}
-          onChange={event => toggleReference(event.target.checked)} />ETF-Bruttoreferenz anzeigen</label>
-        {(selected || fundingEvidence) && <label className="retirement-checkbox"><input type="checkbox" checked={compareWithout}
+            {(selected || fundingEvidence) && <label className="retirement-checkbox"><input type="checkbox" checked={compareWithout}
           onChange={event => change({ ...terms, compareWithout: event.target.checked })} />Vergleich ohne Zulagen</label>}
         {!fundingEvidence && !selected && <p className="avd-note">{timing.mode === "holdings_only" ? "Bestandsprojektion · keine reguläre Förderannahme aktiv." : "Förderung offen · Vorschau mit eigenen Zahlungen."}</p>}
       </div>;
@@ -93,7 +90,7 @@ export function PremiumModelPanel({ analysisOverride, headingRef, plan, caseId, 
     </div>}
     <div className="panel avd-analysis-panel" data-analysis={analysis}>
       <header className="avd-analysis-header">
-        <h1 ref={headingRef} tabIndex={-1} id={`${id}-heading`}>{analyses.find(item => item.id === analysis)!.label}</h1>
+        <h1 ref={headingRef} tabIndex={-1} id={`${id}-heading`}>{evidenceOnly ? "Modellnachweise" : analyses.find(item => item.id === analysis)!.label}</h1>
         <div className="avd-segment" role="group" aria-label="Wertbasis">
           <button type="button" aria-pressed={valueBasis === "nominal"} onClick={() => change({ ...terms, valueBasis: "nominal" })}>Nominal</button>
           <button type="button" aria-pressed={valueBasis === "real"} onClick={() => change({ ...terms, valueBasis: "real" })}>Kaufkraft</button>
@@ -111,8 +108,8 @@ export function PremiumModelPanel({ analysisOverride, headingRef, plan, caseId, 
         ? "Aktuelle Vergleichszahl offen. Bitte den Endmonatkonflikt in A2 auflösen."
         : visible.issue === "INFLATION_OPEN" ? "Bitte eine Inflationsannahme über −100 % mit höchstens zwei Nachkommastellen eingeben."
           : "Aktuelle Vergleichszahl offen. Bitte Anfangskapital und Zahlungsplan prüfen."}</p>}
-      <PremiumAnalysis analysis={analysis} snapshot={visible?.snapshot ?? null} curveIds={visible?.curveIds ?? []}
-        controls={planControls} capitalOptions={capitalOptions} product={screen.allowed ? product : null} payoutMonth={timing.payoutMonth} selected={selectedProducts} toggle={toggleProduct} changeConfiguration={changeConfiguration} />
+      {evidenceOnly ? <>{planControls}{capitalOptions}</> : <PremiumAnalysis analysis={analysis} snapshot={visible?.snapshot ?? null} curveIds={visible?.curveIds ?? []}
+        controls={planControls} capitalOptions={capitalOptions} product={screen.allowed ? product : null} payoutMonth={timing.payoutMonth} changeConfiguration={changeConfiguration} />}
     </div>
     {configure}
     <div className="avd-model-footer">

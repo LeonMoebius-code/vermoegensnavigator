@@ -199,7 +199,6 @@ test("AVD-HU T10: A1 bonus flows through A2 to live A4.1 and A3 selection leaves
   await page.getByTestId("product-basis").getByRole("checkbox").check();
   await retirementButton(page, "Weiter zur Kapitalentwicklung").click();
   await expect(page.getByTestId("capital-end")).toHaveText("1.880,00 €");
-  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
   const handoff = page.locator(".avd-finder-handoff");
   await handoff.locator("summary").click();
   await expect(handoff).toContainText("Übernommen: UniVorsorge Basis");

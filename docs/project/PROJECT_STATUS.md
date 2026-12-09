@@ -1,6 +1,16 @@
 # Projektstatus und nächste Schritte
 
-## Live-Checkpoint · GOV-07 / 01.12.2026
+## Aktueller AVD-Umfang · 09.12.2026
+
+A4.1 Kapitalentwicklung und A4.2 dynamischer Stresstest bilden den A4-Schritt.
+A4.3 entfällt als eigenständige Ansicht. Modellnachweise, M1/M2, K1/K2 und die
+bestehenden Förder-, Revisions- und Ausgaberechte gehören weiterhin zum Modell.
+A5.1 liefert einen neutralen Auszahlplan vor Steuern mit stichtagsbezogenem
+Modellkapital, wählbaren Szenarien und monatlichem Restkapital. A5.2 behandelt
+Produkttarife und Leistungen. A5.3 behandelt Steuern und Sozialversicherung.
+Unabhängige Abnahme, Freigabe und Integration erfolgen getrennt. ORG-O01 bleibt offen.
+
+## Historischer Checkpoint · GOV-07 / 01.12.2026
 
 Ausgangsstand auf main: `440a0aad7f8a01a363fc2adf75071bd18fd75642`,
 Tree `a2f26409ff9f1366b2a08420c61ef6db06ed3423`, geprüft über GitHub-Refs,

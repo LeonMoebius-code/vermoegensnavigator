@@ -42,18 +42,25 @@ export function capitalModelBasis(plan: CustomerPlan, caseId: string, terms: Cap
   return { savings, ownIssue, reservation, perspective };
 }
 
-export function projectCapitalDevelopment(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
-  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, fundingOpen: boolean, now: string) {
-  try {
-    const rate = parseCustomerTotalReturn(terms.netReturn);
-    const { savings, ownIssue, reservation, perspective } = capitalModelBasis(plan, caseId, terms, timeline, selection, fundingEvidence, now);
-    const funding = savings.funding;
-    const evaluate = (annualBps: number, basis: FundingPerspective, valueBasis = terms.valueBasis, priceBasis = reservation) =>
-      calculateCurve({ ...savings, profiles: [] }, {
+export function capitalModelCurves(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
+  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, now: string, valuationEnd?: string) {
+  const rate = parseCustomerTotalReturn(terms.netReturn);
+  const { savings, ownIssue, reservation, perspective } = capitalModelBasis(plan, caseId, terms, timeline, selection, fundingEvidence, now, valuationEnd);
+  const evaluate = (annualBps: number, basis: FundingPerspective, valueBasis = terms.valueBasis, priceBasis = reservation, trackFundingCapital = false) =>
+    calculateCurve({ ...savings, profiles: [] }, {
       id: `capital:${basis}:${annualBps}`, scenarioVersion: String(annualBps),
       returnEvidence: { class: "S", source: "A4-net-return", version: String(annualBps) },
       perspective: basis, valueBasis, contractId: null, model: { mode: "NEUTRAL", annualBps },
-    }, priceBasis, null);
+    }, priceBasis, null, trackFundingCapital);
+  return { rate, savings, ownIssue, reservation, perspective, evaluate };
+}
+
+export function projectCapitalDevelopment(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
+  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, fundingOpen: boolean, now: string) {
+  try {
+    const { rate, savings, ownIssue, reservation, perspective, evaluate } =
+      capitalModelCurves(plan, caseId, terms, timeline, selection, fundingEvidence, now);
+    const funding = savings.funding;
     const primary = evaluate(rate, perspective);
     if (primary.status === "O") return primary;
     const issue = ownIssue ?? (primary.value.end.status === "O" ? primary.value.end.reason

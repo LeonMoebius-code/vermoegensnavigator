@@ -95,13 +95,12 @@ test("AVD-A3-F03: qualified alternative, scope, manual takeover and A4 handoff o
   await expect(qualified.locator(".avd-fit-label")).toHaveText("Zu prüfen");
   await qualified.getByRole("checkbox").check();
   await press(page, "Weiter zur Kapitalentwicklung");
-  await press(page, "Wirtschaftlicher Vergleich");
   const handoff = page.getByText("Produktwünsche aus A3", { exact: true });
   await handoff.click();
   await expect(handoff.locator("..")).toContainText("Übernommen: R+V-AltersvorsorgeGarantie 80");
   await expect(handoff.locator("..")).toContainText("Der Fondsanteil genügt");
-  await expect(page.getByText("Produkte im Vergleich · 1 von 3")).toBeVisible();
-  await expect(page.getByText(/keine Tarif- und Kostenwerte/)).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Finanzanalysen" }).getByRole("button")).toHaveText(["Kapitalentwicklung", "Dynamischer Stresstest"]);
+  await expect(page.getByRole("figure", { name: "Kostenwirkung im Zeitverlauf" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Berichtsausgabe" })).toHaveCount(0);
 });
 
@@ -218,7 +217,6 @@ test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and
   await enterStep(page, "A2");
   await retirementInput(page, "Monatsrate in Euro").fill("5");
   await enterStep(page, "A4");
-  await press(page, "Wirtschaftlicher Vergleich");
   const dates = page.getByText("Sparende und Auszahlbeginn", { exact: true });
   const payout = retirementInput(page, "Angenommener Auszahlbeginn");
   const setPayout = async (value: string) => {
@@ -233,7 +231,6 @@ test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and
   await expect(page.getByText("Keine vollständige Übereinstimmung")).toBeVisible();
   await expect(page.getByText("0 Produkte ausgewählt.")).toBeVisible();
   await enterStep(page, "A4");
-  await press(page, "Wirtschaftlicher Vergleich");
   const handoff = page.getByText("Produktwünsche aus A3", { exact: true });
   await handoff.click();
   await expect(handoff.locator("..")).not.toContainText("Übernommen:");
@@ -243,12 +240,10 @@ test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and
   await page.getByRole("checkbox", { name: /Auszahlplan.*fondsgebunden/ }).check();
   await expect(page.getByText(/3 von höchstens 3 Produkte.*Automatisch vorausgewählt/)).toBeVisible();
   await press(page, "Weiter zur Kapitalentwicklung");
-  await press(page, "Wirtschaftlicher Vergleich");
   await handoff.click();
   await expect(handoff.locator("..")).toContainText("Übernommen: UniVorsorge Basis, UniVorsorge Pro, UniVorsorge Garantie");
   await setPayout("2028-12");
   await expect(handoff.locator("..")).not.toContainText("Übernommen:");
-  await expect(page.getByText("Produkte im Vergleich · 0 von 3")).toBeVisible();
 
   await enterStep(page, "A3");
   await expect(page.getByText("6 mit nicht erfüllter Voraussetzung")).toBeVisible();
@@ -260,7 +255,6 @@ test("AVD-A3-N1-02: changing the payout month updates automatic A4 selection and
   await expect(manual).toBeChecked();
   await press(page, "Kundenansicht");
   await press(page, "Weiter zur Kapitalentwicklung");
-  await press(page, "Wirtschaftlicher Vergleich");
   await handoff.click();
   await expect(handoff.locator("..")).toContainText("Übernommen: UniVorsorge Basis");
   await expect(page.getByText(/Manuelle Auswahl.*UniVorsorge Basis.*Voraussetzung nicht erfüllt/)).toBeVisible();
@@ -310,7 +304,6 @@ test("AVD-A3-P02: fund and scope follow-ups clear when no longer applicable", as
   await page.getByText("Ihre Wünsche", { exact: true }).click();
   await expect(page.getByText(scopeSummary, { exact: true })).toBeVisible();
   await press(page, "Weiter zur Kapitalentwicklung");
-  await press(page, "Wirtschaftlicher Vergleich");
   await page.getByText("Produktwünsche aus A3", { exact: true }).click();
   await expect(page.locator(".avd-finder-handoff").getByText(scopeSummary, { exact: true })).toBeVisible();
 
@@ -347,7 +340,6 @@ test("AVD-A3-HOLD-01: payout dates hide and restore a previously stated stabiliz
   await enterStep(page, "A1");
   await retirementInput(page, "Geburtsjahr (optional)").fill("1963");
   await enterStep(page, "A4");
-  await press(page, "Wirtschaftlicher Vergleich");
   const dates = page.getByText("Sparende und Auszahlbeginn", { exact: true });
   const payout = retirementInput(page, "Angenommener Auszahlbeginn");
   const setPayout = async (value: string) => {
@@ -367,7 +359,6 @@ test("AVD-A3-HOLD-01: payout dates hide and restore a previously stated stabiliz
   await choose(page, "Anlagegestaltung", "weight");
   await choose(page, "Automatische Risikoreduzierung", "yes");
   await press(page, "Weiter zur Kapitalentwicklung");
-  await press(page, "Wirtschaftlicher Vergleich");
   await openHandoff();
   await expect(handoff).toContainText("Übernommen: UniVorsorge Basis");
   await expect(handoff.getByText(wish, { exact: true })).toBeVisible();
@@ -388,7 +379,6 @@ test("AVD-A3-HOLD-01: payout dates hide and restore a previously stated stabiliz
   await expect(standard).toContainText("Mindestvertragslaufzeit (Produktvoraussetzung) · Nein");
 
   await press(page, "Weiter zur Kapitalentwicklung");
-  await press(page, "Wirtschaftlicher Vergleich");
   await setPayout("2032-01");
   await openHandoff();
   await expect(handoff).toContainText("Übernommen: UniVorsorge Basis");
@@ -399,7 +389,6 @@ test("AVD-A3-HOLD-01: payout dates hide and restore a previously stated stabiliz
   await page.getByTestId("product-basis").getByRole("checkbox").uncheck();
   await standard.getByRole("checkbox").check();
   await press(page, "Weiter zur Kapitalentwicklung");
-  await press(page, "Wirtschaftlicher Vergleich");
   await openHandoff();
   for (const month of ["2028-12", "2032-01"]) {
     await setPayout(month);

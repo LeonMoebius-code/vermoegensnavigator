@@ -1,0 +1,207 @@
+import { jsonHash } from "../../domain/case/recovery-hash";
+import { requireAvd } from "../../domain/retirement/avd-data";
+import { monthIndex, shiftMonth, type Timeline } from "../../domain/retirement/premium-calendar";
+import { modelIssue, newPremiumIdentity, type Cashflow, type Evidence } from "../../domain/retirement/premium-contract";
+import { claimVersion } from "../../domain/retirement/premium-funding";
+import { BERLIN_CALENDAR, priceComparisonBasis, reservePrice } from "../../domain/retirement/premium-price";
+import { CUSTOMER_RETURN, type calculateCurve } from "../../domain/retirement/premium-series";
+import { publicScenarioProduct, PRODUCT_IDS, PRODUCT_RETURNS, withoutLifecycle } from "../../domain/retirement/stress-profiles";
+import { capitalModelCurves, type CapitalTerms } from "./capital-development";
+import type { CustomerPlan } from "./customer-plan-adapter";
+import { parseEuroCents } from "./direct-grant-adapter";
+import { ownPaymentYear } from "../../domain/retirement/premium-own-evidence";
+import { premiumPriceTerms, type BoundFundingEvidence, type SelectedFunding } from "./premium-plan-adapter";
+import type { TimelineDraft } from "./premium-timeline";
+import { chosenScenario, projectStress, type StressSettings } from "./stress-development";
+
+export type PayoutSource = "main" | "lower" | "higher" | "without" | "reference" | "stress" | "alternateReference" | "alternateStress" | "confirmed";
+type Position = { readonly kind: "funded" | "unfunded" | "unknown"; readonly cents: number | null };
+type TaxPayment = Cashflow & { readonly personId: string | null; readonly regime: string | null; readonly attribution: Position["kind"] };
+type Curve = Extract<ReturnType<typeof calculateCurve>, { status: "computed" }>["value"];
+
+export type PayoutProof = {
+  readonly binding: string;
+  readonly kind: "minimum" | "confirmed";
+  readonly contractId: string;
+  readonly month: string;
+  readonly cents: number;
+  readonly evidence: Evidence & { readonly class: "B" };
+  readonly taxCapital: readonly Position[] | null;
+};
+
+export type PayoutProofs = {
+  readonly binding: string;
+  readonly contractId: string;
+  readonly minimum?: PayoutProof;
+  readonly confirmed?: PayoutProof;
+};
+
+export type PayoutProofScope = {
+  readonly binding: string;
+  readonly contractId: string | null;
+  readonly payout: string;
+};
+
+function matchesPayoutProof(proof: PayoutProof, scope: PayoutProofScope) {
+  return Boolean(scope.binding && scope.payout && proof.binding === scope.binding && proof.month === scope.payout
+    && (scope.contractId === null || scope.contractId === proof.contractId));
+}
+
+export function currentPayoutProofs(proofs: PayoutProofs | null, scope: PayoutProofScope): PayoutProofs | null {
+  if (!scope.binding || !proofs || proofs.binding !== scope.binding
+    || scope.contractId !== null && scope.contractId !== proofs.contractId) return null;
+  const bound = { ...scope, contractId: proofs.contractId };
+  if (proofs.minimum && !matchesPayoutProof(proofs.minimum, bound)
+    || proofs.confirmed && !matchesPayoutProof(proofs.confirmed, bound)) return null;
+  return proofs;
+}
+
+export function recordPayoutProof(prior: PayoutProofs | null, scope: PayoutProofScope, proof: PayoutProof): PayoutProofs | null {
+  const current = currentPayoutProofs(prior, scope);
+  const contractId = scope.contractId ?? current?.contractId ?? proof.contractId;
+  if (!matchesPayoutProof(proof, { ...scope, contractId })) return prior;
+  return { ...current, binding: scope.binding, contractId, [proof.kind]: proof };
+}
+
+export function confirmPayoutProof(input: { kind: PayoutProof["kind"]; payout: string; month: string;
+  amount: string; contractId: string; reference: string; attested: boolean; funded: string; unfunded: string }, binding: string, expectedContractId: string | null = null): PayoutProof | null {
+  const contractId = input.contractId.trim();
+  const cents = parseEuroCents(input.amount);
+  const funded = input.funded ? parseEuroCents(input.funded) : null;
+  const unfunded = input.unfunded ? parseEuroCents(input.unfunded) : null;
+  const allocated = (funded ?? 0) + (unfunded ?? 0);
+  if (!binding || !input.attested || !input.payout || input.month !== input.payout || cents === null
+    || !contractId || expectedContractId !== null && expectedContractId !== contractId || !input.reference.trim() || input.funded && funded === null
+    || input.unfunded && unfunded === null || allocated > cents) return null;
+  return { kind: input.kind, binding, contractId, month: input.month, cents,
+    evidence: { class: "B", source: input.reference.trim(), version: newPremiumIdentity() },
+    taxCapital: input.kind === "confirmed" ? [
+      { kind: "funded", cents: funded }, { kind: "unfunded", cents: unfunded }, { kind: "unknown", cents: cents - allocated },
+    ] : null };
+}
+
+export function payoutCalendar(timeline: Timeline, timing: TimelineDraft, birthYear: string) {
+  const savingsEnd = timeline.contributions.kind === "regular" ? timeline.contributions.last : null;
+  const payout = timing.payoutMonth || shiftMonth(savingsEnd ?? timeline.valuationEnd, 1);
+  const valuationEnd = shiftMonth(payout, -1);
+  const start = monthIndex(payout);
+  requireAvd(valuationEnd >= timeline.valuationStart && (!savingsEnd || valuationEnd >= savingsEnd)
+    && start - monthIndex(timeline.valuationStart) <= 1200, "PAYOUT_START_INVALID", "payout");
+  const birth = /^\d{4}$/.test(birthYear)
+    ? monthIndex(`${birthYear}-${(timing.birthMonth || "1").padStart(2, "0")}`)
+    : start - 67 * 12;
+  requireAvd(birth <= start, "PAYOUT_AGE_INVALID", "payout");
+  return { payout, valuationEnd, savingsEnd, assumedDate: !timing.payoutMonth,
+    assumedAge: !birthYear || !timing.birthMonth || Boolean(timing.birthMonthAssumed),
+    age: (month: string) => Math.floor((monthIndex(month) - birth) / 12),
+    endAtAge: (age: number) => shiftMonth(payout, birth + age * 12 - start) };
+}
+
+export function payoutPrice(terms: CapitalTerms, now: string) {
+  const { price, inflation } = premiumPriceTerms({ ...terms, valueBasis: "real" });
+  return reservePrice(price, BERLIN_CALENDAR, now, inflation);
+}
+
+export const payoutSources = [
+  ["main", "A4.1 · Hauptszenario"],
+  ["lower", "A4.1 · Niedrigere Rendite"],
+  ["higher", "A4.1 · Höhere Rendite"],
+  ["without", "A4.1 · Ohne Zulagen"],
+  ["reference", "A4.2 · Ohne Crash"],
+  ["stress", "A4.2 · Mit Crash"],
+  ["alternateReference", "A4.2 · Vergleichsprofil ohne Crash"],
+  ["alternateStress", "A4.2 · Vergleichsprofil mit Crash"],
+  ["confirmed", "Bestätigtes Startkapital"],
+] as const satisfies readonly (readonly [PayoutSource, string])[];
+
+const scenarioNames = { equity: "100 % Aktien", balanced: "60 % Aktien / 40 % defensiv",
+  custom: "Freie Aktienquote", lifecycle: "Ablaufmanagement" };
+
+const partialFunding = new Set(["A2_FUNDING_INCOMPLETE", "FUNDING_SELECTION_OPEN", "CLAIM_REMAINDER_OPEN", "ALLOCATION_OPEN", "YEAR_RULE_OPEN"]);
+
+export function projectPayoutBasis(args: {
+  plan: CustomerPlan; caseId: string; caseRevision: string; terms: CapitalTerms; timeline: Timeline;
+  calendar: ReturnType<typeof payoutCalendar>; selection: SelectedFunding | null; fundingEvidence: BoundFundingEvidence | null;
+  fundingOpen: boolean; stressSettings: StressSettings; existingContract: boolean; now: string;
+  source: Exclude<PayoutSource, "confirmed">;
+}) {
+  const { plan, caseId, caseRevision, terms, timeline, calendar, selection, fundingEvidence,
+    fundingOpen, stressSettings, existingContract, now, source } = args;
+  try {
+    let curve: Curve, assumptions: string, inputs: unknown, grantRemainderOpen = false;
+    const nominal = { ...terms, valueBasis: "nominal" as const };
+    const register = fundingEvidence?.data.register ?? selection?.register ?? null;
+    const stressPath = source === "reference" || source === "stress" || source === "alternateReference" || source === "alternateStress";
+    const alternate = source === "alternateReference" || source === "alternateStress";
+    requireAvd(!fundingEvidence?.data.grantConflicts.length, "PAYOUT_PAYMENT_CONFLICT", "funding");
+    if (stressPath) {
+      const scenario = chosenScenario(stressSettings);
+      requireAvd(scenario && (!alternate || stressSettings.compare), "PAYOUT_SOURCE_OPEN", "stress");
+      const result = projectStress({ plan, caseId, terms: nominal, timeline, explicitPayout: calendar.payout, selection, fundingEvidence,
+        fundingOpen, existingContract, scenario, defensiveReturn: stressSettings.defensive, crashMonth: stressSettings.crash,
+        marketLoss: stressSettings.loss, compare: alternate, now });
+      if (result.status === "O") return result;
+      const chosen = !alternate ? (source === "stress" ? result.stressed : result.base)
+        : source === "alternateStress" ? result.compare?.stress : result.compare?.base;
+      const selectedCurve = chosen && "status" in chosen ? chosen.status === "computed" ? chosen.value : null : chosen;
+      requireAvd(selectedCurve, "PAYOUT_SOURCE_OPEN", "stress");
+      curve = selectedCurve;
+      const activeProfile = alternate ? withoutLifecycle(scenario) ?? scenario : scenario;
+      const profile = activeProfile.kind;
+      const productId = PRODUCT_IDS.find(id => id === profile);
+      const profileLabel = activeProfile.kind === "custom" ? `${activeProfile.equity} % Aktien`
+        : activeProfile.kind === "lifecycle" ? `Ablaufmanagement · Aktienquote ${activeProfile.from} auf ${activeProfile.to} %`
+          : scenarioNames[profile as keyof typeof scenarioNames];
+      const isCrash = source === "stress" || source === "alternateStress";
+      assumptions = (productId ? `${publicScenarioProduct(productId).name} · ${PRODUCT_RETURNS.equity / 100} % Aktienrendite p. a. vor Kosten`
+        : `${profileLabel} · ${terms.netReturn} % p. a.${profile !== "equity" ? ` Aktien / ${stressSettings.defensive} % defensiv` : ""}`)
+        + (isCrash ? ` · Crash ${result.month}, −${result.stress.lossBps / 100} %` : "");
+      inputs = [stressSettings, result.month, terms.netReturn];
+      grantRemainderOpen = result.fundingIssue !== null;
+    } else {
+      const { rate, ownIssue, perspective, evaluate } = capitalModelCurves(plan, caseId, nominal, timeline,
+        selection, fundingEvidence, now, calendar.valuationEnd);
+      requireAvd(!ownIssue, ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments");
+      requireAvd(source === "main" || source === "without" && terms.compareWithout
+        || (source === "lower" || source === "higher") && terms.scenarios, "PAYOUT_SOURCE_OPEN", "capital");
+      const annualBps = rate + (source === "lower" ? CUSTOMER_RETURN.offsetsBps[0] : source === "higher" ? CUSTOMER_RETURN.offsetsBps[2] : 0);
+      const result = evaluate(annualBps, source === "without" ? "OHNE_ZULAGEN" : perspective, "nominal", null, true);
+      if (result.status === "O") return result;
+      curve = result.value;
+      assumptions = `${(annualBps / 100).toLocaleString("de-DE")} % p. a. nach Kosten in der Sparphase`;
+      inputs = [annualBps, perspective];
+      grantRemainderOpen = source !== "without" && fundingOpen;
+    }
+    const balance = curve.specifiedEnd;
+    if (balance.status === "O") return balance;
+    const blocker = curve.fundingIssues.find(issue => !partialFunding.has(issue.reason));
+    if (blocker) return blocker;
+    requireAvd(curve.comparableOwnPayments, "PAYOUT_REINVESTMENT_OPEN", "payments");
+    const paymentDetails = new Map(register?.claims.map(claim => [claimVersion(claim), claim]) ?? []);
+    const payments: TaxPayment[] = [...curve.ownPaymentEvents, ...curve.grantEvents].map(payment => {
+      const reference = "claimVersion" in payment && typeof payment.claimVersion === "string" ? paymentDetails.get(payment.claimVersion) : null;
+      const personId = reference?.key.personId ?? fundingEvidence?.data.bookedOwnOwners.get(payment.id)
+        ?? (payment.contractId === null && !fundingEvidence ? caseId : fundingEvidence?.data.documentedYears.get(ownPaymentYear(payment))?.personId) ?? null;
+      return { ...payment, personId, regime: reference?.regimeVersion ?? null, attribution: payment.kind === "grant" ? "funded" : "unknown" };
+    });
+    const traceable = curve.traceableGrantCapitalCents ?? null;
+    const funded = traceable === 0 && !curve.grantEvents.length ? null : traceable;
+    const taxCapital: readonly Position[] = [
+      { kind: "funded", cents: funded }, { kind: "unfunded", cents: null }, { kind: "unknown", cents: balance.cents - (funded ?? 0) },
+    ];
+    let price = null;
+    try { price = payoutPrice(terms, now); }
+    catch (error) { modelIssue(error); }
+    const product = stressPath && PRODUCT_IDS.some(id => id === stressSettings.model) ? stressSettings.model : null;
+    return { status: "computed" as const, nominalCents: balance.cents, price, assumptions,
+      provenance: {
+        caseId, caseRevision, personId: fundingEvidence ? null : caseId, product, source, valuationEnd: calendar.valuationEnd, payout: calendar.payout,
+        opening: { cents: curve.openingCents, attribution: "unknown" as const }, regime: plan.evidence.regime,
+        resultRevision: jsonHash([caseId, caseRevision, source, calendar.payout, inputs, curve.paymentDependency, priceComparisonBasis(price)]),
+        evidence: curve.returnEvidence, perspective: curve.fundingPerspective,
+        fundingOpen: grantRemainderOpen || curve.fundingIssues.length > 0, payments, taxCapital,
+        assetPools: curve.rows.at(-1)?.portfolio?.fundPools ?? null,
+      },
+    };
+  } catch (error) { return modelIssue(error); }
+}

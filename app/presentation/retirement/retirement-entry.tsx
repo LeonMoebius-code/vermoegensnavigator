@@ -13,7 +13,10 @@ import { criteriaSummary, evaluateFinder, fitLabels, nextProductCriteria, sugges
 import type { RetirementCapital, CapitalView } from "./retirement-capital";
 import { CapitalDevelopmentPanel } from "./capital-development-panel";
 import { DEFAULT_CAPITAL_TERMS, type CapitalTerms } from "./capital-development";
-import { START_STRESS_SETTINGS, StressDevelopmentPanel } from "./stress-development-panel";
+import { StressDevelopmentPanel } from "./stress-development-panel";
+import { START_STRESS_SETTINGS } from "./stress-development";
+import { DEFAULT_PAYOUT, PayoutPanel } from "./payout-panel";
+import type { PayoutProofs } from "./payout-basis";
 import { analyses, type Analysis } from "./premium-analysis";
 import { bindCapitalConfirmations, editCustomerCapital, emptyCustomerPlan, incompleteYearMessage, editMonthlyContribution, paymentYear, revokeCapitalConfirmations, validBirthYear, validContributionYear, type ChangeCustomerPlan, type CustomerPlan } from "./customer-plan-adapter";
 import { RetirementAdvisorFunding } from "./retirement-advisor-funding";
@@ -57,6 +60,7 @@ const steps = [
   { id: "a2", label: "A2 Sparen & Förderung", title: "Ihr Beitrag und Ihre Förderung" },
   { id: "a3", label: "A3 Produktvergleich", title: "Produkte für Ihre Altersvorsorge" },
   { id: "a4", label: "A4 Kapitalentwicklung", title: "Ihre mögliche Kapitalentwicklung" },
+  { id: "a5", label: "A5 Auszahlung", title: "Ihr Auszahlplan" },
 ] as const;
 type AStep = typeof steps[number]["id"];
 type Step = AStep | "choice" | "b1" | "b2";
@@ -80,6 +84,9 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
   const [premiumTiming, setPremiumTiming] = useState<TimelineDraft>(DEFAULT_TIMELINE_DRAFT);
   const currentTiming = useRef(premiumTiming);
   const [analysis, setAnalysis] = useState<Analysis>("capital");
+  const [showEvidence, setShowEvidence] = useState(false);
+  const [payoutSettings, setPayoutSettings] = useState(DEFAULT_PAYOUT);
+  const [payoutProofs, setPayoutProofs] = useState<PayoutProofs | null>(null);
   const [capitalTerms, setCapitalTerms] = useState(DEFAULT_CAPITAL_TERMS);
   const [stressSettings, setStressSettings] = useState(START_STRESS_SETTINGS);
   const [tariffStress, setTariffStress] = useState<boolean | null>(null);
@@ -183,7 +190,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
       return;
     }
     if (target === "a2") initializeSavingsTiming();
-    if (target === "a4") setAnalysis("capital");
+    if (target === "a4") { setAnalysis("capital"); setShowEvidence(false); }
     setStep(target);
   };
   const changeSituation = (current: CustomerPlan, next: CustomerPlan, affectsCalendarOrValidity = false): CustomerPlan => {
@@ -347,7 +354,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
     const fresh = emptyCustomerPlan();
     storePlan(fresh); storeAnswers({ ...emptyRetirementAnswers(), year: paymentYear(fresh.capital.start) });
     setChildEndYears({}); setTaxRate("");
-    setYearFocus(0);
+    setYearFocus(0); setPayoutSettings(DEFAULT_PAYOUT); setPayoutProofs(null); setShowEvidence(false);
   };
 
   const guided = steps.find(s => s.id === step);
@@ -456,7 +463,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
         <button type="button" aria-pressed={advisor} onClick={() => setAdvisor(true)}>Berateransicht</button>
       </div>
     </div> : null}
-    {step !== "a4" && <header className="retirement-journey-header">
+    {step !== "a4" && step !== "a5" && <header className="retirement-journey-header">
       <h1 ref={title} tabIndex={-1}>{guided?.title ?? (step === "choice" ? "Altersvorsorge" : step === "b1" ? "B1 – Bestandsaufnahme" : "B2 – Fördervergleich")}</h1>
       <p className="retirement-session-note">Flüchtige Vorschau · Nur synthetische Daten verwenden · Eingaben werden nicht gespeichert</p>
     </header>}
@@ -514,15 +521,24 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
       : step === "a3" ? <RetirementProducts selected={productFinder.selected} toggleSelection={toggleProduct} answers={productFinder.answers}
         changeAnswers={changeProductAnswers} context={finderContext} availableProducts={availableProducts} step={productStep} navigate={setProductStep} advisor={advisor}
         selectionMode={productFinder.mode} applySuggestion={applyProductSuggestion}
-        configuration={configureProducts(true)} back={() => navigateA("a2")} next={() => navigateA("a4")} /> : <>
+        configuration={configureProducts(true)} back={() => navigateA("a2")} next={() => navigateA("a4")} /> : step === "a5" ?
+        <PayoutPanel key={premiumId} headingRef={title} plan={plan} basis={activePaymentBasis} timing={premiumTiming}
+          setPayout={payoutMonth => changeTiming({ ...premiumTiming, payoutMonth })} settings={payoutSettings}
+          change={settings => { setPayoutSettings(settings); setDirty(true); }} terms={capitalTerms} stressSettings={stressSettings}
+          selection={capitalSelection} caseId={premiumId} caseRevision={premiumRevision} fundingEvidence={fundingEvidence}
+          fundingOpen={capitalFundingOpen} screenAllowed={screenAllowed} existingContract={existingContract} previewBlocked={previewBlocked}
+          multipleContracts={multipleContracts} advisor={advisor} proofs={payoutProofs}
+          changeProofs={update => { setPayoutProofs(update); setDirty(true); }}
+          editCapital={() => navigateA("a4")} editStress={() => { navigateA("a4"); setAnalysis("stress"); setTariffStress(false); }} />
+        : <>
         {!referenceCapital && <div className="avd-analysis-topbar avd-development-nav">
           <nav className="avd-analysis-nav" aria-label="Finanzanalysen">
-            {analyses.map(item => <button type="button" key={item.id} aria-current={analysis === item.id ? "page" : undefined}
-              onClick={() => setAnalysis(item.id)}>{item.label}</button>)}
+            {analyses.map(item => <button type="button" key={item.id} aria-current={!showEvidence && analysis === item.id ? "page" : undefined}
+              onClick={() => { setShowEvidence(false); setAnalysis(item.id); }}>{item.label}</button>)}
           </nav>
           <p className="retirement-session-note">Vorschau · Nur synthetische Eingaben · Keine Speicherung</p>
         </div>}
-        {!referenceCapital && analysis === "capital" ? <>
+        {!referenceCapital && analysis === "capital" && !showEvidence ? <>
           <CapitalDevelopmentPanel headingRef={title} plan={plan} change={updatePlan} timing={premiumTiming} changeTiming={changeTiming}
             basis={activePaymentBasis} caseId={premiumId} selection={capitalSelection} fundingEvidence={fundingEvidence}
             fundingOpen={capitalFundingOpen}
@@ -530,6 +546,15 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
             screenAllowed={screenAllowed}
             paymentIssue={ownBasis?.issue ?? null} usesDossier={Boolean(ownBasis?.usesDossier)} advisor={advisor}
             editFunding={() => navigateA("a2")} />
+          <div className="avd-payout-entry">
+            <button type="button" className="primary" onClick={() => navigateA("a5")}>Weiter zur Auszahlung</button>
+            <button type="button" className="secondary" onClick={() => setShowEvidence(true)}>Modellnachweise</button>
+          </div>
+          <details className="retirement-help avd-payout-timing">
+            <summary>Sparende und Auszahlbeginn</summary>
+            <label>Angenommener Auszahlbeginn<input type="month" value={premiumTiming.payoutMonth}
+              onChange={event => changeTiming({ ...premiumTiming, payoutMonth: event.target.value })} /></label>
+          </details>
         </> : !referenceCapital && analysis === "stress" && !(tariffAvailable && tariffStress !== false) ?
           <StressDevelopmentPanel headingRef={title} settings={stressSettings} change={settings => { setStressSettings(settings); setDirty(true); }}
             terms={capitalTerms} changeTerms={changeCapitalTerms} basis={activePaymentBasis} plan={plan} caseId={premiumId}
@@ -540,21 +565,11 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
             legacy={tariffAvailable ? () => setTariffStress(true) : undefined} /> : <>
         {!referenceCapital && analysis === "stress" && tariffAvailable && <button type="button" className="secondary"
           onClick={() => setTariffStress(false)}>Öffentliche Stresstest-Szenarien öffnen</button>}
-        {selectedFinderConflicts.length > 0 && <p className="avd-note">
-          Manuelle Auswahl · {selectedFinderConflicts.map(({ product, fit }) => `${product.name}: ${fitLabels[fit]}`).join(" · ")}
-        </p>}
-        {(finderPreferences.length > 0 || productFinder.selected.length > 0) && <details className="retirement-help avd-finder-handoff">
-          <summary>Produktwünsche aus A3</summary>
-          {finderPreferences.length > 0 && <ul>{finderPreferences.map(preference => <li key={preference}>{preference}</li>)}</ul>}
-          {productFinder.selected.length > 0 && <p>Übernommen: {availableProducts.filter(product => productFinder.selected.includes(product.id)).map(product => product.name).join(", ")}</p>}
-          <button onClick={() => navigateA("a3")}>Zur Produktfindung</button>
-        </details>}
         <PremiumModelPanel analysisOverride={referenceCapital ? undefined : analysis} headingRef={title} plan={plan} caseId={premiumId} caseRevision={premiumRevision} controller={premiumController}
           timing={premiumTiming} terms={premiumTerms} selection={activeSelection ?? autoSelection} fundingEvidence={fundingEvidence} product={premiumProducts}
           configure={configureProducts(false)} workspace={allowedWorkspace}
-          showDocuments={Boolean(allowedWorkspace)} editFunding={() => navigateA("a2")} advisor={advisor}
-          selectedProducts={productFinder.selected} toggleProduct={toggleProduct} changeConfiguration={changePremiumConfiguration}
-          toggleReference={referenceEnabled => updatePlan(p => editCustomerCapital(p, { ...p.capital, referenceEnabled }))}
+          showDocuments={Boolean(allowedWorkspace)} editFunding={() => navigateA("a2")} advisor={advisor} evidenceOnly={showEvidence}
+          changeConfiguration={changePremiumConfiguration}
           editPlan={<>
             {premiumTiming.mode !== "holdings_only" && <aside className="avd-plan-rate avd-range-field" aria-label="Aktueller Beratungsstand">
               <label htmlFor="avd-monthly-rate">Monatsrate in Euro</label>
@@ -596,6 +611,15 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
             }} />
         </div>}
         </>}
+        {selectedFinderConflicts.length > 0 && <p className="avd-note">
+          Manuelle Auswahl · {selectedFinderConflicts.map(({ product, fit }) => `${product.name}: ${fitLabels[fit]}`).join(" · ")}
+        </p>}
+        {(finderPreferences.length > 0 || productFinder.selected.length > 0) && <details className="retirement-help avd-finder-handoff">
+          <summary>Produktwünsche aus A3</summary>
+          {finderPreferences.length > 0 && <ul>{finderPreferences.map(preference => <li key={preference}>{preference}</li>)}</ul>}
+          {productFinder.selected.length > 0 && <p>Übernommen: {availableProducts.filter(product => productFinder.selected.includes(product.id)).map(product => product.name).join(", ")}</p>}
+          <button onClick={() => navigateA("a3")}>Zur Produktfindung</button>
+        </details>}
       </>}
     </>}
     {step !== "choice" && <button className="secondary retirement-restart" onClick={restart}>Neue Berechnung starten</button>}

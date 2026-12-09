@@ -411,7 +411,7 @@ async function expectReviewedCapital(page: Page, capital: string, reviewed: stri
   // A4.1 retains the €200 bonus alongside the explicitly reviewed transfer.
   await expect(capitalEnd(page)).toHaveText(capital);
   await expect(knownCapital(page)).toHaveCount(0);
-  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
+  await retirementButton(page, "Modellnachweise").click();
   await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("0");
   await expect(page.getByRole("row", { name: /Mit gewählter Förderannahme 0 %/ }).getByRole("cell").last()).toHaveText(reviewed);
 }
@@ -493,7 +493,7 @@ test("A2 Polish HOLD: corrected child scope allows review and booking until the 
   await expect(page.getByTestId("a1-child-grant")).toHaveText("300,00 € berechenbar · Rest offen");
   await enterStep(page, "A4");
   await expectFundingBlocked(page, "1.040,00 €");
-  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
+  await retirementButton(page, "Modellnachweise").click();
   await expect(page.getByRole("row", { name: /Mit gewählter Förderannahme/ })).toHaveCount(0);
   await enterStep(page, "A2");
   await openGrantEvidence(page);
