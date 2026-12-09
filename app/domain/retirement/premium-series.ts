@@ -87,26 +87,30 @@ function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspect
 }
 
 function singleRateRows(months: readonly string[], opening: bigint, annualBps: number,
-  cost: bigint, payments: ReadonlyMap<string, readonly Cashflow[]>) {
+  cost: bigint, payments: ReadonlyMap<string, readonly Cashflow[]>, trackFundingCapital: boolean) {
   requireAvd(Number.isSafeInteger(annualBps), "TOTAL_RETURN_INVALID", "totalReturn");
   const annual = SCALE + basisPoints(annualBps);
   const factor = monthlyFactor(annual - cost, "totalReturn"), grossFactor = monthlyFactor(annual, "totalReturn");
-  let capital = opening, gross = opening;
+  let capital = opening, gross = opening, grantCapital = 0n;
   let blocked: Open | null = null;
   return months.map(month => {
     if (blocked) return { month, outcome: blocked } as const;
     const paid = (payments.get(month) ?? []).reduce((value, event) => value + euros(event.cents), 0n);
+    if (trackFundingCapital) {
+      const grants = (payments.get(month) ?? []).reduce((value, event) => event.kind === "grant" ? value + euros(event.cents) : value, 0n);
+      grantCapital = advanceSavingsMonth(grantCapital, factor, grants);
+    }
     capital = advanceSavingsMonth(capital, factor, paid);
     gross = advanceSavingsMonth(gross, grossFactor, paid);
     if (capital < 0n || gross < 0n) {
       blocked = open("UNTERDECKUNG", "cashflow", month);
       return { month, outcome: blocked } as const;
     }
-    return { month, outcome: { status: "computed", total: capital, gross } } as const;
+    return { month, outcome: { status: "computed", total: capital, gross, grantCapital } } as const;
   });
 }
 
-export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price: PriceReservation | null, catalog: ModelCatalog | null) {
+export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price: PriceReservation | null, catalog: ModelCatalog | null, trackFundingCapital = false) {
   try {
     const { model } = curve;
     if (curve.blocked) return curve.blocked;
@@ -129,14 +133,14 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
     let portfolio: ReturnType<typeof portfolioRows> | null = null;
     let scalar: ReturnType<typeof singleRateRows> | null = null;
     if (model.mode === "NEUTRAL" || model.mode === "ETF_BRUTTO") {
-      scalar = singleRateRows(months, opening, model.annualBps, 0n, byMonth);
+      scalar = singleRateRows(months, opening, model.annualBps, 0n, byMonth, trackFundingCapital);
     } else if (model.mode === "M1") {
       requireAvd(catalog, "PRODUCT_CATALOG_OPEN", "catalog");
       const cost = costsFor(catalog, "M1", model.product, model.cost);
       requireAvd(cost.mode === "K1", "UNSUPPORTED_M1_K2", "cost");
       costMode = cost.mode;
       costEvidence = cost.evidence;
-      scalar = singleRateRows(months, opening, model.annualBps, cost.ratio, byMonth);
+      scalar = singleRateRows(months, opening, model.annualBps, cost.ratio, byMonth, false);
       productGuarantee = guaranteeFor(catalog, model.product);
     } else if (model.mode === "SCENARIO_PORTFOLIO") {
       const terms = model.product ? publicScenarioProduct(model.product) : null;
@@ -211,7 +215,13 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
     const stressComparisonBasis = isPortfolio ? jsonHash([inputs.caseId, inputs.timeline, inputs.openingVersion,
       inputs.openingCents, dependency, assumptions, costEvidence, marketBasis, curve.contractId, curve.scenarioVersion,
       curve.returnEvidence, curve.valueBasis, curve.valueBasis === "real" ? priceComparisonBasis(price) : null]) : null;
-    const result = { stressComparisonBasis, stressEventId: isPortfolio ? model.stress?.id ?? null : null, modelMode: model.mode, marketBasis, costMode, costEvidence, curveId: curve.id, label: curve.label ?? null, valueBasis: curve.valueBasis, profileIdentity,
+    const result = { stressComparisonBasis, stressEventId: isPortfolio ? model.stress?.id ?? null : null, modelMode: model.mode, marketBasis, costMode, costEvidence,
+      ...(trackFundingCapital && scalar ? { traceableGrantCapitalCents: (() => {
+        const last = scalar.at(-1)?.outcome;
+        if (last?.status !== "computed" || last.grantCapital < 0n || last.grantCapital > last.total) return null;
+        return outputCents(last.grantCapital, months.at(-1)!);
+      })() } : {}),
+      curveId: curve.id, label: curve.label ?? null, valueBasis: curve.valueBasis, profileIdentity,
       returnEvidence: curve.returnEvidence, scenarioVersion: curve.scenarioVersion, fundingPerspective: curve.perspective,
       price: curve.valueBasis === "real" ? price : null, openingCents: inputs.openingCents, paymentDependency: dependency,
       ownPaymentHash: jsonHash(ownScoped), ownPaymentEvents: ownScoped, grantEvents: grants, fundingIssues, productGuarantee,

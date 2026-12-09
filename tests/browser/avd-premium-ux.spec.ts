@@ -294,9 +294,10 @@ test("AVD A3: gemeinsamer Zwei- und Drei-Produktvergleich, offene Werte bleiben 
   await page.getByRole("checkbox", { name: "Nur Unterschiede anzeigen" }).check();
   await expect(page.getByRole("heading", { name: "Auszahlplan", exact: true })).toBeVisible();
   await enterStep(page, "A4");
-  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
-  await expect(page.getByText("Produkte im Vergleich · 3 von 3")).toBeVisible();
-  await expect(page.getByText(/keine Tarif- und Kostenwerte/)).toBeVisible();
+  const handoff = page.locator(".avd-finder-handoff");
+  await handoff.locator("summary").click();
+  await expect(handoff).toContainText("Übernommen: UniVorsorge Basis, R+V-AltersvorsorgeDepot standard, UniVorsorge Pro");
+  await expect(page.getByRole("figure", { name: "Kostenwirkung im Zeitverlauf" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Berichtsausgabe" })).toHaveCount(0);
 });
 
@@ -401,7 +402,8 @@ test("AVD A3: shared comparison, adviser details and separate tax estimate acros
   await expect(matrix.getByRole("checkbox", { checked: true })).toHaveCount(2);
   await retirementButton(page, "Weiter zur Kapitalentwicklung").click();
   await expect(retirementInput(page, "Monatsrate in Euro")).toHaveValue("30");
-  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
-  await expect(page.getByText("Produkte im Vergleich · 2 von 3")).toBeVisible();
-  await expect(page.getByText(/keine Tarif- und Kostenwerte/)).toBeVisible();
+  const handoff = page.locator(".avd-finder-handoff");
+  await handoff.locator("summary").click();
+  await expect(handoff).toContainText("Übernommen: UniVorsorge Basis, UniVorsorge Pro");
+  await expect(page.getByRole("figure", { name: "Kostenwirkung im Zeitverlauf" })).toHaveCount(0);
 });

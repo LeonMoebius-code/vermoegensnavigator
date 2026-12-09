@@ -4,14 +4,13 @@ import { euros, signedOutputCents } from "../../domain/retirement/model-decimal"
 import { deflatorFor } from "../../domain/retirement/premium-price";
 import { productStressDifference } from "../../domain/retirement/premium-series";
 import type { Snapshot, Subresult } from "../../domain/retirement/premium-session";
-import { products, type ProductId } from "./product-finder-data";
+import { products } from "./product-finder-data";
 import { parseStressLoss, productPathKey, type PremiumProductPath, type ProductConfiguration, type ProductDraft } from "./premium-product-configuration";
 import { chartMoney, monthLabel, PremiumChart, type ChartSeries } from "./premium-chart";
 
 export const analyses = [
   { id: "capital", label: "Kapitalentwicklung" },
   { id: "stress", label: "Dynamischer Stresstest" },
-  { id: "comparison", label: "Wirtschaftlicher Vergleich" },
 ] as const;
 export type Analysis = typeof analyses[number]["id"];
 type Result = Subresult & { readonly curveId: string };
@@ -279,116 +278,11 @@ function Stress({ results, product, payoutMonth, changeConfiguration }: {
   </div>;
 }
 
-function Comparison({ results, product, selected, toggle, controls }: {
-  results: readonly Result[]; product: ProductDraft | null; selected: readonly ProductId[];
-  toggle: (id: ProductId) => boolean; controls: ReactNode;
-}) {
-  const [mode, setMode] = useState<"M1" | "M2">("M1");
-  const [refused, setRefused] = useState(false);
-  const [inspected, inspect] = useState<number | null>(null);
-  const paths = product?.paths ?? [];
-  const chosen = paths.map(path => ({ path, item: results.find(x => x.curveId === productPathKey(path) + ":" + mode) }));
-  const missing = products.filter(p => selected.includes(p.id) && !paths.some(path => path.selection === p.id));
-  const first = chosen.map(c => curveOf(c.item)).find(Boolean);
-  const months = first?.rows.map(row => row.month) ?? [];
-  const paymentBases = chosen.flatMap(({ item }) => {
-    const curve = curveOf(item);
-    return curve?.complete ? [curve.paymentDependency] : [];
-  });
-  const aligned = new Set(paymentBases).size <= 1;
-  const bars = chosen.map(({ item, path }, i) => {
-    const curve = curveOf(item);
-    const name = product!.catalog.get(path.product.tariff, "comparison tariff").data.name;
-    const last = curve?.rows.at(-1);
-    return { name, color: colors[i], end: endValue(curve), reference: curve?.complete && last && "grossCents" in last ? last.grossCents ?? null : null,
-      issue: item?.result.status === "O" ? item.result.reason : null };
-  });
-  const extent = Math.max(1, ...bars.flatMap(b => [b.end ?? 0, b.reference ?? 0]));
-  const picker = <>
-    <details className="avd-disclosure avd-compare-picker"><summary>Produkte im Vergleich · {selected.length} von 3</summary>
-      <fieldset><legend>Bis zu drei Produkte auswählen</legend>
-        {products.map(p => <label key={p.id}><input type="checkbox" checked={selected.includes(p.id)}
-          onChange={() => setRefused(!toggle(p.id))} />{p.name}</label>)}
-      </fieldset>
-      {refused && <p role="status">Wählen Sie zuerst eine der drei Alternativen ab.</p>}
-    </details>
-  </>;
-  const references = [...new Set(bars.flatMap(bar => bar.reference === null ? [] : [bar.reference]))];
-  const commonReference = aligned && references.length === 1 ? references[0] : null;
-  return <div className="avd-analysis-desk avd-compare-desk">
-    <div className="avd-compare-main">
-    <div className="avd-segment" role="group" aria-label="Art des wirtschaftlichen Vergleichs">
-      <button type="button" aria-pressed={mode === "M1"} onClick={() => { setMode("M1"); inspect(null); }}>M1 · Kostenwirkung</button>
-      <button type="button" aria-pressed={mode === "M2"} onClick={() => { setMode("M2"); inspect(null); }}>M2 · Anlage und Risiko</button>
-    </div>
-    <p className="avd-note">{mode === "M1" ? "Gemeinsame Bruttorendite und Zahlungsplan je Vergleichspaar. Der Abstand ist modellierte Kostenwirkung am Endwert." :
-      "Die Anlageklassen, Profilverläufe und Stressereignisse stammen aus der gemeinsamen Tarifkonfiguration."}{first && " " + basisLabel(first) + "."}</p>
-    {!bars.length && <p className="avd-open" role="status">{selected.length
-      ? "Für die gewählten Produkte sind keine Tarif- und Kostenwerte für diesen Beratungskanal freigegeben."
-      : "Wählen Sie die Produkte für den Vergleich. Offene Tarif- oder Kostendaten bleiben dabei sichtbar."}</p>}
-    {missing.length > 0 && <dl className="avd-endpoints">{missing.map(item =>
-      <Metric key={item.id} label={item.name} value="Offen" detail={mode === "M1" ? "Tarifkosten im Beratungskanal offen" : "Anlageprofil und Tarifpfad im Beratungskanal offen"} />)}</dl>}
-    {!aligned && <p className="avd-open" role="status">Die wirksamen Zahlungen unterscheiden sich zwischen den Tarifen. Ein direkter Kurvenvergleich auf gleicher Zahlungsbasis bleibt offen.</p>}
-    {mode === "M1" && bars.length > 0 && <>
-      <section className="avd-endvalue-board" aria-label="Kapital zum Bewertungsende">
-        <header><h3>Kapital zum Bewertungsende</h3><span>Euro</span></header>
-        {commonReference !== null && <div className="avd-reference-row">
-          <strong>Gemeinsame Bruttoreferenz</strong><b>{cents(commonReference)}</b>
-          <div className="avd-value-track" aria-hidden="true"><i style={{ width: `${100 * commonReference / extent}%`, background: navy }} /></div>
-        </div>}
-        <ul className="avd-endvalue-list">{bars.map(bar => <li key={bar.name}>
-          <div className="avd-value-caption"><strong>{bar.name}</strong>
-            {bar.end !== null && <b>{cents(bar.end)}</b>}
-            {bar.end !== null && bar.reference !== null && <span className="avd-value-difference">
-              {commonReference === null && <>Bruttoreferenz {cents(bar.reference)} · </>}
-              {cents(bar.end - bar.reference)} zur Bruttoreferenz
-            </span>}
-          </div>
-          {bar.end === null || bar.reference === null ? <p className="avd-note">{openNotice(bar.issue ?? undefined)}</p> : <>
-            <div className="avd-value-track" aria-hidden="true">
-              <i style={{ width: `${100 * bar.end / extent}%`, background: bar.color }} />
-              <i className="avd-value-gap" style={{ width: `${100 * Math.max(0, bar.reference - bar.end) / extent}%` }} />
-            </div>
-          </>}
-        </li>)}</ul>
-      </section>
-      {aligned && <PremiumChart title="Kostenwirkung im Zeitverlauf" months={months}
-        series={chosen.flatMap(({ item }, i) => {
-          const curve = curveOf(item);
-          return curve?.complete ? [{ label: bars[i].name, color: colors[i], values: curve.rows.map(row => "K1EndDifferenceCents" in row ? row.K1EndDifferenceCents ?? null : null) }] : [];
-        })} />}
-      <p className="avd-note">Der Endwertabstand enthält auch entgangene oder vermiedene Wertentwicklung. Er beziffert keine Summe tatsächlich gezahlter Gebühren.</p>
-    </>}
-    {mode === "M2" && product && <>
-      <dl className="avd-endpoints">{bars.map(bar => <Metric key={bar.name} label={bar.name} value={cents(bar.end)}
-        detail={bar.end === null ? openNotice(bar.issue ?? undefined) : null} />)}</dl>
-      {aligned && <PremiumChart title="Kapitalverläufe der Anlageprofile" months={months} selected={inspected} inspect={inspect}
-        series={chosen.flatMap(({ item, path }, i) => {
-          const base = curveOf(item);
-          if (!base || !base.complete) return [];
-          const stress = results.find(v => v.curveId === productPathKey(path) + ":M2:stress");
-          const stressed = curveOf(stress);
-          return [{ label: bars[i].name, color: colors[i], values: values(base) },
-            ...(stress && stressed && productStressDifference(results, stress.result) !== null ?
-              [{ label: bars[i].name + " · mit Crash", color: colors[i], values: values(stressed), dashed: true }] : [])];
-        })} />}
-      {first && aligned && <Allocation paths={paths} product={product} portfolios={chosen.map(c => curveOf(c.item))} months={months} selected={inspected} inspect={inspect} />}
-      </>}
-    </div>
-    <aside className="avd-analysis-rail avd-compare-rail" aria-label="Vergleich einstellen">
-      <h3>Vergleichsgrundlage</h3>
-      {picker}
-      {controls}
-    </aside>
-  </div>;
-}
-
-export function PremiumAnalysis({ analysis, snapshot, curveIds, controls, capitalOptions, product, payoutMonth, selected, toggle, changeConfiguration }: {
-  analysis: Analysis; snapshot: Snapshot | null; curveIds: readonly string[]; controls: ReactNode; capitalOptions: ReactNode; product: ProductDraft | null; payoutMonth: string; selected: readonly ProductId[];
-  toggle: (id: ProductId) => boolean; changeConfiguration: (key: string, value: ProductConfiguration | null) => void;
+export function PremiumAnalysis({ analysis, snapshot, curveIds, controls, capitalOptions, product, payoutMonth, changeConfiguration }: {
+  analysis: Analysis; snapshot: Snapshot | null; curveIds: readonly string[]; controls: ReactNode; capitalOptions: ReactNode; product: ProductDraft | null; payoutMonth: string;
+  changeConfiguration: (key: string, value: ProductConfiguration | null) => void;
 }) {
   const results = snapshot?.subresults.map((item, i) => ({ ...item, curveId: curveIds[i] })) ?? [];
   if (analysis === "stress") return <Stress results={results} product={product} payoutMonth={payoutMonth} changeConfiguration={changeConfiguration} />;
-  if (analysis === "comparison") return <Comparison results={results} product={product} selected={selected} toggle={toggle} controls={controls} />;
   return <Capital results={results} controls={controls} options={capitalOptions} />;
 }

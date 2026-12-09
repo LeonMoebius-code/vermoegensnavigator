@@ -8084,7 +8084,7 @@ body[data-print-mode="customer"] .internal-only {
   margin: 0; padding: 0; border: 0; border-radius: 0; background: none;
 }
 .avd-workspace .avd-journey-toolbar .retirement-guided-nav button {
-  min-height: 34px; padding: 5px 10px; border: 0; font-size: .87rem;
+  min-height: 34px; padding: 5px 6px; border: 0; font-size: .83rem;
 }
 .avd-workspace .avd-journey-toolbar .retirement-guided-nav button:not([aria-current]) { background: transparent; }
 .avd-workspace .avd-journey-toolbar .retirement-guided-nav button:not([aria-current]):hover { background: var(--avd-quiet); }
@@ -8471,9 +8471,11 @@ body[data-print-mode="customer"] .internal-only {
 .avd-value-difference { min-width: min(17em, 100%); margin: 0; color: #873b13; text-align: end; font-size: .87rem; }
 .avd-workspace .avd-compare-main .avd-chart svg:not(.avd-chart-compact) { height: clamp(165px, 23vh, 225px); max-height: none; }
 
-@container retirement-journey (max-width: 900px) {
+@container retirement-journey (max-width: 1050px) {
   .avd-workspace .avd-journey-toolbar { grid-template-columns: minmax(0,1fr) auto; }
   .avd-workspace .avd-journey-toolbar .retirement-guided-nav { grid-column: 1 / -1; grid-row: 2; }
+}
+@container retirement-journey (max-width: 900px) {
   .avd-workspace :is(.avd-check-sheet,.avd-analysis-desk) { grid-template-columns: minmax(0,1fr); }
   .avd-workspace .avd-check-result { border-left: 0; border-top: 1px solid var(--avd-edge); }
   .avd-workspace .avd-contribution-sheet .retirement-funding-card { border-left: 0; border-top: 1px solid var(--avd-edge); }
@@ -8831,20 +8833,20 @@ body[data-print-mode="customer"] .internal-only {
 .avd-stress-phase[data-phase="2"] { fill: #e3edf6; }
 .avd-stress-phases { display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 0; margin: 0;
   list-style: none; color: var(--avd-subtle); font-size: .71rem; }
-.avd-workspace .avd-stress-plots .avd-chart-tooltip {
+.avd-workspace :is(.avd-stress-plots, .avd-payout-plot) .avd-chart-tooltip {
   --avd-tooltip-width: min(226px, 100%);
   box-sizing: border-box; width: var(--avd-tooltip-width); max-width: none; transform: none;
   left: clamp(0px, var(--avd-chart-point) + 10px, 100% - var(--avd-tooltip-width)); top: 5px;
   padding: 6px 9px; font-size: .75rem; line-height: 1.3;
 }
-.avd-workspace .avd-stress-plots .avd-chart-tooltip[data-align="left"] {
+.avd-workspace :is(.avd-stress-plots, .avd-payout-plot) .avd-chart-tooltip[data-align="left"] {
   left: clamp(0px, var(--avd-chart-point) - var(--avd-tooltip-width) - 10px, 100% - var(--avd-tooltip-width));
 }
-.avd-stress-plots .avd-chart-tooltip > :is(strong, span) { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; align-items: baseline; }
-.avd-stress-plots .avd-chart-tooltip > span > span { display: block; }
-.avd-stress-plots .avd-chart-tooltip small { color: var(--avd-subtle); font-size: inherit; font-weight: 500; }
-.avd-stress-plots .avd-chart-tools { flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; align-items: baseline; }
-.avd-stress-plots .avd-chart-keyboard { flex-wrap: wrap; }
+:is(.avd-stress-plots, .avd-payout-plot) .avd-chart-tooltip > :is(strong, span) { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; align-items: baseline; }
+:is(.avd-stress-plots, .avd-payout-plot) .avd-chart-tooltip > span > span { display: block; }
+:is(.avd-stress-plots, .avd-payout-plot) .avd-chart-tooltip small { color: var(--avd-subtle); font-size: inherit; font-weight: 500; }
+:is(.avd-stress-plots, .avd-payout-plot) .avd-chart-tools { flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; align-items: baseline; }
+:is(.avd-stress-plots, .avd-payout-plot) .avd-chart-keyboard { flex-wrap: wrap; }
 .avd-stress-compare { width: 100%; min-width: 525px; font-size: .76rem; }
 .avd-stress-comparison .avd-stress-compare thead th { overflow-wrap: normal; word-break: normal; }
 .avd-stress-compare thead th:nth-child(2) { white-space: nowrap; }
@@ -8865,4 +8867,64 @@ body[data-print-mode="customer"] .internal-only {
   .avd-stress-kpis dt { font-size: .72rem; }
   .avd-stress-impact { padding: 8px; }
   .avd-stress-impact .avd-effect-chain dt { font-size: .7rem; }
+}
+
+/* A5 uses the same month explorer and model controls as A4. */
+.avd-payout-entry { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 10px; }
+.avd-payout-timing label { display: grid; gap: 6px; max-width: 16rem; margin-top: 8px; }
+.avd-payout .avd-development-header p { margin: 4px 0 0; color: var(--avd-subtle); }
+.avd-payout-main, .avd-payout-controls { min-width: 0; }
+.avd-payout-result {
+  border: 1px solid var(--avd-edge); border-radius: 9px;
+  background: linear-gradient(130deg, #f1f7fc, #f9fbfd);
+  padding: clamp(13px, 2vw, 21px);
+}
+.avd-payout-hero { display: grid; gap: 3px; justify-items: start; color: var(--avd-subtle); }
+.avd-payout-hero span { font-size: .9rem; font-weight: 650; }
+.avd-payout-hero strong {
+  color: var(--navy); font-size: clamp(2.1rem, 3.9vw, 3.25rem);
+  line-height: 1.06; letter-spacing: -.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.avd-payout-hero small, .avd-payout-metrics small, .avd-payout-evidence small {
+  display: block; color: var(--avd-subtle); font-size: .78rem;
+}
+.avd-payout-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px 15px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--avd-edge);
+}
+.avd-payout-metrics dt, .avd-payout-evidence dt { color: var(--avd-subtle); font-size: .81rem; }
+.avd-payout-metrics dd, .avd-payout-evidence dd {
+  margin: 3px 0 0; color: var(--navy); font-size: .98rem; font-weight: 700;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.avd-payout-plot { margin-top: 12px; }
+.avd-payout-plot .avd-chart { margin: 0; }
+.avd-payout-plot .avd-chart-legend { display: none; }
+.avd-payout-plot .avd-chart-heading { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+.avd-payout-plot .avd-chart-axis-label { color: var(--avd-subtle); font-size: .79rem; }
+.avd-workspace .avd-payout-plot .avd-chart svg { height: clamp(185px, 28vh, 260px); }
+.avd-payout-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; margin-block: 8px; }
+.avd-payout-details { border-top: 1px solid var(--avd-edge); margin-top: 8px; padding: 9px 0 0; }
+.avd-payout-details summary { color: var(--navy); cursor: pointer; font-weight: 650; font-size: .89rem; }
+.avd-payout-evidence {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr)); gap: 10px 15px;
+  margin: 8px 0; padding: 10px; background: var(--avd-quiet); border-radius: 6px;
+}
+.avd-payout-evidence small { font-weight: 500; }
+.avd-payout-controls select {
+  min-width: 0; width: 100%; min-height: 35px; padding: 4px 8px; border-radius: 5px;
+  border: 1px solid #aebfd0; color: var(--navy); background: white;
+}
+.avd-payout-controls input[type="range"] { width: 100%; accent-color: var(--navy-2); }
+.avd-payout-proof {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(176px, 100%), 1fr));
+  gap: 8px 12px; margin-block: 10px;
+}
+.avd-payout-proof label:not(.retirement-checkbox) { display: grid; gap: 4px; min-width: 0; }
+.avd-payout-proof label :is(input:not([type="checkbox"]), select) { min-width: 0; width: 100%; }
+.avd-payout-proof :is(details, .retirement-checkbox) { grid-column: 1 / -1; }
+.avd-payout-proof button { justify-self: start; }
+.avd-payout-evidence .avd-savings-link { display: block; margin-top: 5px; }
+@container retirement-journey (max-width: 720px) {
+  .avd-payout-controls { grid-row: 2; }
 }

@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 export const retirementButton = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 export const retirementInput = (page: Page, label: string) => page.getByLabel(label, { exact: true });
 export const retirementScenarioNames = ["Defensivere Marktannahme", "Mittlere Marktannahme", "Höhere Marktannahme"];
-export const enterStep = (page: Page, step: "A1" | "A2" | "A3" | "A4") =>
+export const enterStep = (page: Page, step: "A1" | "A2" | "A3" | "A4" | "A5") =>
   page.getByRole("navigation", { name: "Altersvorsorge-Schritte" }).getByRole("button", { name: new RegExp(`^${step} `) }).click();
 
 export async function openNeutralSettings(page: Page) {

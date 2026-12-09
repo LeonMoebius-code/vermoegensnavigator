@@ -251,8 +251,9 @@ test("A4.1: exactly 6 % on opening capital through product and adviser changes",
   await expect(capital(page)).toHaveText("10.600,00 €");
   await useAdvisorView(page);
   await expect(capital(page)).toHaveText("10.600,00 €");
-  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
-  await expect(page.getByText("Produkte im Vergleich · 2 von 3")).toBeVisible();
+  await page.getByText("Produktwünsche aus A3", { exact: true }).click();
+  await expect(page.locator(".avd-finder-handoff")).toContainText("Übernommen: UniVorsorge Basis, R+V-AltersvorsorgeDepot standard");
+  await retirementButton(page, "Modellnachweise").click();
   await retirementInput(page, "Jährliche Bruttogesamtrendite in %").fill("15");
   await page.getByText("Sparende und Auszahlbeginn", { exact: true }).click();
   await retirementInput(page, "Angenommener Auszahlbeginn").fill("0001-01");

@@ -27,7 +27,7 @@ async function setOpening(page: Page, amount: string) {
   await opening.fill(amount);
 }
 
-const openComparison = (page: Page) => retirementButton(page, "Wirtschaftlicher Vergleich").click();
+const openComparison = (page: Page) => retirementButton(page, "Modellnachweise").click();
 
 let browserWorkspace: string;
 test.beforeAll(async () => {
@@ -318,10 +318,12 @@ test("AVD A4: Crashmarker setzt den gemeinsamen Ereignismonat und hält Nullstre
   await expect(month).not.toHaveValue(dragged);
   await retirementInput(page, "Aktienmarktverlust in %").fill("0");
   await expect(page.getByTestId("premium-stress-end-difference")).toContainText("0,00");
-  await retirementButton(page, "Wirtschaftlicher Vergleich").click();
-  await expect(page.getByRole("figure", { name: "Kostenwirkung im Zeitverlauf" })).toBeVisible();
-  await retirementButton(page, "M2 · Anlage und Risiko").click();
-  await expect(page.getByRole("figure", { name: "Kapitalverläufe der Anlageprofile" })).toContainText("mit Crash");
+  await retirementButton(page, "Kapitalentwicklung").click();
+  await openComparison(page);
+  const modelEvidence = page.getByTestId("premium-comparison");
+  await expect(modelEvidence.getByRole("row", { name: /M1 · Artificial tariff 1/ })).toHaveText(/€|EUR/);
+  await expect(modelEvidence.getByRole("row", { name: /M2 · Artificial tariff 1/ })).toBeVisible();
+  await expect(modelEvidence.getByRole("row", { name: /M2 mit Stress · Artificial tariff 1/ })).toContainText("unmittelbarer Verlust");
 });
 
 const n4Person = () => personYear({ children: [],

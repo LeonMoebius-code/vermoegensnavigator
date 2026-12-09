@@ -5,11 +5,53 @@ import { modelIssue } from "../../domain/retirement/premium-contract";
 import { deflatorFor } from "../../domain/retirement/premium-price";
 import { euros, outputCents, catalogRatio, applyFactor } from "../../domain/retirement/model-decimal";
 import { calculateStressPair, parseCustomerTotalReturn, type CurveRequest } from "../../domain/retirement/premium-series";
-import { publicScenarioProduct, scenarioPortfolio, scenarioReturns, STRESS_EVIDENCE, withoutLifecycle, type StressProfile } from "../../domain/retirement/stress-profiles";
+import { COMFORT_60, COMFORT_100, publicScenarioProduct, scenarioPortfolio, scenarioReturns, STRESS_EVIDENCE, withoutLifecycle, type StressProfile } from "../../domain/retirement/stress-profiles";
 import { capitalModelBasis, type CapitalTerms } from "./capital-development";
 import { parseStressLoss } from "./premium-product-configuration";
 import type { CustomerPlan } from "./customer-plan-adapter";
 import type { BoundFundingEvidence, SelectedFunding } from "./premium-plan-adapter";
+
+export type Model = StressProfile["kind"] | "product-open";
+export type Variant = "default" | "free" | "100" | "60" | "20" | "40";
+type Mix = typeof COMFORT_100;
+export interface StressSettings {
+  readonly model: Model;
+  readonly variant: Variant;
+  readonly crash: string | null;
+  readonly loss: string;
+  readonly defensive: string;
+  readonly equity: number;
+  readonly from: number;
+  readonly to: number;
+  readonly years: number;
+  readonly phase2: number;
+  readonly phase3: number;
+  readonly fund: Mix;
+  readonly secured: number;
+  readonly compare: boolean;
+}
+
+export const START_STRESS_SETTINGS: StressSettings = {
+  model: "equity", variant: "default", crash: null, loss: "-40", defensive: "2,50", equity: 100,
+  from: 80, to: 20, years: 10, phase2: 50, phase3: 30, fund: COMFORT_60, secured: 80, compare: false,
+};
+
+export function chosenScenario(s: StressSettings): StressProfile | null {
+  const { model, variant, equity, from, to, years, phase2, phase3, fund, secured } = s;
+  switch (model) {
+    case "product-open": return null;
+    case "equity": case "balanced": return { kind: model };
+    case "custom": return { kind: model, equity };
+    case "lifecycle": return { kind: model, from, to, years };
+    case "basis": return variant === "100" ? { kind: model, before: 100, phase2: 100, phase3: 100 }
+      : variant === "free" ? { kind: model, before: equity, phase2, phase3 } : { kind: model, before: equity };
+    case "pro": return variant === "free" ? Number.isFinite(equity) ? { kind: model, stabilizedEquity: equity } : null : { kind: model };
+    case "garantie": return variant === "default" || variant === "free" && !Number.isFinite(equity) ? null : { kind: model, equity: variant === "free" ? equity : Number(variant) };
+    case "ruv-standard": return { kind: model, equity, caps: variant === "default" };
+    case "ruv-individuell": return { kind: model, weights: variant === "free" ? fund : variant === "60" ? COMFORT_60 : COMFORT_100 };
+    case "ruv-garantie-80": return { kind: model, weights: variant === "free" ? fund : variant === "60" ? COMFORT_60 : COMFORT_100, securedOpening: secured };
+  }
+}
 
 export function stressCalendar(timeline: Timeline, explicitPayout: string) {
   const payout = explicitPayout || shiftMonth(timeline.valuationEnd, 1);
