@@ -1,9 +1,9 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { checkSmallPension, remainingGuaranteeMonths, smallPensionThreshold, transferHybridPools,
-  type GuaranteeYears, type HybridPools, type SeparatePayoutCost } from "../../domain/retirement/product-payout";
+  type GuaranteeYears, type HybridPools, type SeparatePayoutCost, type SmallPensionContract, type SmallPensionRate } from "../../domain/retirement/product-payout";
 import { parseEuroCents } from "./direct-grant-adapter";
 import { chartMoney, monthLabel } from "./premium-chart";
-import { confirmAnnuityProof, type AnnuityProof } from "./payout-basis";
+import { confirmAnnuityProof, smallPensionMonthlyRate, type AnnuityProof } from "./payout-basis";
 import type { PaymentForm, payoutConditions } from "./payout-advice";
 import type { Product } from "./product-finder-data";
 
@@ -55,13 +55,14 @@ export function AnnuityProofForm({ scope, contractId, capital, payout, guarantee
   surplus: string; today: string; save: (proof: AnnuityProof) => void;
 }) {
   const [status, setStatus] = useState("");
+  const [smallPension, setSmallPension] = useState("");
   const record = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
     const get = (name: string) => String(values.get(name) ?? "");
     const proof = confirmAnnuityProof({ scope, contractId: contractId ?? "", today, reference: get("reference"),
       offerDate: get("issue"), validUntil: get("valid"), factor: get("factor"), guaranteed: get("guaranteed"),
-      total: get("total"), smallPension: get("small"), attested: values.has("attested") });
+      total: get("total"), smallPension: get("small"), smallPensionExact: values.has("small-exact"), attested: values.has("attested") });
     if (proof) save(proof);
     setStatus(proof ? "Rentenbeleg übernommen." : "Prüfen Sie Beleg, Beträge, Angebotsdatum und Gültigkeit.");
   };
@@ -77,7 +78,10 @@ export function AnnuityProofForm({ scope, contractId, capital, payout, guarantee
         <label>Garantierte Monatsrente in Euro<input name="guaranteed" inputMode="decimal" /></label>
         <label>Unverbindliche Gesamtrente in Euro<input name="total" inputMode="decimal" /></label>
         <label>Gleichmäßige Verrentung des gesamten Startkapitals für § 93 EStG in Euro pro Monat
-          <input name="small" inputMode="decimal" /></label>
+          <input name="small" inputMode="decimal" value={smallPension} onChange={event => setSmallPension(event.target.value)} />
+        </label>
+        {smallPension.trim() && <label className="retirement-checkbox"><input type="checkbox" name="small-exact" />
+          Der Monatsbetrag für § 93 EStG ist laut Beleg exakt. Gerundete Beträge bitte mit den Nachkommastellen des Belegs erfassen.</label>}
         <label className="retirement-checkbox"><input type="checkbox" name="attested" required />
           Ich habe Person, Vertrag, Tarif, Beginn, Kapitalbasis und Teilkapital sowie Garantiezeit, Überschussvariante und Gültigkeit anhand des Belegs geprüft.</label>
         <button type="submit" className="secondary">Rentenbeleg übernehmen</button>
@@ -139,25 +143,116 @@ export function HybridDetails({ pools, capital, lump, evidence, canRecord, save 
   </details>;
 }
 
-export function SmallPensionDetails({ product, personId, contractId, payout, capital, months, annuityCents, form, newRegime,
-  capitalConfirmed, conditionsMet }: {
-  product: Product; personId: string; contractId: string | null; payout: string; capital: number | null;
-  months: number | null; annuityCents: number | null; form: PaymentForm; newRegime: boolean; capitalConfirmed: boolean; conditionsMet: boolean;
+type RelatedPensionDraft = {
+  id: number;
+  reference: string;
+  basis: "plan" | "exact" | "rounded";
+  capital: string;
+  months: string;
+  monthly: string;
+};
+
+const emptyRelatedPension = (id: number): RelatedPensionDraft => ({
+  id, reference: "", basis: "plan", capital: "", months: "", monthly: "",
+});
+
+function relatedPensionRate(draft: RelatedPensionDraft): SmallPensionRate | null {
+  if (draft.basis === "plan") {
+    const capitalCents = parseEuroCents(draft.capital);
+    const months = /^\d{1,4}$/.test(draft.months) ? Number(draft.months) : 0;
+    return capitalCents !== null && months >= 1 && months <= 1200 ? { capitalCents, months } : null;
+  }
+  return smallPensionMonthlyRate(draft.monthly, draft.basis === "exact");
+}
+
+function SmallPensionComparison({ current, threshold, newRegime, hasDate, form, capitalConfirmed, conditionsMet }: {
+  current: Omit<SmallPensionContract, "contractId"> & { contractId: string | null };
+  threshold: ReturnType<typeof smallPensionThreshold>; newRegime: boolean; hasDate: boolean;
+  form: PaymentForm; capitalConfirmed: boolean; conditionsMet: boolean;
 }) {
   const id = useId();
-  const [assumption, setAssumption] = useState("");
+  const nextRow = useRef(2);
   const [coverage, setCoverage] = useState<"open" | "none" | "aggregate">("open");
-  const [aggregate, setAggregate] = useState("");
+  const [rows, setRows] = useState(() => [emptyRelatedPension(1)]);
+  const updateRow = (rowId: number, patch: Partial<RelatedPensionDraft>) =>
+    setRows(prior => prior.map(row => row.id === rowId ? { ...row, ...patch } : row));
+  const related = coverage === "aggregate" ? rows.map(row => ({
+    personId: current.personId, provider: current.provider, funded: true, contractId: row.reference, rate: relatedPensionRate(row),
+  })) : [];
+  const result = current.contractId && coverage !== "open" ? checkSmallPension(
+    { ...current, contractId: current.contractId }, related, true, newRegime, threshold?.cents ?? null) : null;
+  const rounded = [current, ...related].some(({ rate }) => rate && "monthlyCents" in rate && rate.roundingCents !== undefined);
+  return <>
+    {newRegime && hasDate && <div className="avd-payout-proof">
+      <label><span id={id}>Weitere geförderte Verträge bei {current.provider}</span><select aria-labelledby={id} value={coverage}
+        disabled={!current.contractId} onChange={event => {
+          const value = event.target.value as typeof coverage;
+          setCoverage(value);
+          if (value !== "aggregate") setRows([emptyRelatedPension(nextRow.current++)]);
+        }}>
+        <option value="open">Ungeklärt</option><option value="none">Geprüft, keine weiteren</option>
+        <option value="aggregate">Geprüft, weitere vorhanden</option>
+      </select></label>
+      {!current.contractId && <p className="avd-note">Für die Mehrvertragsprüfung ist die Referenz des betrachteten Vertrags erforderlich.</p>}
+      {coverage === "aggregate" && <>
+        <p className="avd-note">Berücksichtigen Sie alle weiteren geförderten Verträge dieser Person bei {current.provider}.</p>
+        {rows.map((row, i) => <div className="avd-payout-fund-row" key={row.id}>
+          <label>Vertragsreferenz weiterer Vertrag {i + 1}
+            <input maxLength={100} value={row.reference} onChange={event => {
+              const reference = event.target.value;
+              updateRow(row.id, { reference, ...(reference.trim() === row.reference.trim()
+                ? {} : { capital: "", months: "", monthly: "" }) });
+            }} /></label>
+          <label><span id={`${id}-basis-${row.id}`}>Bemessungsgrundlage weiterer Vertrag {i + 1}</span>
+            <select aria-labelledby={`${id}-basis-${row.id}`} value={row.basis} onChange={event => updateRow(row.id, {
+              basis: event.target.value as RelatedPensionDraft["basis"], monthly: "", capital: "", months: "",
+            })}>
+              <option value="plan">Startkapital und Planmonate</option>
+              <option value="exact">Exakter Monatsbetrag</option>
+              <option value="rounded">Gerundeter Monatsbetrag</option>
+            </select></label>
+          {row.basis === "plan" ? <>
+            <label>Startkapital weiterer Vertrag {i + 1} in Euro
+              <input inputMode="decimal" value={row.capital} onChange={event => updateRow(row.id, { capital: event.target.value })} /></label>
+            <label>Planmonate weiterer Vertrag {i + 1}
+              <input inputMode="numeric" value={row.months} onChange={event => updateRow(row.id, { months: event.target.value })} /></label>
+          </> : <label><span id={`${id}-monthly-${row.id}`}>Monatsbetrag weiterer Vertrag {i + 1} in Euro</span>
+            <input aria-labelledby={`${id}-monthly-${row.id}`} aria-describedby={row.basis === "rounded" ? `${id}-precision-${row.id}` : undefined}
+              inputMode="decimal" value={row.monthly} onChange={event => updateRow(row.id, { monthly: event.target.value })} />
+            {row.basis === "rounded" && <small id={`${id}-precision-${row.id}`}>Nachkommastellen wie im Beleg eingeben, etwa 22, 21,9 oder 21,94.</small>}
+          </label>}
+          {rows.length > 1 && <button type="button" className="avd-savings-link"
+            onClick={() => setRows(prior => prior.filter(item => item.id !== row.id))}>Weiteren Vertrag {i + 1} entfernen</button>}
+        </div>)}
+        <button type="button" className="avd-savings-link" onClick={() => {
+          const row = emptyRelatedPension(nextRow.current++);
+          setRows(prior => [...prior, row]);
+        }}>Weiteren Vertrag hinzufügen</button>
+      </>}
+    </div>}
+    <p data-testid="payout-small-result">{!newRegime ? "Anwendbares Vertragsregime offen oder Bestandsregime."
+      : form === "annuity" && !current.rate ? "Die belegte gleichmäßige Verrentung des gesamten Startkapitals ist offen."
+        : !threshold ? "Die maßgebliche Grenze für das Auszahljahr ist offen."
+          : !result?.coverageKnown ? "Mehrvertragsprüfung offen. Prüfen Sie die Vertragsreferenzen und vollständigen Bemessungsgrundlagen."
+            : result.comparison === null ? "Grenzentscheidung mit gerundeten Monatsbeträgen offen."
+              : `${rounded ? "Rund " : ""}${chartMoney(result.cents)} je Monat · ${result.comparison === "equal" ? "genau auf der Grenze"
+                : result.comparison === "below" ? "unter der Grenze" : "über der Grenze"} von ${chartMoney(threshold.cents)}${threshold.model ? " (Modell)" : ""}.`}</p>
+    <p>{!capitalConfirmed ? "Startkapital aus Modellrechnung oder offen. " : ""}
+      {!conditionsMet ? "Vertragsvoraussetzungen noch zu prüfen. " : ""}Eine Abfindung setzt die Zulässigkeit im Einzelfall und eine entsprechende Vereinbarung mit dem Anbieter voraus.</p>
+  </>;
+}
+
+export function SmallPensionDetails({ product, personId, contractId, payout, capital, months, annuityRate, form, newRegime,
+  capitalConfirmed, conditionsMet, comparisonScope }: {
+  product: Product; personId: string; contractId: string | null; payout: string; capital: number | null; comparisonScope: string;
+  months: number | null; annuityRate: SmallPensionRate | null; form: PaymentForm; newRegime: boolean; capitalConfirmed: boolean; conditionsMet: boolean;
+}) {
+  const [assumption, setAssumption] = useState("");
   const assumedCents = assumption.trim() ? parseEuroCents(assumption) : null;
   const year = Number(payout.slice(0, 4));
   const threshold = assumption.trim() && assumedCents === null ? null : smallPensionThreshold(year, assumedCents);
-  const relatedAmount = coverage === "aggregate" ? parseEuroCents(aggregate) : null;
-  const rate = form === "annuity" ? annuityCents === null ? null : { monthlyCents: annuityCents }
-    : capital !== null && months ? { capitalCents: capital, months } : null;
-  const result = checkSmallPension({ contractId: contractId ?? "modeled-contract", personId, provider: product.provider, funded: true, rate },
-    coverage === "aggregate" ? [{ contractId: "other-contracts", personId, provider: product.provider, funded: true,
-      rate: relatedAmount === null ? null : { monthlyCents: relatedAmount } }] : [],
-    coverage !== "open", newRegime, threshold?.cents ?? null);
+  const rate = form === "annuity" ? annuityRate : capital !== null && months ? { capitalCents: capital, months } : null;
+  // Only the threshold assumption survives a change of contract or basis within the same year.
   return <details className="avd-payout-details">
     <summary>Kleinbetragsrente prüfen</summary>
     <p>Maßgeblich sind 1,5 % der monatlichen Bezugsgröße im Jahr des Auszahlbeginns und das gesamte Startkapital vor Teilentnahme. Die Grenze wird mit dem ungerundeten Monatsbetrag verglichen. Weitere geförderte Verträge derselben Person bei {product.provider} werden einbezogen.</p>
@@ -165,21 +260,10 @@ export function SmallPensionDetails({ product, personId, contractId, payout, cap
     {newRegime && payout && <div className="avd-payout-proof">
       <label>Angenommene Monatsgrenze {year} in Euro (optional)<input inputMode="decimal" value={assumption}
         aria-invalid={Boolean(assumption) && assumedCents === null} onChange={event => setAssumption(event.target.value)} /></label>
-      <label><span id={id}>Weitere geförderte Verträge bei {product.provider}</span><select aria-labelledby={id} value={coverage}
-        onChange={event => setCoverage(event.target.value as typeof coverage)}>
-        <option value="open">Ungeklärt</option><option value="none">Geprüft, keine weiteren</option>
-        <option value="aggregate">Geprüft, weitere vorhanden</option>
-      </select></label>
-      {coverage === "aggregate" && <label>Maßgebliche Monatsbeträge der weiteren Verträge zusammen in Euro
-        <input inputMode="decimal" value={aggregate} onChange={event => setAggregate(event.target.value)} /></label>}
     </div>}
-    <p data-testid="payout-small-result">{result && threshold
-      ? `${chartMoney(result.cents)} je Monat · ${result.comparison === "equal" ? "genau auf der Grenze" : result.comparison === "below" ? "unter der Grenze" : "über der Grenze"} von ${chartMoney(threshold.cents)}${threshold.model ? " (Modell)" : ""}.`
-      : !newRegime ? "Anwendbares Vertragsregime offen oder Bestandsregime."
-        : form === "annuity" && !rate ? "Die belegte gleichmäßige Verrentung des gesamten Startkapitals ist offen."
-          : !threshold ? "Die maßgebliche Grenze für das Auszahljahr ist offen." : "Die Vergleichsbasis ist noch unvollständig."}</p>
-    <p>{!result?.coverageKnown ? "Mehrvertragsprüfung offen. " : ""}{!capitalConfirmed ? "Startkapital aus Modellrechnung oder offen. " : ""}
-      {!conditionsMet ? "Vertragsvoraussetzungen noch zu prüfen. " : ""}Eine Abfindung setzt die Zulässigkeit im Einzelfall und eine entsprechende Vereinbarung mit dem Anbieter voraus.</p>
+    <SmallPensionComparison key={comparisonScope} current={{ contractId, personId, provider: product.provider, funded: true, rate }}
+      threshold={threshold} newRegime={newRegime} hasDate={Boolean(payout)} form={form} capitalConfirmed={capitalConfirmed}
+      conditionsMet={conditionsMet} />
     {newRegime && <p>Teilt der Anbieter eine Kleinbetragsrentenabfindung mit, kann der Vertragspartner innerhalb von vier Wochen nach der Mitteilung den Auszahlbeginn auf den 1. Januar des Folgejahres verschieben (§ 1 Abs. 1 Satz 1 Nr. 4 AltZertG).</p>}
   </details>;
 }

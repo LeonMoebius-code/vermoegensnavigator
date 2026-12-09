@@ -139,3 +139,39 @@ test("Small pension: exact equality, full capital, household and provider scope,
   assert.equal(checkSmallPension(primary, [{ ...additional, funded: null }], true, true, 6195)?.coverageKnown, false);
   assert.equal(checkSmallPension(primary, [{ ...additional, rate: null }], true, true, 6195), null);
 });
+
+test("HOLD-01: additional contracts cannot duplicate the current or another contract", () => {
+  const v1 = { contractId: "V1", personId: "P", provider: "R+V", funded: true, rate: { capitalCents: 864000, months: 216 } };
+  const v2 = { ...v1, contractId: "V2", rate: { capitalCents: 648000, months: 216 } };
+  const expected = { cents: 7000, comparison: "above", coverageKnown: true };
+  assert.deepEqual(checkSmallPension(v1, [v2], true, true, 6195), expected);
+  assert.deepEqual(checkSmallPension(v2, [v1], true, true, 6195), expected);
+  assert.equal(checkSmallPension(v2, [{ ...v2, contractId: " v2 " }], true, true, 6195), null);
+  assert.equal(checkSmallPension(v1, [v2, { ...v2, contractId: "v2" }], true, true, 6195), null);
+  assert.equal(checkSmallPension(v1, [{ ...v2, contractId: "" }], true, true, 6195), null);
+  assert.equal(checkSmallPension(v1, [{ ...v2, personId: "P2" }, { ...v2, provider: "Union Investment" }],
+    true, true, 6195)?.cents, 4000);
+});
+
+test("HOLD-02: exact and rounded bases remain distinguishable through the threshold", () => {
+  const v1 = { contractId: "V1", personId: "P", provider: "R+V", funded: true, rate: { capitalCents: 864151, months: 216 } };
+  for (const [capitalCents, comparison] of [[473990, "above"], [473969, "equal"], [473968, "below"]] as const) {
+    const v2 = { ...v1, contractId: "V2", rate: { capitalCents, months: 216 } };
+    assert.deepEqual(checkSmallPension(v1, [v2], true, true, 6195), { cents: 6195, comparison, coverageKnown: true });
+  }
+  const exact = { ...v1, contractId: "V2", rate: { monthlyCents: 2194 } };
+  const rounded = { ...exact, rate: { monthlyCents: 2194, roundingCents: 1 as const } };
+  assert.equal(checkSmallPension(v1, [exact], true, true, 6195)?.comparison, "below");
+  assert.equal(checkSmallPension(v1, [rounded], true, true, 6195)?.comparison, null);
+  for (const [amount, comparison] of [[2193, "below"], [2196, "above"]] as const) {
+    assert.equal(checkSmallPension(v1, [{ ...rounded, rate: { ...rounded.rate, monthlyCents: amount } }],
+      true, true, 6195)?.comparison, comparison);
+  }
+  const third = { ...exact, contractId: "V3", rate: { monthlyCents: 1 } };
+  assert.equal(checkSmallPension(v1, [rounded, third], true, true, 6195)?.comparison, "above");
+  assert.equal(checkSmallPension(v1, [rounded, { ...third, rate: null }], true, true, 6195), null);
+  const euroRounded = { ...exact, rate: { monthlyCents: 2200, roundingCents: 100 as const } };
+  assert.equal(checkSmallPension(v1, [euroRounded], true, true, 6195)?.comparison, null);
+  const tie = { ...v1, rate: { capitalCents: 8001, months: 2 } };
+  assert.equal(checkSmallPension(tie, [rounded], true, true, 6195)?.comparison, null);
+});

@@ -527,8 +527,8 @@ test("A5.2: small pension uses full capital, aggregates the matching provider an
   await expect(page.getByText(/Eine Abfindung setzt die Zulässigkeit/)).toBeVisible();
   await expect(rate(page)).toBeVisible();
   await retirementInput(page, "Weitere geförderte Verträge bei R+V").selectOption("aggregate");
-  await retirementInput(page, "Maßgebliche Monatsbeträge der weiteren Verträge zusammen in Euro").fill("30");
-  await expect(page.getByTestId("payout-small-result")).toContainText("über der Grenze");
+  await otherPlanBasis(page, "K2", "6480");
+  await expect(page.getByTestId("payout-small-result")).toContainText(/91,95.*über der Grenze/);
   await form(page).selectOption("annuity");
   await page.getByText("Kleinbetragsrente prüfen", { exact: true }).click();
   await expect(page.getByTestId("payout-small-result")).toContainText("belegte gleichmäßige Verrentung");
@@ -562,4 +562,171 @@ test("A5.2: an explicit matching A4.2 hybrid path supplies pools and cannot leak
   await expect(page.getByText(/A4-Produktpfad gehört zu einem anderen Produkt/)).toBeVisible();
   await source(page).selectOption("main");
   await expect(amount(page)).toHaveText(money(100000));
+});
+
+const smallResult = (page: Page) => page.getByTestId("payout-small-result");
+const smallCoverage = (page: Page) => retirementInput(page, "Weitere geförderte Verträge bei R+V");
+const smallThreshold = (page: Page) => retirementInput(page, "Angenommene Monatsgrenze 2035 in Euro (optional)");
+const otherContract = (page: Page, row = 1) => retirementInput(page, `Vertragsreferenz weiterer Vertrag ${row}`);
+
+async function openPayoutDetails(page: Page, title: string) {
+  const summary = page.getByText(title, { exact: true });
+  if (!await summary.locator("..").evaluate(element => (element as HTMLDetailsElement).open)) await summary.click();
+}
+
+async function smallPensionProof(page: Page, contract: string, capital: string, month = "2035-01") {
+  await openPayoutDetails(page, "Vertrags- oder Angebotswert belegen");
+  await openPayoutDetails(page, "Belegte Voraussetzungen (optional)");
+  await retirementInput(page, "Abschlussmonat im neuen AVD-Tarif").fill("2027-01");
+  await submitProof(page, "confirmed", capital, contract, month);
+  await source(page).selectOption("confirmed");
+}
+
+async function enterSmallPension(page: Page, capital: string) {
+  await enter(page, capital);
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await useAdvisorView(page);
+  await product(page).selectOption("ruv-standard");
+  await smallPensionProof(page, "V1", capital);
+  await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+  await smallThreshold(page).fill("61,95");
+  await smallCoverage(page).selectOption("aggregate");
+}
+
+async function otherMonthlyRate(page: Page, contract: string, amount: string) {
+  // Drive the same factual counterexample through each revision's input model.
+  if (await otherContract(page).count()) {
+    await otherContract(page).fill(contract);
+    await retirementInput(page, "Bemessungsgrundlage weiterer Vertrag 1").selectOption("rounded");
+    await retirementInput(page, "Monatsbetrag weiterer Vertrag 1 in Euro").fill(amount);
+  } else {
+    await retirementInput(page, "Maßgebliche Monatsbeträge der weiteren Verträge zusammen in Euro").fill(amount);
+  }
+}
+
+async function otherPlanBasis(page: Page, contract: string, capital: string, months = "216", row = 1) {
+  await otherContract(page, row).fill(contract);
+  await retirementInput(page, `Bemessungsgrundlage weiterer Vertrag ${row}`).selectOption("plan");
+  await retirementInput(page, `Startkapital weiterer Vertrag ${row} in Euro`).fill(capital);
+  await retirementInput(page, `Planmonate weiterer Vertrag ${row}`).fill(months);
+}
+
+test("A5.2 HOLD-01: switching V1 to V2 cannot reuse the previous additional contract", async ({ page }) => {
+  await enterSmallPension(page, "8640");
+  if (await otherContract(page).count()) await otherPlanBasis(page, "V2", "6480");
+  else await otherMonthlyRate(page, "V2", "30");
+  await expect(smallResult(page)).toContainText(/70,00.*über der Grenze/);
+
+  await retirementButton(page, "Vertrag wechseln und Belegwerte entfernen").click();
+  await smallPensionProof(page, "V2", "6480");
+  await expect(smallResult(page)).toContainText(/Mehrvertragsprüfung offen|70,00.*über der Grenze/);
+  await expect(smallCoverage(page)).toHaveValue("open");
+  await smallCoverage(page).selectOption("aggregate");
+  await otherPlanBasis(page, " v2 ", "6480");
+  await expect(smallResult(page)).toContainText("Mehrvertragsprüfung offen");
+  await otherPlanBasis(page, "V1", "8640");
+  await expect(smallResult(page)).toContainText(/70,00.*über der Grenze/);
+
+  await retirementButton(page, "Vertrag wechseln und Belegwerte entfernen").click();
+  await smallPensionProof(page, "V1", "8640");
+  await expect(smallCoverage(page)).toHaveValue("open");
+  await expect(smallResult(page)).toContainText("Mehrvertragsprüfung offen");
+});
+
+test("A5.2 HOLD-02: rounded monthly evidence cannot reverse the exact comparison", async ({ page }) => {
+  await enterSmallPension(page, "8641,51");
+  await otherMonthlyRate(page, "V2", "21,94");
+  await expect(smallResult(page)).toContainText("Grenzentscheidung mit gerundeten Monatsbeträgen offen");
+  await otherPlanBasis(page, "V2", "4739,90");
+  await expect(smallResult(page)).toContainText(/61,95.*über der Grenze/);
+  await otherPlanBasis(page, "V2", "4739,69");
+  await expect(smallResult(page)).toContainText("genau auf der Grenze");
+  await otherPlanBasis(page, "V2", "4739,68");
+  await expect(smallResult(page)).toContainText("unter der Grenze");
+});
+
+test("A5.2 HOLD-01: coverage is renewed at first evidence, replacement, removal and context changes", async ({ page }) => {
+  await enter(page, "0");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await useAdvisorView(page);
+  await product(page).selectOption("ruv-standard");
+  await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+  await smallThreshold(page).fill("61,95");
+  await expect(smallCoverage(page)).toBeDisabled();
+  await expect(smallResult(page)).toContainText("Mehrvertragsprüfung offen");
+
+  await smallPensionProof(page, "V1", "8640");
+  await expect(smallCoverage(page)).toHaveValue("open");
+  const checkNoOtherContracts = async () => {
+    await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+    await smallThreshold(page).fill("61,95");
+    await smallCoverage(page).selectOption("none");
+    await expect(smallResult(page)).toContainText(/40,00.*unter der Grenze/);
+  };
+  await checkNoOtherContracts();
+  await smallPensionProof(page, "V1", "8640");
+  await expect(smallCoverage(page)).toHaveValue("open");
+  await checkNoOtherContracts();
+  await openPayoutDetails(page, "Kapitalherkunft und Belegstatus");
+  await proofAmount(page, "confirmed").getByRole("button", { name: "Belegwert entfernen" }).click();
+  await expect(smallCoverage(page)).toBeDisabled();
+  await smallPensionProof(page, "V1", "8640");
+  await expect(smallCoverage(page)).toHaveValue("open");
+
+  await checkNoOtherContracts();
+  await form(page).selectOption("annuity");
+  await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+  await expect(smallCoverage(page)).toHaveValue("open");
+  await form(page).selectOption("plan");
+  await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+  await expect(smallCoverage(page)).toHaveValue("open");
+  await checkNoOtherContracts();
+
+  await product(page).selectOption("basis");
+  await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+  await expect(retirementInput(page, "Weitere geförderte Verträge bei Union Investment")).toBeDisabled();
+  await product(page).selectOption("ruv-standard");
+  await smallPensionProof(page, "V1", "8640");
+  await checkNoOtherContracts();
+
+  await date(page).fill("2035-02");
+  await smallPensionProof(page, "V1", "8640", "2035-02");
+  await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+  await expect(smallCoverage(page)).toHaveValue("open");
+  await checkNoOtherContracts();
+  await date(page).fill("2035-01");
+  await smallPensionProof(page, "V1", "8640");
+  await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+  await expect(smallCoverage(page)).toHaveValue("open");
+
+  await checkNoOtherContracts();
+  await retirementButton(page, "Sparplan in A4 öffnen").click();
+  await retirementInput(page, "Monatsrate in Euro").fill("10");
+  await enterStep(page, "A5");
+  await smallPensionProof(page, "V1", "8640");
+  await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+  await expect(smallCoverage(page)).toHaveValue("open");
+});
+
+test("A5.2 HOLD-02: each additional contract retains its reference, basis and precision", async ({ page }) => {
+  await enterSmallPension(page, "8641,51");
+  await otherMonthlyRate(page, "V2", "22");
+  await expect(smallResult(page)).toContainText("Grenzentscheidung mit gerundeten Monatsbeträgen offen");
+  await otherPlanBasis(page, "V2", "4739,69");
+  await expect(smallResult(page)).toContainText("genau auf der Grenze");
+
+  await retirementButton(page, "Weiteren Vertrag hinzufügen").click();
+  await expect(smallResult(page)).toContainText("Mehrvertragsprüfung offen");
+  await otherPlanBasis(page, "V2", "216", "216", 2);
+  await expect(smallResult(page)).toContainText("Mehrvertragsprüfung offen");
+  await otherPlanBasis(page, "V3", "216", "216", 2);
+  await expect(smallResult(page)).toContainText(/62,95.*über der Grenze/);
+
+  await otherContract(page, 2).fill("V4");
+  await expect(retirementInput(page, "Startkapital weiterer Vertrag 2 in Euro")).toHaveValue("");
+  await expect(smallResult(page)).toContainText("Mehrvertragsprüfung offen");
+  await retirementButton(page, "Weiteren Vertrag 2 entfernen").click();
+  await expect(smallResult(page)).toContainText("genau auf der Grenze");
 });

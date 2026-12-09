@@ -178,9 +178,9 @@ export function checkPlanEnd(product: ScenarioProductId, endAge: number, months:
   return Number.isInteger(endAge) && endAge >= 85 && months > 0;
 }
 
-type ComparableRate = { capitalCents: number; months: number } | { monthlyCents: number };
+export type SmallPensionRate = { capitalCents: number; months: number } | { monthlyCents: number; roundingCents?: 1 | 10 | 100 };
 export type SmallPensionContract = {
-  contractId: string; personId: string; provider: string; funded: boolean | null; rate: ComparableRate | null;
+  contractId: string; personId: string; provider: string; funded: boolean | null; rate: SmallPensionRate | null;
 };
 
 export function smallPensionThreshold(year: number, assumedCents: number | null) {
@@ -190,22 +190,38 @@ export function smallPensionThreshold(year: number, assumedCents: number | null)
 
 export function checkSmallPension(current: SmallPensionContract, related: readonly SmallPensionContract[],
   coverageKnown: boolean, newRegime: boolean, thresholdCents: number | null) {
-  if (!newRegime || thresholdCents === null || !validCents(thresholdCents) || !current.rate) return null;
+  if (!newRegime || thresholdCents === null || !validCents(thresholdCents) || current.funded === false || !current.rate) return null;
   const sameProvider = related.filter(item => item.personId === current.personId && item.provider === current.provider && item.funded !== false);
   const contracts = [current, ...sameProvider];
-  if (new Set(contracts.map(item => item.contractId)).size !== contracts.length) return null;
+  const references = contracts.map(item => item.contractId.trim().normalize("NFC").toUpperCase());
+  if (references.some(ref => !ref) || new Set(references).size !== contracts.length) return null;
+
   let numerator = 0n;
   let denominator = 1n;
-  for (const item of contracts) {
-    if (!item.rate) return null;
-    const amount = "monthlyCents" in item.rate ? item.rate.monthlyCents : item.rate.capitalCents;
-    const months = "months" in item.rate ? item.rate.months : 1;
+  let lowerHalfCents = 0n;
+  let upperHalfCents = 0n;
+  for (const { rate } of contracts) {
+    if (!rate) return null;
+    const monthly = "monthlyCents" in rate;
+    const amount = monthly ? rate.monthlyCents : rate.capitalCents;
+    const months = monthly ? 1 : rate.months;
     if (!validCents(amount) || !Number.isInteger(months) || months < 1 || months > 1200) return null;
     numerator = numerator * BigInt(months) + BigInt(amount) * denominator;
     denominator *= BigInt(months);
+    if (monthly && rate.roundingCents !== undefined) {
+      const rounding = rate.roundingCents;
+      if (![1, 10, 100].includes(rounding) || amount % rounding !== 0) return null;
+      // Use both tie boundaries when the document's rounding convention is unknown.
+      if (amount > 0) lowerHalfCents += BigInt(rounding);
+      upperHalfCents += BigInt(rounding);
+    }
   }
-  const threshold = BigInt(thresholdCents) * denominator;
-  return { cents: Number((numerator + denominator / 2n) / denominator), comparison: numerator < threshold ? "below" as const
-    : numerator === threshold ? "equal" as const : "above" as const,
+  const threshold = 2n * BigInt(thresholdCents) * denominator;
+  const lower = 2n * numerator - lowerHalfCents * denominator;
+  const upper = 2n * numerator + upperHalfCents * denominator;
+  const displayCents = (numerator + denominator / 2n) / denominator;
+  if (displayCents > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return { cents: Number(displayCents), comparison: lower > threshold ? "above" as const
+    : upper < threshold ? "below" as const : lower === upper ? "equal" as const : null,
     coverageKnown: coverageKnown && current.funded !== null && sameProvider.every(item => item.funded === true) };
 }

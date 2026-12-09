@@ -297,6 +297,11 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const lastMonth = result?.rows.at(-1)?.month;
   const fundsOpen = source !== "confirmed" && model?.provenance.fundingOpen;
   const availableMonths = calendar && end && !durationIssue ? monthIndex(end) - monthIndex(calendar.payout) : null;
+  const smallPensionContract = confirmed?.contractId ?? minimum?.contractId ?? null;
+  const smallPensionScope = jsonHash([binding, caseId, caseRevision, personId, smallPensionContract, currentProofs?.contractId,
+    product?.provider, product?.id, tariff, calendar?.payout, annuity, newRegime,
+    source, capital, availableMonths, minimum?.evidence.version, confirmed?.evidence.version,
+    activeOffer?.version, source === "confirmed" ? null : model?.provenance.resultRevision]);
   const pickProduct = (value: PayoutSettings["product"]) => {
     const retainedEnd = !product && settings.endAgeEdited ? settings.endAge : settings.productEndAge;
     change({ ...settings, product: value, form: "plan", productEndAge: retainedEnd,
@@ -393,8 +398,8 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             conditions={conditions} guarantee={settings.guarantee} start={calendar?.payout ?? ""}
             shiftedEnd={Boolean(end && calendar && endAge && end !== calendar.endAtAge(endAge))} />
           <SmallPensionDetails key={`${binding}:${product.id}:${calendar?.payout ?? ""}:${settings.form}`} product={product}
-            personId={personId} contractId={currentProofs?.contractId ?? null} payout={calendar?.payout ?? ""}
-            capital={capital} months={availableMonths} annuityCents={activeOffer?.smallPensionCents ?? null} form={annuity ? "annuity" : "plan"}
+            personId={personId} contractId={smallPensionContract} payout={calendar?.payout ?? ""} comparisonScope={smallPensionScope}
+            capital={capital} months={availableMonths} annuityRate={activeOffer?.smallPensionRate ?? null} form={annuity ? "annuity" : "plan"}
             newRegime={newRegime} capitalConfirmed={source === "confirmed" && confirmed !== null} conditionsMet={conditionsMet} />
         </>}
         {screenAllowed && <details className="avd-payout-details">

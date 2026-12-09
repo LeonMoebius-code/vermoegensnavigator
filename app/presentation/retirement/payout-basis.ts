@@ -1,5 +1,5 @@
 import { jsonHash } from "../../domain/case/recovery-hash";
-import { type GuaranteeYears, type HybridPools, type SeparatePayoutCost, type Surplus, type TaxPosition } from "../../domain/retirement/product-payout";
+import { type GuaranteeYears, type HybridPools, type SeparatePayoutCost, type SmallPensionRate, type Surplus, type TaxPosition } from "../../domain/retirement/product-payout";
 import { requireAvd } from "../../domain/retirement/avd-data";
 import { monthIndex, shiftMonth, type Timeline } from "../../domain/retirement/premium-calendar";
 import { modelIssue, newPremiumIdentity, type Cashflow, type Evidence } from "../../domain/retirement/premium-contract";
@@ -34,6 +34,7 @@ export type PayoutProof = {
 
 export type AnnuityProof = {
   scope: string;
+  version: string;
   contractId: string;
   offerDate: string;
   validUntil: string;
@@ -41,7 +42,7 @@ export type AnnuityProof = {
   factorCents: number | null;
   guaranteedCents: number | null;
   totalCents: number | null;
-  smallPensionCents: number | null;
+  smallPensionRate: SmallPensionRate | null;
 };
 
 export type PayoutProofs = {
@@ -249,8 +250,16 @@ export function activeAnnuityProof(proof: AnnuityProof | undefined, scope: strin
     && proof.offerDate <= today && today <= proof.validUntil ? proof : null;
 }
 
+export function smallPensionMonthlyRate(raw: string, exact: boolean): SmallPensionRate | null {
+  const monthlyCents = parseEuroCents(raw);
+  if (monthlyCents === null) return null;
+  if (exact) return { monthlyCents };
+  const decimalPlaces = raw.trim().split(",")[1]?.length ?? 0;
+  return { monthlyCents, roundingCents: decimalPlaces === 2 ? 1 : decimalPlaces === 1 ? 10 : 100 };
+}
+
 export function confirmAnnuityProof(input: { scope: string; contractId: string; reference: string; attested: boolean;
-  offerDate: string; validUntil: string; today: string; factor: string; guaranteed: string; total: string; smallPension: string }): AnnuityProof | null {
+  offerDate: string; validUntil: string; today: string; factor: string; guaranteed: string; total: string; smallPension: string; smallPensionExact?: boolean }): AnnuityProof | null {
   const { scope, contractId, offerDate, validUntil, today } = input;
   const reference = input.reference.trim();
   if (!scope || !contractId || !reference || !input.attested || !validPayoutDay(offerDate) || !validPayoutDay(validUntil)
@@ -260,5 +269,6 @@ export function confirmAnnuityProof(input: { scope: string; contractId: string; 
   const values = [factorCents, guaranteedCents, totalCents, smallPensionCents];
   if (entries.some((value, i) => value && values[i] === null) || values.every(value => value === null)
     || totalCents !== null && guaranteedCents !== null && totalCents < guaranteedCents) return null;
-  return { scope, contractId, reference, offerDate, validUntil, factorCents, guaranteedCents, totalCents, smallPensionCents };
+  return { scope, version: newPremiumIdentity(), contractId, reference, offerDate, validUntil, factorCents, guaranteedCents, totalCents,
+    smallPensionRate: smallPensionMonthlyRate(input.smallPension, Boolean(input.smallPensionExact)) };
 }
