@@ -35,12 +35,12 @@ const productOptions: Partial<Record<Model, readonly (readonly [Variant, string]
 
 function modelNote(s: StressSettings) {
   switch (s.model) {
-    case "basis": return s.variant === "100" ? "Durchgehende Aktienanlage als individuelle Abweichung."
-      : "Bis fünf Jahre vor Auszahlung gilt die Zuflussquote. Danach erfolgt die erste Umschichtung und über 36 Monate die monatliche Anpassung. In den letzten 24 Monaten wird die Schlussquote monatlich wiederhergestellt.";
+    case "basis": return s.variant === "100" ? "Durchgehende Aktienanlage als individuelle Modellannahme."
+      : "Laut Herstellerankündigung setzt der Standardpfad auf aktive Quoniam-ETFs. Im Modell gilt bis fünf Jahre vor Auszahlung die Zuflussquote. Danach erfolgt die erste Umschichtung und über 36 Monate die monatliche Anpassung. In den letzten 24 Monaten wird die Schlussquote monatlich wiederhergestellt.";
     case "pro": return s.variant === "free"
-      ? "Die gewählte Quote gilt in den letzten zehn Jahren. Das Wertsicherungsziel von 80 % zu Beginn der Stabilisierung zuzüglich weiterer Sparraten ist ein Zielwert. Der Marktwert kann darunter liegen."
-      : "Durchgehende Aktienanlage ohne optionale Stabilisierung.";
-    case "garantie": return "Die Aktienquote ist eine Szenarioannahme. Union steuert die Aufteilung dynamisch.";
+      ? "Laut Herstellerankündigung lässt sich das Wertsicherungsziel in den letzten zehn Jahren an- und ausschalten. Die 80 % sind ein Zielwert. Die gewählte Aktienquote bildet ein Stressszenario ab."
+      : "Ohne Stabilisierung investiert Union in den globalen Aktienfonds. Das Szenario setzt durchgehende Aktienexposition an. Die tatsächliche Aktienexposition des Fonds kann von der Fondsquote abweichen.";
+    case "garantie": return "Laut Herstellerankündigung prüft Union die Aufteilung börsentäglich je Depot (iCPPI). Im Stressvergleich gilt die gewählte Aktienquote als Szenarioannahme. Die Garantie gilt am Auszahlbeginn für Beiträge und Zulagen.";
     case "ruv-standard": return s.variant === "free" ? "Frei modellierte Aktien- und Anleihenaufteilung."
       : "Vereinfachtes Stufenmodell mit Obergrenzen von 50 % und 30 % ab fünf bzw. zwei Jahren vor Auszahlung. Die Anfangsquote ist eine Modellannahme.";
     case "ruv-individuell": return "Modell nach Anlageklassen mit jährlicher Anpassung an die gewählten Zielgewichte.";

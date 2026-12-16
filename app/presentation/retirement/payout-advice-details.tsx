@@ -24,6 +24,7 @@ export function ProductPayoutDetails({ product, form, conditions, guarantee, sta
       <dt>{condition.label}</dt><dd><b>{condition.status === "met" ? "Im gewählten Szenario erfüllt" : condition.status === "open" ? "Prüfung offen" : "Im gewählten Szenario nicht erfüllt"}</b> · {condition.detail}</dd>
     </div>)}</dl>}
     {protection.kind === "guarantee" && <p><b>{protection.level} % Beitragsgarantie am Auszahlbeginn.</b> Die Höhe der späteren Fondsplanraten hängt vom verfügbaren Vermögen ab.</p>}
+    {protection.kind === "target" && <p>{protection.commitment}</p>}
     {ruv ? <>
       <p>R+V sieht Fondsplan und lebenslange Leibrente vor. Laut FAQ liegt die Wahl der Auszahlform 12 Monate vor Beginn. Die Beraterinformation nennt für den Antrag 6 bis 1 Monate vor Beginn. Die im Einzelfall maßgeblichen Termine sind offen.</p>
       {form === "plan" && <>
@@ -35,9 +36,8 @@ export function ProductPayoutDetails({ product, form, conditions, guarantee, sta
       <p>R+V wickelt die Auszahlung über den Gesamtvertrag ab. Die tatsächlichen Auszahlkosten und Abrechnungsdetails sind bis zum Beleg offen.</p>
     </> : <>
       <p>Union bietet bei diesem Produkt intern den Fondsplan an. Eine externe Verrentung kommt vor oder zu Beginn der Auszahlphase bei einem passenden Annahmeangebot und erfüllten Wechselvoraussetzungen in Betracht.</p>
-      <p>{product.id === "basis" ? "Der Tarifplan endet mit 85. Die letzte Allokation wird fortgeführt, ihre Gewichte können sich mit den Kursen verschieben. In der Auszahlphase ist keine Änderung durch den Kunden vorgesehen."
-        : product.id === "pro" ? "Eine Laufzeitänderung ist vorgesehen. Der genaue Ablauf und das maximale tarifliche Endalter sind offen."
-          : "Der Tarifplan endet frühestens mit 85. Das maximale tarifliche Endalter und der konkrete Anlageablauf sind offen."}</p>
+      <p>{product.payoutTerm} {product.additionalDetails?.find(detail => detail.label === "Auszahlung · Anlage während Plan")?.value}
+        {" "}Herstellerankündigung vom 16.12.2026.</p>
       <p>Für neue AVD-Pläne gehört etwaiges Restkapital in die letzte Zahlung. Die konkrete Abrechnung durch Union ist offen. Eine separate Auszahlung ungeförderter Anteile und ihr Zusammenspiel mit den bis zu 30 % Teilkapital sind im Einzelfall zu prüfen.</p>
     </>}
     {form === "annuity" ? <>

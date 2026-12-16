@@ -60,6 +60,8 @@ function ProductDetails({ product, advisor }: { product: Product; advisor: boole
       <div><dt>Anlagebausteine</dt><dd>{product.fundDetails}</dd></div>
       <div><dt>Todesfall und Vererbbarkeit</dt><dd>{deathBenefit(product)}</dd></div>
       <div><dt>Risiko und Tarifbesonderheiten</dt><dd>{product.risk}</dd></div>
+      {product.provider === "Union Investment" && product.protection.kind !== "target"
+        && <div><dt>Ablaufmanagement</dt><dd>{product.management}</dd></div>}
       <div><dt>Mindestvertragslaufzeit</dt><dd>{product.minimumTerm}</dd></div>
       {product.costDetails && <div><dt>Kostenbestandteile</dt><dd>{product.costDetails}</dd></div>}
       {product.additionalDetails?.map(({ label, value }) => <div key={label + value}><dt>{label}</dt><dd>{value}</dd></div>)}

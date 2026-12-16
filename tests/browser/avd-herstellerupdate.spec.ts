@@ -120,6 +120,7 @@ test("AVD-HU T08–T09: current public prices, permitted details and no fictitio
   }
   for (const product of products) {
     const details = product.additionalDetails ?? [];
+    const planInvestment = details.find(({ label }) => label.endsWith("Anlage während Plan"))?.value;
     if (product.provider === "R+V") {
       expect(product.payoutTerm).toMatch(/85.*95/);
       expect(product.manufacturerCost).toMatch(/^Geplant ab/);
@@ -137,10 +138,14 @@ test("AVD-HU T08–T09: current public prices, permitted details and no fictitio
     } else if (product.id === "basis") {
       expect(product.manufacturerCost).toMatch(/^Ca\./);
       expect(product.payoutTerm).toMatch(/^Fest.*85/);
-      expect(details.find(({ label }) => label.endsWith("Anlage während Plan"))?.value).toMatch(/Eigene Eingriffe.*nicht möglich/);
+      expect(planInvestment).toMatch(/Aufteilung am Ende der Ansparphase bildet den Ausgangspunkt/);
+      expect(planInvestment).toMatch(/keine aktive Umschichtung/);
+      expect(planInvestment).toMatch(/Eigene Eingriffe.*nicht möglich/);
+      expect(planInvestment).toMatch(/Gewichte können sich mit den Kursen verändern/);
     } else {
       expect(product.payoutTerm).toMatch(/85.*Obergrenze offen/);
-      expect(details.find(({ label }) => label.endsWith("Anlage während Plan"))?.value).toMatch(/noch in Ausarbeitung/);
+      expect(planInvestment).toMatch(/Union kündigt eine aktive Steuerung.*in der Auszahlphase an/);
+      expect(planInvestment).toMatch(/Konkrete Quoten und der Anlageablauf bleiben offen/);
     }
   }
 });
