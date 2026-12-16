@@ -38,6 +38,7 @@ test("A5.1: automatic payout, cent settlement, monthly exploration and real pric
   await expect(rate(page)).toHaveText(money(1249.86));
   await expect(amount(page)).toHaveText(money(250000));
   await expect(page.getByText("276 Monate bis zum 90. Geburtstag")).toBeVisible();
+  await expect(page.locator(".avd-net")).not.toHaveAttribute("open", "");
   await expect(page.getByRole("button", { name: /berechnen|netto|rentenfaktor/i })).toHaveCount(0);
   await capture(page, info, "01-Desktop-Standard.png");
 
@@ -729,4 +730,428 @@ test("A5.2 HOLD-02: each additional contract retains its reference, basis and pr
   await expect(smallResult(page)).toContainText("Mehrvertragsprüfung offen");
   await retirementButton(page, "Weiteren Vertrag 2 entfernen").click();
   await expect(smallResult(page)).toContainText("genau auf der Grenze");
+});
+
+const netRate = (page: Page) => page.getByTestId("payout-net-rate");
+const netOrigin = (page: Page) => page.getByLabel("Steuerliche Herkunft des offenen Anteils");
+const netInsurance = (page: Page) => page.getByLabel("Krankenversicherung im Ruhestand");
+const quickRate = (page: Page) => page.getByLabel("Effektive Zusatzsteuer in %");
+const annualTax = (page: Page) => page.getByTestId("payout-net-annual-tax");
+const yearlyTaxable = (page: Page) => page.getByTestId("payout-net-taxable");
+
+async function netAssumptions(page: Page) {
+  await openPayoutDetails(page, "Netto berechnen");
+  await netOrigin(page).selectOption("funded");
+  await quickRate(page).fill("25");
+  await netInsurance(page).selectOption("private");
+}
+
+async function captureNet(page: Page, info: TestInfo, file: string) {
+  if (!process.env.AVD_A53_SCREENSHOTS) return;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: info.outputPath(file), fullPage: true });
+}
+
+test("A5.3: dynamic payout, explicit quick assumptions and price basis keep the same nominal taxes", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await enter(page);
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await product(page).selectOption("ruv-standard");
+  await endAge(page).fill("90");
+  await payoutReturn(page).fill("2");
+  await expect(rate(page)).toHaveText(money(905.80));
+  await openPayoutDetails(page, "Netto berechnen");
+  await expect(netRate(page)).toHaveText("Offen");
+  await quickRate(page).fill("25");
+  await netInsurance(page).selectOption("private");
+  await expect(netRate(page)).toHaveText("Offen");
+  await netOrigin(page).selectOption("funded");
+  await expect(netRate(page)).toHaveText(money(679.35));
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+  await expect(annualTax(page)).toHaveText(money(2717.40));
+  await captureNet(page, info, "01-Desktop-Fondsplan-Schnellschaetzung.png");
+  await retirementButton(page, "Kaufkraft").click();
+  await expect(annualTax(page)).toHaveText(money(2717.40));
+  await expect(netRate(page)).not.toHaveText(money(679.35));
+  await retirementButton(page, "Nominal").click();
+  await page.getByLabel("Kalenderjahr der Nettoansicht").selectOption("2036");
+  await expect(netRate(page)).toHaveText(money(693.27));
+  await page.getByText("Netto berechnen", { exact: true }).click();
+  await expect(netRate(page)).not.toBeVisible();
+  await expect(rate(page)).toHaveText(money(905.80));
+});
+
+test("A5.3: individual tariff, unknown contributions and calendar transitions in the live plan", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await enter(page, "12000");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await endAge(page).fill("68");
+  await payoutReturn(page).fill("0");
+  await expect(rate(page)).toHaveText(money(1000));
+  await openPayoutDetails(page, "Netto berechnen");
+  await retirementButton(page, "Vertieft").click();
+  await netOrigin(page).selectOption("mix");
+  await page.getByLabel("Ungeförderter Anteil am offenen Kapital in %").fill("100");
+  await page.getByLabel("Sonstiges zu versteuerndes Einkommen pro Jahr in Euro").fill("20000");
+  await expect(netRate(page)).toHaveText("Offen");
+  await openPayoutDetails(page, "Steuerliche Beitragsgrundlage für ungeförderte Zahlungen");
+  await page.getByLabel("Unverbrauchte ungeförderte Beiträge in Euro").fill("18000");
+  await expect(netRate(page)).toHaveText("Offen");
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+  await expect(page.getByText("Unterschiedsbetrag vor Halbierung und Verlustausgleich")).toBeVisible();
+  await expect(page.getByLabel("Steuerlicher Verlustausgleich")).toBeVisible();
+  await captureNet(page, info, "02-Notebook-Verlustgrundlage-Offen.png");
+  await netOrigin(page).selectOption("funded");
+  await expect(annualTax(page)).toHaveText(money(3217));
+  await expect(page.getByText("Monatsleistung nach Einkommensteuer", { exact: true })).toBeVisible();
+  await netInsurance(page).selectOption("private");
+  await openPayoutDetails(page, "Abzüge und Steuerzuschläge");
+  await page.getByLabel("Solidaritätszuschlag", { exact: true }).selectOption("none");
+  await page.getByLabel("Kirchensteuer in % der zusätzlichen ESt (0 möglich)").fill("0");
+  await expect(page.getByText("Geschätzte monatliche Nettoleistung", { exact: true })).toBeVisible();
+  await expect(netRate(page)).toHaveText(money(731.92));
+  await page.getByLabel("Veranlagung", { exact: true }).selectOption("joint");
+  await page.getByLabel("Gemeinsames sonstiges zu versteuerndes Einkommen pro Jahr in Euro").fill("40000");
+  await expect(annualTax(page)).toHaveText(money(3094));
+  await date(page).fill("2035-07");
+  await expect(netRate(page)).toHaveText("Offen");
+  await date(page).fill("2035-01");
+  await expect(netRate(page)).toHaveText("Offen");
+  await expect(rate(page)).toHaveText(money(1000));
+});
+
+test("A5.3: lifetime annuity reports a full calendar year and uses the selected basis", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await enter(page);
+  await enterStep(page, "A5");
+  await date(page).fill("2035-07");
+  await product(page).selectOption("ruv-individuell");
+  await form(page).selectOption("annuity");
+  await openPayoutDetails(page, "Netto berechnen");
+  await expect(page.getByLabel("Rentenbasis für Netto")).toHaveValue("model");
+  await netOrigin(page).selectOption("mix");
+  await page.getByLabel("Ungeförderter Anteil am offenen Kapital in %").fill("100");
+  await page.getByLabel("Vollendetes Alter bei Rentenbeginn").fill("67");
+  await quickRate(page).fill("25");
+  await netInsurance(page).selectOption("private");
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+  await expect(yearlyTaxable(page)).toHaveText(money(765));
+  await page.getByLabel("Kalenderjahr der Nettoansicht").selectOption("2036");
+  await openPayoutDetails(page, "Jahresrechnung 2036 · nominal");
+  await expect(yearlyTaxable(page)).toHaveText(money(1530));
+  await expect(annualTax(page)).toHaveText(money(382.50));
+  await expect(page.getByText(/01\/2036 bis 12\/2036/)).toBeVisible();
+  await expect(page.getByText("Letzter Planmonat", { exact: true })).toHaveCount(0);
+  expect(await page.locator(".avd-payout").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await captureNet(page, info, "03-Notebook-Lebenslange-Rente.png");
+});
+
+test("A5.3: one-off qualified small pension requires exact aggregation and never doubles cashflows", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await enterSmallPension(page, "6000");
+  await otherPlanBasis(page, "V2", "6480");
+  await expect(smallResult(page)).toContainText("unter der Grenze");
+  await netAssumptions(page);
+  await page.getByLabel("Qualifizierte Kleinbetragsabfindung als Szenario ansetzen").check();
+  await expect(netRate(page)).toHaveCount(0);
+  await expect(page.getByTestId("payout-net-special")).toHaveText(money(4500) + " netto");
+  await retirementButton(page, "Vertieft").click();
+  await page.getByLabel("Sonstiges zu versteuerndes Einkommen pro Jahr in Euro").fill("20000");
+  await openPayoutDetails(page, "Abzüge und Steuerzuschläge");
+  await page.getByLabel("Solidaritätszuschlag", { exact: true }).selectOption("none");
+  await page.getByLabel("Kirchensteuer in % der zusätzlichen ESt (0 möglich)").fill("0");
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+  await expect(annualTax(page)).toHaveText(money(1500));
+  await expect(page.getByTestId("payout-net-special")).toHaveText(money(4500) + " netto");
+  await captureNet(page, info, "04-Desktop-Kleinbetragsabfindung.png");
+
+  await retirementInput(page, "Startkapital weiterer Vertrag 1 in Euro").fill("15000");
+  await expect(smallResult(page)).toContainText("über der Grenze");
+  await expect(page.getByLabel("Qualifizierte Kleinbetragsabfindung als Szenario ansetzen")).toHaveCount(0);
+  await retirementInput(page, "Startkapital weiterer Vertrag 1 in Euro").fill("6480");
+  await expect(page.getByLabel("Qualifizierte Kleinbetragsabfindung als Szenario ansetzen")).not.toBeChecked();
+  await expect(netRate(page)).toHaveText("Offen");
+});
+
+test("A5.3: annual proof, contribution and one-off amounts are scoped to active evidence and permissions", async ({ page }) => {
+  await enterSmallPension(page, "6000");
+  await otherPlanBasis(page, "V2", "6480");
+  await lump(page).fill("30");
+  await netAssumptions(page);
+  await netOrigin(page).selectOption("open");
+  await openPayoutDetails(page, "Anbieter- oder Beitragsnachweis für 2035 erfassen");
+  await page.getByLabel("Fundstelle im Nachweis").fill("Synthetische Leistungsmitteilung");
+  await page.getByLabel("Geprüft gültig bis").fill("2036-12-31");
+  await page.getByLabel("Steuerliche Beträge laut Leistungsmitteilung").selectOption("split");
+  await page.getByLabel("Steuerlich anzusetzende laufende Zahlungen 2035 in Euro").fill("120");
+  await page.getByLabel(/Steuerlich anzusetzendes Teilkapital/).fill("1000");
+  await page.getByLabel(/Person, Vertrag, Tarif und Zahlungsereignisse/).check();
+  await retirementButton(page, "Netto-Nachweis übernehmen").click();
+  await expect(page.getByText("Nachweis für 2035 erfasst.", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("payout-net-special")).toHaveText(money(1550) + " netto");
+
+  await netInsurance(page).selectOption("voluntary");
+  await expect(page.getByTestId("payout-net-special")).toHaveText("Offen netto");
+  await page.getByLabel("Zusätzliche KV/PV für Teilkapital 2035 in Euro").fill("22,50");
+  await expect(page.getByTestId("payout-net-special")).toHaveText(money(1527.50) + " netto");
+  await retirementButton(page, "Kundenansicht").click();
+  await expect(page.getByText("Anbieter- oder Beitragsnachweis für 2035 erfassen")).toHaveCount(0);
+  await expect(page.getByTestId("payout-net-special")).toHaveText("Offen netto");
+  await useAdvisorView(page);
+  await expect(page.getByText("Nachweis für 2035 erfasst.", { exact: true })).toHaveCount(0);
+  await lump(page).fill("20");
+  await expect(page.getByText("Nachweis für 2035 erfasst.", { exact: true })).toHaveCount(0);
+  await lump(page).fill("30");
+  await expect(page.getByTestId("payout-net-special")).toHaveText("Offen netto");
+  await expect(page.getByText("Synthetische Leistungsmitteilung", { exact: true })).toHaveCount(0);
+});
+
+async function enterDocumentedNet(page: Page, funded: string, unfunded: string, settle = true) {
+  await enter(page, "1000");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await useAdvisorView(page);
+  await product(page).selectOption("ruv-standard");
+  await openPayoutDetails(page, "Vertrags- oder Angebotswert belegen");
+  await openPayoutDetails(page, "Belegte Voraussetzungen (optional)");
+  await retirementInput(page, "Abschlussmonat im neuen AVD-Tarif").fill("2027-01");
+  await openPayoutDetails(page, "Belegte Kapitalanteile (optional)");
+  await retirementInput(page, "Gefördertes Kapital in Euro").fill(funded);
+  await retirementInput(page, "Ungefördertes Kapital in Euro").fill(unfunded);
+  await submitProof(page, "confirmed", "1000", "V1");
+  await source(page).selectOption("confirmed");
+  if (settle) {
+    await openPayoutDetails(page, "Kleinbetragsrente prüfen");
+    await smallThreshold(page).fill("61,95");
+    await smallCoverage(page).selectOption("none");
+  } else {
+    await lump(page).fill("30");
+  }
+  await openPayoutDetails(page, "Netto berechnen");
+  if (settle) await page.getByLabel("Qualifizierte Kleinbetragsabfindung als Szenario ansetzen").check();
+  await quickRate(page).fill("25");
+  await netInsurance(page).selectOption("private");
+}
+
+async function submitNetEvidence(page: Page, values: { tax?: string; annual?: string; regular?: string; kv?: string }) {
+  await openPayoutDetails(page, "Anbieter- oder Beitragsnachweis für 2035 erfassen");
+  await page.getByLabel("Fundstelle im Nachweis").fill("Synthetischer Nachweis A5.3");
+  await page.getByLabel("Geprüft gültig bis").fill("2036-12-31");
+  if (values.annual !== undefined) {
+    await page.getByLabel("Steuerliche Beträge laut Leistungsmitteilung").selectOption("annual");
+    await page.getByLabel("Steuerlich anzusetzende Jahressumme 2035 in Euro").fill(values.annual);
+  } else if (values.tax !== undefined || values.regular !== undefined) {
+    await page.getByLabel("Steuerliche Beträge laut Leistungsmitteilung").selectOption("split");
+    if (values.tax !== undefined) await page.getByLabel(/Steuerlich anzusetzendes/).fill(values.tax);
+    if (values.regular !== undefined) await page.getByLabel("Steuerlich anzusetzende laufende Zahlungen 2035 in Euro").fill(values.regular);
+  }
+  if (values.kv !== undefined) {
+    await page.getByLabel(/Zusätzliche KV\/PV laut Beitragsbescheid/).check();
+    await page.getByLabel(/Belegte KV\/PV ·/).fill(values.kv);
+  }
+  await page.getByLabel(/Person, Vertrag, Tarif und Zahlungsereignisse/).check();
+  await retirementButton(page, "Netto-Nachweis übernehmen").click();
+  await expect(page.getByText("Nachweis für 2035 erfasst.", { exact: true })).toBeVisible();
+}
+
+test("A5.3 HOLD-01: 1,000 euros of documented funded benefits reject a zero tax proof", async ({ page }, info) => {
+  await enterDocumentedNet(page, "1000", "0");
+  const result = page.getByTestId("payout-net-special");
+  await expect(result).toHaveText(money(750) + " netto");
+  await submitNetEvidence(page, { tax: "0" });
+  await expect(result).toHaveText("Offen netto");
+  await expect(page.getByText(/Steuernachweis widerspricht/)).toBeVisible();
+  await captureNet(page, info, "HOLD-01-Widerspruch.png");
+  await retirementButton(page, "Netto-Nachweis entfernen").click();
+  await expect(result).toHaveText(money(750) + " netto");
+  await submitNetEvidence(page, { tax: "1000" });
+  await expect(result).toHaveText(money(750) + " netto");
+});
+
+test("A5.3 HOLD-01: a positive proof for a mixed final payout cannot select loss offset", async ({ page }, info) => {
+  await enterDocumentedNet(page, "700", "300");
+  await openPayoutDetails(page, "Steuerliche Beitragsgrundlage für ungeförderte Zahlungen");
+  await page.getByLabel("Unverbrauchte ungeförderte Beiträge in Euro").fill("500");
+  await page.getByLabel("Grundlage für die 12-Jahres- und Altersprüfung").selectOption("new");
+  await page.getByLabel(/Steuerlicher Vertragsbeginn/).fill("2027-01");
+  await submitNetEvidence(page, { tax: "500" });
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+  await expect(yearlyTaxable(page)).toHaveText("Offen");
+  const loss = page.getByLabel("Steuerlicher Verlustausgleich");
+  await loss.selectOption("ignore");
+  await expect(yearlyTaxable(page)).toHaveText(money(700));
+  await expect(annualTax(page)).toHaveText(money(175));
+  await retirementButton(page, "Vertieft").click();
+  await page.getByLabel("Sonstiges zu versteuerndes Einkommen pro Jahr in Euro").fill("20000");
+  await loss.selectOption("offset");
+  await expect(yearlyTaxable(page)).toHaveText(money(500));
+  await captureNet(page, info, "HOLD-01-Verlustausgleich.png");
+  await retirementButton(page, "Schnellschätzung").click();
+  await expect(yearlyTaxable(page)).toHaveText("Offen");
+  await loss.selectOption("open");
+  await expect(annualTax(page)).toHaveText("Offen");
+});
+
+test("A5.3 HOLD-01: annual and running proofs respect documented origin", async ({ page }) => {
+  await enterDocumentedNet(page, "1000", "0", false);
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+  const modelTax = await annualTax(page).textContent();
+  expect(modelTax).not.toBe("Offen");
+  await submitNetEvidence(page, { annual: "0" });
+  await expect(annualTax(page)).toHaveText("Offen");
+  await retirementButton(page, "Netto-Nachweis entfernen").click();
+  await expect(annualTax(page)).toHaveText(modelTax!);
+  await submitNetEvidence(page, { regular: "0", tax: "300" });
+  await expect(netRate(page)).toHaveText("Offen");
+  await expect(page.getByText(/Steuernachweis widerspricht/)).toBeVisible();
+});
+
+test("A5.3 HOLD-02: voluntary GKV evidence and estimates expire on insurance context changes", async ({ page }, info) => {
+  await enterDocumentedNet(page, "1000", "0");
+  const result = page.getByTestId("payout-net-special");
+  const estimate = page.getByLabel("Zusätzliche KV/PV für Kleinbetragsabfindung 2035 in Euro");
+  await netInsurance(page).selectOption("voluntary");
+  await submitNetEvidence(page, { tax: "1000", kv: "22,50" });
+  await expect(result).toHaveText(money(727.50) + " netto");
+  await netInsurance(page).selectOption("private");
+  await expect(result).toHaveText(money(750) + " netto");
+  await netInsurance(page).selectOption("voluntary");
+  await expect(result).toHaveText("Offen netto");
+  await openPayoutDetails(page, "Anbieter- oder Beitragsnachweis für 2035 erfassen");
+  await expect(page.getByText("Nachweis für 2035 erfasst.", { exact: true })).toBeVisible();
+  await submitNetEvidence(page, { kv: "22,50" });
+  await expect(result).toHaveText(money(727.50) + " netto");
+
+  await openPayoutDetails(page, "Beitragsgrundlagen der freiwilligen GKV");
+  const reference = page.getByRole("combobox", { name: /^Beitragsbemessungsgrenze/ });
+  await reference.selectOption("2026");
+  await expect(result).toHaveText("Offen netto");
+  await submitNetEvidence(page, { kv: "22,50" });
+  await reference.selectOption("2027");
+  await expect(result).toHaveText("Offen netto");
+  await reference.selectOption("2026");
+  await expect(result).toHaveText("Offen netto");
+  await reference.selectOption("manual");
+  await expect(result).toHaveText("Offen netto");
+
+  for (const [label, value] of [
+    ["Beitragsbemessungsgrenze monatlich in Euro", "5812,50"],
+    ["Mindestbemessung monatlich in Euro", "1200"],
+    ["Übrige beitragspflichtige Einnahmen monatlich in Euro", "5700"],
+    ["Beitragsrelevanter Anteil der laufenden Bruttozahlung in %", "100"],
+    ["Effektiver KV-Satz einschließlich Zusatzbeitrag in %", "17,5"],
+    ["Effektiver PV-Satz in %", "2,5"],
+  ] as const) {
+    await estimate.fill("22,50");
+    await expect(result).toHaveText(money(727.50) + " netto");
+    const basis = page.getByLabel(label, { exact: true });
+    await basis.fill(value);
+    await expect(estimate).toHaveValue("");
+    await expect(result).toHaveText("Offen netto");
+    await basis.fill("");
+    await expect(result).toHaveText("Offen netto");
+  }
+  await estimate.fill("22,50");
+  await netInsurance(page).selectOption("private");
+  await expect(result).toHaveText(money(750) + " netto");
+  await netInsurance(page).selectOption("voluntary");
+  await expect(estimate).toHaveValue("");
+  await expect(result).toHaveText("Offen netto");
+  await captureNet(page, info, "HOLD-02-KV-nach-Rueckwechsel-offen.png");
+  await submitNetEvidence(page, { kv: "22,50" });
+  await expect(result).toHaveText(money(727.50) + " netto");
+  await retirementButton(page, "Netto-Nachweis entfernen").click();
+  await expect(result).toHaveText("Offen netto");
+});
+
+async function enterDocumentedAnnuity(page: Page, unfunded: string, lumpPercent = "0") {
+  await enter(page);
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await useAdvisorView(page);
+  await product(page).selectOption("ruv-individuell");
+  await form(page).selectOption("annuity");
+  await page.getByLabel(/^Modellfaktor in Euro/).fill("40");
+  await lump(page).fill(lumpPercent);
+  await openPayoutDetails(page, "Vertrags- oder Angebotswert belegen");
+  await openPayoutDetails(page, "Belegte Voraussetzungen (optional)");
+  await retirementInput(page, "Abschlussmonat im neuen AVD-Tarif").fill("2027-01");
+  await openPayoutDetails(page, "Belegte Kapitalanteile (optional)");
+  await retirementInput(page, "Gefördertes Kapital in Euro").fill("175000");
+  await retirementInput(page, "Ungefördertes Kapital in Euro").fill(unfunded);
+  await submitProof(page, "confirmed", "250000", "V1");
+  await source(page).selectOption("confirmed");
+  await openPayoutDetails(page, "Netto berechnen");
+  await page.getByLabel("Vollendetes Alter bei Rentenbeginn").fill("67");
+  await quickRate(page).fill("25");
+  await netInsurance(page).selectOption("private");
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+}
+
+test("A5.3 HOLD-01: known mixed annuity protects the taxable and tax-free shares", async ({ page }, info) => {
+  await enterDocumentedAnnuity(page, "75000");
+  await expect(rate(page)).toHaveText(money(1000));
+  await expect(yearlyTaxable(page)).toHaveText(money(9012));
+  await expect(netRate(page)).toHaveText(money(812.25));
+
+  for (const regular of ["8400", "12000"]) {
+    await submitNetEvidence(page, { regular });
+    await expect(yearlyTaxable(page)).toHaveText("Offen");
+    await expect(netRate(page)).toHaveText("Offen");
+    await expect(page.getByText(/Steuernachweis widerspricht/)).toBeVisible();
+    if (regular === "12000") await captureNet(page, info, "HOLD-01-Leibrente-Obergrenze.png");
+  }
+  await submitNetEvidence(page, { regular: "9012" });
+  await expect(yearlyTaxable(page)).toHaveText(money(9012));
+  await expect(netRate(page)).toHaveText(money(812.25));
+  await captureNet(page, info, "HOLD-01-Leibrente-Nachweis-passend.png");
+});
+
+test("A5.3 HOLD-01: partial annuity proof completes only the unknown origin", async ({ page }, info) => {
+  await enterDocumentedAnnuity(page, "50000");
+  await expect(netRate(page)).toHaveText("Offen");
+  await submitNetEvidence(page, { regular: "8400" });
+  await expect(yearlyTaxable(page)).toHaveText("Offen");
+  await submitNetEvidence(page, { regular: "12000" });
+  await expect(yearlyTaxable(page)).toHaveText("Offen");
+  await submitNetEvidence(page, { regular: "9600" });
+  await expect(yearlyTaxable(page)).toHaveText(money(9600));
+  await expect(netRate(page)).toHaveText(money(800));
+  await netOrigin(page).selectOption("funded");
+  await expect(netRate(page)).toHaveText(money(800));
+  await captureNet(page, info, "HOLD-01-Offener-Anteil-ergaenzt.png");
+  await retirementButton(page, "Netto-Nachweis entfernen").click();
+  await expect(netRate(page)).toHaveText(money(791.50));
+});
+
+test("A5.3 HOLD-01: a yearly certificate for annuity and capital keeps payment allocation open", async ({ page }) => {
+  await enterDocumentedAnnuity(page, "75000", "20");
+  const special = page.getByTestId("payout-net-special");
+  await expect(netRate(page)).toHaveText(money(649.80));
+  await expect(special).toHaveText("Offen netto");
+
+  // 7,209.60 € taxable annuity plus 35,000 € funded lump-sum portion.
+  await submitNetEvidence(page, { annual: "42000" });
+  await expect(yearlyTaxable(page)).toHaveText("Offen");
+  await submitNetEvidence(page, { annual: "58000" });
+  await expect(yearlyTaxable(page)).toHaveText("Offen");
+  await submitNetEvidence(page, { annual: "45000" });
+  await expect(yearlyTaxable(page)).toHaveText(money(45000));
+  await expect(annualTax(page)).toHaveText(money(11250));
+  await expect(special).toHaveText("Offen netto");
+  await expect(netRate(page)).toHaveText("Offen");
+
+  await openPayoutDetails(page, "Steuerliche Beitragsgrundlage für ungeförderte Zahlungen");
+  await page.getByLabel("Unverbrauchte ungeförderte Beiträge in Euro").fill("50000");
+  await page.getByLabel("Grundlage für die 12-Jahres- und Altersprüfung").selectOption("new");
+  await page.getByLabel(/Steuerlicher Vertragsbeginn/).fill("2027-01");
+  await expect(yearlyTaxable(page)).toHaveText("Offen");
+  await retirementButton(page, "Netto-Nachweis entfernen").click();
+  await expect(special).toHaveText(money(40000) + " netto");
+  await submitNetEvidence(page, { tax: "35000" });
+  await expect(special).toHaveText("Offen netto");
+  await submitNetEvidence(page, { tax: "40000" });
+  await expect(special).toHaveText(money(40000) + " netto");
 });

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState, type Dispatch, type FormEvent, type Ref, type SetStateAction } from "react";
 import { jsonHash } from "../../domain/case/recovery-hash";
 import { requireAvd } from "../../domain/retirement/avd-data";
-import { euros, outputCents } from "../../domain/retirement/model-decimal";
+import { euros, outputCents, signedOutputCents } from "../../domain/retirement/model-decimal";
 import { monthIndex } from "../../domain/retirement/premium-calendar";
 import { attributePlan, calculateDynamicPayout, calculateModelAnnuity, payoutSplit, type PlanPayout } from "../../domain/retirement/product-payout";
 import { publishedProductCatalog } from "../../domain/retirement/published-product-catalog";
@@ -15,12 +15,13 @@ import { chartMoney, monthLabel, PremiumChart } from "./premium-chart";
 import { ownPaymentIssueText, type timedPaymentBasis, type BoundFundingEvidence, type SelectedFunding } from "./premium-plan-adapter";
 import type { TimelineDraft } from "./premium-timeline";
 import { parseEuroCents } from "./direct-grant-adapter";
-import { AnnuityProofForm, HybridDetails, ProductPayoutDetails, SeparateCostDetails, SmallPensionDetails } from "./payout-advice-details";
+import { AnnuityProofForm, HybridDetails, ProductPayoutDetails, SeparateCostDetails, SmallPensionDetails, type SettlementEligibility } from "./payout-advice-details";
 import { DEFAULT_PRODUCT_PAYOUT, matchesProductPlan, modeledHybridPools, payoutConditions, payoutProducts, productPlanEnd, type ProductPayoutSettings } from "./payout-advice";
 import type { ProductId } from "./product-finder-data";
 import type { FinderContext } from "./product-finder-timing";
 import { activeAnnuityProof, annuityProofScope, confirmPayoutProof, currentPayoutProofs, payoutCalendar, payoutPrice, payoutSources, projectPayoutBasis,
   recordPayoutProof, type PayoutProof, type PayoutProofs, type PayoutSource } from "./payout-basis";
+import { PayoutNetPanel } from "./payout-net-panel";
 import type { StressSettings } from "./stress-development";
 
 export type PayoutSettings = ProductPayoutSettings & {
@@ -168,6 +169,8 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   editCapital: () => void; editStress: () => void; finderContext: FinderContext; selectedProducts: readonly ProductId[];
 }) {
   const id = useId();
+  const [netVisited, setNetVisited] = useState(false);
+  const [settlementEligibility, setSettlementEligibility] = useState<SettlementEligibility | null>(null);
   const valueBasis = settings.valueBasis ?? terms.valueBasis;
   const source = settings.source;
   const product = screenAllowed ? payoutProducts.find(item => item.id === settings.product) : undefined;
@@ -277,7 +280,8 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
         convert(row.paidCents, row.month);
       }
       const attribution = result ? attributePlan(result, calendar.payout, taxCapital) : null;
-      return { status: "computed" as const, result, rate, price, convert, attribution };
+      const convertSigned = (cents: number, month: string) => deflate ? signedOutputCents(deflate(euros(cents), month), month) : cents;
+      return { status: "computed" as const, result, rate, price, convert, convertSigned, attribution };
     } catch (error) { return modelIssue(error); }
   }, [screenAllowed, calendar, capital, parsed, annuity, factorCents, dynamic, end, durationIssue, valueBasis, terms, now, model?.price, taxCapital, validCost]);
   const computed = display?.status === "computed" ? display : null;
@@ -302,6 +306,12 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
     product?.provider, product?.id, tariff, calendar?.payout, annuity, newRegime,
     source, capital, availableMonths, minimum?.evidence.version, confirmed?.evidence.version,
     activeOffer?.version, source === "confirmed" ? null : model?.provenance.resultRevision]);
+  const settlement = settlementEligibility?.scope === smallPensionScope ? settlementEligibility : null;
+  const actualContract = advisor && documentedScope && conditionsMet ? confirmed?.contractId ?? null : null;
+  const netScope = jsonHash([smallPensionScope, settlement?.identity, advisor, screenAllowed, previewBlocked, actualContract, terms,
+    end, lumpBps, parsed, settings.factor, settings.guarantee, settings.surplus, validCost?.cost]);
+  const knownBirth = plan.birthYear && timing.birthMonth && !timing.birthMonthAssumed
+    ? `${plan.birthYear}-${timing.birthMonth.padStart(2, "0")}` : "";
   const pickProduct = (value: PayoutSettings["product"]) => {
     const retainedEnd = !product && settings.endAgeEdited ? settings.endAge : settings.productEndAge;
     change({ ...settings, product: value, form: "plan", productEndAge: retainedEnd,
@@ -359,6 +369,19 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
               <div><dt>{annuity ? "Verrentungskapital" : "Kapital für Monatszahlungen"}</dt><dd data-testid="payout-start-capital">{chartMoney(computed.convert(split.planStartCents, calendar.payout))}</dd></div>
             </dl>
           </div>
+          {!previewBlocked && <details className="avd-net avd-payout-details"
+            onToggle={event => { if (event.currentTarget.open) setNetVisited(true); }}>
+            <summary>Netto berechnen</summary>
+            {netVisited && <PayoutNetPanel key={netScope}
+            cashflow={{ start: calendar.payout, capitalCents: split.capitalCents, lumpCents: split.lumpCents, plan: result,
+              positions: taxCapital, annuityCents: computed.rate?.rateCents ?? null, settlement: false }}
+            rates={computed.rate ? { model: computed.rate.rateCents, guarantee: activeOffer?.guaranteedCents ?? null,
+              offer: activeOffer?.totalCents ?? null } : null}
+            eligible={newRegime && !conditionsUnmet} canSettle={Boolean(settlement?.eligible)} today={today}
+            contract={actualContract} advisor={advisor} assessedAge={startingAge}
+            knownBirth={knownBirth} possibleStart={termsProof?.start || (!existingContract ? finderContext.start ?? "" : "")}
+            priceLabel={caption} convert={computed.convertSigned} />}
+          </details>}
           {result && lastMonth && <>
             <PayoutChart key={`${calendar.payout}:${lastMonth}:${source}:${settings.product}`} dynamic={dynamic}
               result={result} calendar={calendar} convert={computed.convert} basisLabel={caption} />
@@ -400,7 +423,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
           <SmallPensionDetails key={`${binding}:${product.id}:${calendar?.payout ?? ""}:${settings.form}`} product={product}
             personId={personId} contractId={smallPensionContract} payout={calendar?.payout ?? ""} comparisonScope={smallPensionScope}
             capital={capital} months={availableMonths} annuityRate={activeOffer?.smallPensionRate ?? null} form={annuity ? "annuity" : "plan"}
-            newRegime={newRegime} capitalConfirmed={source === "confirmed" && confirmed !== null} conditionsMet={conditionsMet} />
+            newRegime={newRegime} capitalConfirmed={source === "confirmed" && confirmed !== null} conditionsMet={conditionsMet} onSettlement={setSettlementEligibility} />
         </>}
         {screenAllowed && <details className="avd-payout-details">
           <summary>Kapitalherkunft und Belegstatus</summary>

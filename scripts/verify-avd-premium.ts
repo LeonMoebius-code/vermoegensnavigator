@@ -1,3 +1,4 @@
+import "./verify-avd-payout-tax";
 import "./verify-avd-product-payout";
 import "./verify-avd-payout";
 import "./verify-avd-stress";
