@@ -409,3 +409,23 @@ test("A4.2 POLISH: short windows deduplicate shortcuts and a zero balance has no
   await retirementButton(page, "Standardmonat einsetzen").click();
   await expect(metric(page, "end-base")).toBeVisible();
 });
+
+test("HU02: the stress scenario distinguishes model exposure, protection target and dated guarantee", async ({ page }) => {
+  await enter(page, false, "2045-12");
+  await openStress(page);
+  await retirementButton(page, "Produktszenario").click();
+  await selectProduct(page, "pro");
+  await page.getByText("Weitere Modellannahmen", { exact: true }).click();
+  await expect(page.getByText(/Aktienexposition des Fonds kann von der Fondsquote abweichen/)).toBeVisible();
+  const variant = page.getByRole("combobox", { name: "Modellvariante", exact: true });
+  await variant.selectOption("free");
+  await field(page, "Angenommene Aktienquote während Stabilisierung in %").fill("0");
+  await expect(page.getByText(/Wertsicherungsziel in den letzten zehn Jahren an- und ausschalten/)).toBeVisible();
+  await expect(page.getByLabel("Garantie am Stichtag")).toHaveCount(0);
+  await selectProduct(page, "garantie");
+  await variant.selectOption("free");
+  await field(page, "Aktienquote in %").fill("0");
+  const guarantee = page.getByLabel("Garantie am Stichtag");
+  await expect(guarantee).toContainText(/100\s*% der maßgeblichen Einzahlungen und Zulagen/);
+  await expect(page.getByText(/prüft Union die Aufteilung börsentäglich je Depot/)).toBeVisible();
+});

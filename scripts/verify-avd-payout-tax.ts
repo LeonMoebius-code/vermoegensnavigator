@@ -5,7 +5,7 @@ import {
   remainingPensionAllowance, solidarity2026,
 } from "../app/domain/retirement/payout-tax";
 import { netPayoutYear, taxPayoutEvents, voluntaryContribution, type PayoutEvent, type TaxMethod } from "../app/domain/retirement/payout-net";
-import { calculateDynamicPayout } from "../app/domain/retirement/product-payout";
+import { calculateDynamicPayout, splitUnionPayout } from "../app/domain/retirement/product-payout";
 import { netCashEvents, netOrigin } from "../app/presentation/retirement/payout-net-events";
 import { deflatorFor, BERLIN_CALENDAR, reservePrice } from "../app/domain/retirement/premium-price";
 import { euros, signedOutputCents } from "../app/domain/retirement/model-decimal";
@@ -369,4 +369,50 @@ test("A53 HOLD-01 follow-up C: an annual total with an independent taxable loss 
   assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "open" }).annual, null);
   assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "ignore" }).taxableCents, 80000);
   assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "offset" }).taxableCents, 75000);
+});
+
+test("HU02-15–17: selective lump attribution and documented final accounts carry through A5.3 once", () => {
+  const start = "2041-07";
+  const capitalCents = 25000000;
+  const positions = [{ kind: "funded", cents: 20000000 }, { kind: "unfunded", cents: 5000000 }] as const;
+  const selective = splitUnionPayout(capitalCents, positions, 3000, 10000, start);
+  const plan = calculateDynamicPayout(capitalCents, start, "2059-07", 0, 0, [], { interval: 36, selective });
+  const cashflow = { start, capitalCents, lumpCents: selective.lumpCents, positions, selective, plan,
+    annuityCents: null, settlement: false };
+  const withoutProof = netCashEvents(cashflow, positions, 2041);
+  const withProof = netCashEvents(cashflow, positions, 2041, true);
+  const [unresolved, ...rows] = withoutProof.events;
+  assert.equal(withoutProof.events.filter(row => row.kind === "lump").length, 1);
+  assert.equal(withoutProof.events.reduce((sum, row) => sum + BigInt(row.grossCents), 0n), plan.totalCents);
+  assert.deepEqual([unresolved.fundedCents, unresolved.unfundedCents, unresolved.final], [6000000, 5000000, false]);
+  assert(rows.every(row => row.unfundedCents === 0 && row.fundedCents === row.grossCents));
+  const options = { tax: assumedTax, insurance: { kind: "private" }, loss: "open" } as const;
+  const holding = { context: "new", taxStart: "2027-01-02", birth: "1974-01-02" } as const;
+  const taxBasis = { holding, annuityAge: null, contributionCents: 4000000 };
+  const open = taxPayoutEvents([unresolved], taxBasis);
+  assert.equal(open[0].taxableCents, null);
+  assert.equal(netPayoutYear(open, { ...options, taxableProof: { [unresolved.id]: 6500000 } }).taxableCents, null);
+  const [lump] = withProof.events;
+  assert.equal(lump.final, true);
+  const half = netPayoutYear(taxPayoutEvents([lump], taxBasis), options);
+  assert.equal(half.taxableCents, 6500000);
+  assert.equal(half.rows[0].additionalTax, 1625000);
+  assert.equal(half.rows[0].netCents, 9375000);
+  const full = netPayoutYear(taxPayoutEvents([lump], { ...taxBasis, holding: { ...holding, taxStart: "2035-01" } }), options);
+  assert.equal(full.taxableCents, 7000000);
+  assert.equal(full.rows[0].additionalTax, 1750000);
+  assert.equal(taxPayoutEvents([lump], { ...taxBasis, contributionCents: null })[0].taxableCents, null);
+
+  const lossBasis = { ...taxBasis, contributionCents: 6000000 };
+  assert.equal(taxPayoutEvents([unresolved], lossBasis)[0].differenceCents, null);
+  assert.equal(taxPayoutEvents([lump], lossBasis)[0].differenceCents, -1000000);
+  const lossOpen = netPayoutYear(taxPayoutEvents([lump], lossBasis), options);
+  assert.equal(lossOpen.rows[0].netCents, null);
+  assert.equal(netPayoutYear(taxPayoutEvents([lump], lossBasis), { ...options, loss: "ignore" }).taxableCents, 6000000);
+
+  const only = splitUnionPayout(5000000, [positions[1]], 0, 10000, start);
+  const onlyCashflow = { ...cashflow, capitalCents: 5000000, lumpCents: 5000000, selective: only, plan: null };
+  const [onlyEvent] = netCashEvents(onlyCashflow, [positions[1]], 2041).events;
+  assert.equal(onlyEvent.grossCents, 5000000);
+  assert.equal(onlyEvent.final, false);
 });

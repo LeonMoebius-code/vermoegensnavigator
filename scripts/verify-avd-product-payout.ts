@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { attributePlan, calculateDynamicPayout, calculateModelAnnuity, checkPlanEnd, checkSmallPension,
-  remainingGuaranteeMonths, smallPensionThreshold, transferHybridPools } from "../app/domain/retirement/product-payout";
+  remainingGuaranteeMonths, smallPensionThreshold, splitUnionPayout, transferHybridPools } from "../app/domain/retirement/product-payout";
 import { shiftMonth } from "../app/domain/retirement/premium-calendar";
 import { activeAnnuityProof, annuityProofScope, confirmAnnuityProof, confirmPayoutProof, recordPayoutProof } from "../app/presentation/retirement/payout-basis";
 import { modeledHybridPools, payoutConditions, payoutProducts, productPlanEnd } from "../app/presentation/retirement/payout-advice";
@@ -174,4 +174,57 @@ test("HOLD-02: exact and rounded bases remain distinguishable through the thresh
   assert.equal(checkSmallPension(v1, [euroRounded], true, true, 6195)?.comparison, null);
   const tie = { ...v1, rate: { capitalCents: 8001, months: 2 } };
   assert.equal(checkSmallPension(tie, [rounded], true, true, 6195)?.comparison, null);
+});
+
+test("HU02-08/09: Union model rates and cashflows match all twelve independent reference rows", () => {
+  // Synthetic cases. Reference rows use effective monthly compounding and cent-rounded payments.
+  const cases = [
+    [25000000, 0, 12, [115741, 115741, 115741, 115741, 115741, 115740, 115744, 25000000]],
+    [25000000, 0, 36, [115741, 115741, 115741, 115741, 115741, 115740, 115756, 25000000]],
+    [25000000, 300, 12, [115741, 115741, 119324, 123026, 126850, 201979, 241539, 33119984]],
+    [25000000, 300, 36, [115741, 115741, 115741, 115741, 127592, 199206, 545827, 33264661]],
+    [25000000, -500, 12, [115741, 115741, 109771, 104098, 98706, 43879, 29725, 16386894]],
+    [25000000, -500, 36, [115741, 115741, 115741, 115741, 97579, 44093, 0, 16580011]],
+    [14000000, 0, 12, [64815, 64815, 64815, 64815, 64815, 64815, 64811, 14000000]],
+    [14000000, 0, 36, [64815, 64815, 64815, 64815, 64815, 64815, 64811, 14000000]],
+    [14000000, 300, 12, [64815, 64815, 66821, 68894, 71036, 113108, 135269, 18547197]],
+    [14000000, 300, 36, [64815, 64815, 64815, 64815, 71451, 111555, 305687, 18628220]],
+    [14000000, -500, 12, [64815, 64815, 61472, 58295, 55276, 24572, 16652, 9176664]],
+    [14000000, -500, 36, [64815, 64815, 64815, 64815, 54644, 24692, 0, 9284806]],
+  ] as const;
+  const june = "2035-06";
+  for (const [capital, annual, interval, expected] of cases) {
+    const plan = calculateDynamicPayout(capital, june, shiftMonth(june, 216), annual, 0, [], { interval });
+    assert.deepEqual([...([0, 11, 12, 35, 36, 204].map(i => plan.rows[i].scheduledCents)),
+      plan.rows[215].paidCents, Number(plan.totalCents)], [...expected], [capital, annual, interval].join("/"));
+    assert.equal(plan.rows[215].balanceCents, 0);
+    assert.equal(plan.rows[interval].month, shiftMonth(june, interval));
+    assert(plan.rows.every((row, i) => row.balanceCents >= 0 && row.paidCents >= 0
+      && (i === 0 || i % interval === 0 || row.scheduledCents === plan.rows[i - 1].scheduledCents)));
+    assert.equal(plan.totalCents, plan.rows.reduce((sum, row) => sum + BigInt(row.paidCents), 0n));
+  }
+  const short = calculateDynamicPayout(6021, june, shiftMonth(june, 37), 300, 0, [], { interval: 36 });
+  assert.equal(short.rows[36].month, "2038-06");
+  assert.equal(short.rows[36].balanceCents, 0);
+});
+
+test("HU02-12–14: selective cents, unknown capital, invalid inputs and the legacy ceiling", () => {
+  const basis = [{ kind: "funded", cents: 20000000 }, { kind: "unfunded", cents: 5000000 }] as const;
+  for (const [f, u, paid, remaining] of [[0, 0, 0, 25000000], [3000, 0, 6000000, 19000000],
+    [0, 10000, 5000000, 20000000], [3000, 10000, 11000000, 14000000]]) {
+    const split = splitUnionPayout(25000000, basis, f, u, start);
+    assert.deepEqual([split.lumpCents, split.planStartCents], [paid, remaining]);
+  }
+  const unknown = { kind: "unknown", cents: 10000000 } as const;
+  const mixed = splitUnionPayout(25000000, [{ ...basis[0], cents: 10000000 }, basis[1], unknown], 3000, 10000, start);
+  assert.deepEqual([mixed.lumpCents, mixed.planStartCents, mixed.retained], [8000000, 17000000,
+    [{ kind: "funded", cents: 7000000 }, { kind: "unfunded", cents: 0 }, unknown]]);
+  assert.equal(splitUnionPayout(25000000, null, 3000, 10000, start).lumpCents, 0);
+  assert.equal(splitUnionPayout(5000000, [basis[1]], 0, 10000, start).planStartCents, 0);
+  for (const [f, u] of [[-1, 0], [3001, 0], [1.5, 0], [0, -1], [0, 10001]]) {
+    assert.throws(() => splitUnionPayout(25000000, basis, f, u, start));
+  }
+  assert.throws(() => splitUnionPayout(1, [{ kind: "funded", cents: -1 }, { kind: "unknown", cents: 2 }], 3000, 0, start));
+  assert.throws(() => splitUnionPayout(24999999, basis, 0, 0, start));
+  assert.throws(() => yearly(25000000, 216, 0, 3001));
 });

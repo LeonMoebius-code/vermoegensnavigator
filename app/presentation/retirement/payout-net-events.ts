@@ -1,5 +1,5 @@
 import { annuityModelMonths, centsShare } from "../../domain/retirement/payout-tax";
-import { attributePlan, payoutAttribution, type PlanPayout, type PayoutPositions } from "../../domain/retirement/product-payout";
+import { attributePlan, payoutAttribution, type PlanPayout, type PayoutPositions, type UnionPayoutSplit } from "../../domain/retirement/product-payout";
 import type { PayoutEvent } from "../../domain/retirement/payout-net";
 
 export type NetCashflow = {
@@ -10,6 +10,7 @@ export type NetCashflow = {
   annuityCents: number | null;
   positions?: PayoutPositions | null;
   settlement: boolean;
+  selective?: UnionPayoutSplit | null;
 };
 
 function shares(positions: PayoutPositions) {
@@ -30,18 +31,27 @@ export function netOrigin(cashflow: NetCashflow, shareOfUnknownUnfunded: number 
   return { positions, known, unknown };
 }
 
-export function netCashEvents(cashflow: NetCashflow, positions: PayoutPositions, annuityYear: number) {
+export function netCashEvents(cashflow: NetCashflow, positions: PayoutPositions, annuityYear: number, confirmedClosing = false) {
   const { start, plan, lumpCents, capitalCents, annuityCents, settlement } = cashflow;
   const events: PayoutEvent[] = [];
   const distribution = payoutAttribution(capitalCents, positions);
   const opening = shares(positions);
+  const selective = settlement ? null : cashflow.selective;
+  const closingOpen = Boolean(selective?.fullUnfunded && !confirmedClosing);
+  const unfundedBeforeLump = selective ? shares(selective.paid).unfundedCents + shares(selective.retained).unfundedCents
+    : opening.unfundedCents;
   const addLump = (paid: PayoutPositions) => {
     if (lumpCents) events.push({ id: start + (settlement ? ":settlement" : ":lump"), month: start,
       kind: settlement ? "settlement" : "lump", grossCents: lumpCents, ...shares(paid),
-      unfundedValueCents: opening.unfundedCents, final: settlement, method: "difference" });
+      unfundedValueCents: unfundedBeforeLump, final: settlement || Boolean(selective?.fullUnfunded && confirmedClosing),
+      ...(closingOpen ? { contributionClosingOpen: true } : {}), method: "difference" });
   };
   if (settlement) {
     addLump(positions);
+    return { events, unsettled: false };
+  }
+  if (!plan && selective) {
+    addLump(selective.paid);
     return { events, unsettled: false };
   }
   if (!plan) {
@@ -64,7 +74,7 @@ export function netCashEvents(cashflow: NetCashflow, positions: PayoutPositions,
     }
     return { events, unsettled: false };
   }
-  const attribution = attributePlan(plan, start, positions);
+  const attribution = attributePlan(plan, start, positions, selective);
   addLump(attribution.lump.positions);
   let last = plan.rows.length - 1;
   while (last >= 0 && plan.rows[last].paidCents === 0) last--;
@@ -86,6 +96,7 @@ export function netCashEvents(cashflow: NetCashflow, positions: PayoutPositions,
       unfundedValueCents: available.unfundedCents - regular.unfundedCents, final, method: "difference" });
   }
   // An extinguished balance with no closing cashflow cannot realize a tax loss.
-  const unsettled = opening.unfundedCents > 0 && !events.some(event => event.final && event.unfundedCents > 0);
+  const remainingUnfunded = opening.unfundedCents - (selective ? shares(selective.paid).unfundedCents : 0);
+  const unsettled = remainingUnfunded > 0 && !events.some(event => event.kind !== "lump" && event.final && event.unfundedCents > 0);
   return { events, unsettled };
 }

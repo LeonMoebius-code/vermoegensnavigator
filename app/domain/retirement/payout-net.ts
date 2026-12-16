@@ -17,6 +17,7 @@ export type PayoutEvent = {
   method: "difference" | "annuity";
   final: boolean;
   documentedFinal?: boolean;
+  contributionClosingOpen?: boolean;
 };
 
 type TaxableParts = PayoutEvent & {
@@ -57,7 +58,8 @@ function taxParts(events: readonly PayoutEvent[], basis: TaxBasis): TaxableParts
       unfundedTaxableCents = taxableShare(event, unfundedCents, annuityBps);
     }
     if (valid && unfundedCents > 0 && event.method === "difference" && remainingCents !== null) {
-      const steps = consumePayoutContributions(unfundedCents, event.unfundedValueCents, remainingCents, event.final);
+      const steps = event.contributionClosingOpen ? null
+        : consumePayoutContributions(unfundedCents, event.unfundedValueCents, remainingCents, event.final);
       remainingCents = steps?.remainingCents ?? null;
       if (steps) {
         usedCents = steps.usedCents;
@@ -238,6 +240,7 @@ function reconcileTaxProof(events: readonly TaxableEvent[], proof: number, loss:
   const lossThreshold = bases.length === 1 && bases[0].lossUnclearBelow !== null
     ? bases[0].lossUnclearBelow + losses.maximum : maximum;
   if (unclearLoss && proof < lossThreshold) return { resolved: null, conflict: false };
+  if (events.some(event => event.contributionClosingOpen)) return { resolved: null, conflict: false };
   if (proof < minimum) return { resolved: null, conflict: true };
   if (lossRanges.length && loss === "open") return { resolved: null, conflict: false };
   if (loss === "ignore") {

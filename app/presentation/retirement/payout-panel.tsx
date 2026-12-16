@@ -3,7 +3,7 @@ import { jsonHash } from "../../domain/case/recovery-hash";
 import { requireAvd } from "../../domain/retirement/avd-data";
 import { euros, outputCents, signedOutputCents } from "../../domain/retirement/model-decimal";
 import { monthIndex } from "../../domain/retirement/premium-calendar";
-import { attributePlan, calculateDynamicPayout, calculateModelAnnuity, payoutSplit, type PlanPayout } from "../../domain/retirement/product-payout";
+import { calculateDynamicPayout, calculateModelAnnuity, payoutSplit, splitUnionPayout, type PlanPayout } from "../../domain/retirement/product-payout";
 import { publishedProductCatalog } from "../../domain/retirement/published-product-catalog";
 import { calculateNeutralPayout } from "../../domain/retirement/neutral-payout";
 import { modelIssue, open } from "../../domain/retirement/premium-contract";
@@ -30,9 +30,11 @@ export type PayoutSettings = ProductPayoutSettings & {
   endAgeEdited: boolean;
   rate: string;
   lump: string;
+  fundedLump: string;
+  unfundedLump: string;
   valueBasis: CapitalTerms["valueBasis"] | null;
 };
-export const DEFAULT_PAYOUT: PayoutSettings = { ...DEFAULT_PRODUCT_PAYOUT, source: "main", endAge: "90", endAgeEdited: false, rate: "3,00", lump: "0", valueBasis: null };
+export const DEFAULT_PAYOUT: PayoutSettings = { ...DEFAULT_PRODUCT_PAYOUT, source: "main", endAge: "90", endAgeEdited: false, rate: "3,00", lump: "0", fundedLump: "0", unfundedLump: "0", valueBasis: null };
 
 const euroInteger = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 function sumMoney(cents: bigint) {
@@ -43,9 +45,18 @@ const pct = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const ageLabel = (age: number) => `${age} Jahre`;
 const offerDay = new Intl.DateTimeFormat("sv-SE", { timeZone: BERLIN_CALENDAR.timeZone, dateStyle: "short" });
 
+function lumpPercent(value: string, max: number, path: string) {
+  requireAvd(/^\d{1,3}(?:[.,]\d{1,2})?$/.test(value), "PAYOUT_LUMP_INVALID", path);
+  const bps = Math.round(Number(value.replace(",", ".")) * 100);
+  requireAvd(bps <= max, "PAYOUT_LUMP_INVALID", path);
+  return bps;
+}
+
 function notice(reason: string | null) {
   if (reason?.startsWith("OWN_") && reason.endsWith("_OPEN")) return ownPaymentIssueText(reason);
   switch (reason) {
+    case "PAYOUT_UNION_LUMP_INVALID": return "Geben Sie 0 bis 30 % des geförderten und 0 bis 100 % des ungeförderten Kapitals ein.";
+    case "PAYOUT_ORIGIN_INVALID": return "Prüfen Sie die Zuordnung der Kapitalanteile.";
     case "PAYOUT_LUMP_INVALID": return "Geben Sie für das Teilkapital 0 bis 30 % ein.";
     case "TOTAL_RETURN_INVALID": case "TOTAL_RETURN_RANGE":
       return "Geben Sie für die Auszahlungsphase eine Rendite von −10 bis 15 % mit bis zu zwei Nachkommastellen ein.";
@@ -176,7 +187,9 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const product = screenAllowed ? payoutProducts.find(item => item.id === settings.product) : undefined;
   const ruv = product?.provider === "R+V";
   const annuity = product?.annuity.status === "public" && settings.form === "annuity";
-  const dynamic = Boolean(ruv && !annuity);
+  const union = product?.provider === "Union Investment";
+  const dynamic = Boolean((union || ruv) && !annuity);
+  const interval = union && product.id !== "basis" ? 36 : 12;
   const tariff = product ? publishedProductCatalog.catalog.current.find(ref => ref.kind === "tariff" && ref.id === product.id + "-planung")?.hash ?? null : null;
   const usesStress = source === "reference" || source === "stress" || source === "alternateReference" || source === "alternateStress";
   const update = <K extends keyof PayoutSettings>(key: K, value: PayoutSettings[K]) => change({ ...settings, [key]: value });
@@ -211,13 +224,14 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const taxCapital = source === "confirmed" ? confirmed?.taxCapital : model?.provenance.taxCapital;
   const parsed = useMemo(() => {
     try {
-      requireAvd(/^-?\d{1,2}(?:[.,]\d{1,2})?$/.test(settings.lump), "PAYOUT_LUMP_INVALID", "lump");
-      const lumpBps = Math.round(Number(settings.lump.replace(",", ".")) * 100);
-      requireAvd(lumpBps >= 0 && lumpBps <= 3000, "PAYOUT_LUMP_INVALID", "lump");
+      const lumpBps = union ? 0 : Math.round(Number(settings.lump.replace(",", ".")) * 100);
+      requireAvd(union || /^-?\d{1,2}(?:[.,]\d{1,2})?$/.test(settings.lump) && lumpBps >= 0 && lumpBps <= 3000, "PAYOUT_LUMP_INVALID", "lump");
+      const fundedBps = union ? lumpPercent(settings.fundedLump, 3000, "fundedLump") : 0;
+      const unfundedBps = union ? lumpPercent(settings.unfundedLump, 10000, "unfundedLump") : 0;
       const rateBps = annuity ? 0 : parseCustomerTotalReturn(settings.rate.trim().replace(/^−/, "-"));
-      return { status: "computed" as const, rateBps, lumpBps };
+      return { status: "computed" as const, rateBps, lumpBps, fundedBps, unfundedBps };
     } catch (error) { return modelIssue(error); }
-  }, [settings.rate, settings.lump, annuity]);
+  }, [settings.rate, settings.lump, settings.fundedLump, settings.unfundedLump, annuity, union]);
   const startingAge = calendar?.age(calendar.payout) ?? null;
   const suggestedAge = ruv || product?.id === "basis" ? "85" : "90";
   const ageDraft = product ? product.id === "basis" ? "85" : settings.productEndAge ?? suggestedAge : settings.endAge;
@@ -243,13 +257,23 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const documentedScope = binding && confirmed && source === "confirmed" && tariff
     ? jsonHash([binding, tariff, confirmed.evidence.version, confirmed.contractId, calendar?.payout]) : "";
   const hybridScope = product?.id === "ruv-garantie-80" ? documentedScope : "";
-  const costProof = dynamic && documentedScope && currentProofs?.cost?.scope === documentedScope ? currentProofs.cost : null;
+  const costProof = ruv && dynamic && documentedScope && currentProofs?.cost?.scope === documentedScope ? currentProofs.cost : null;
   const validCost = costProof && calendar && end && costProof.cost.month >= calendar.payout && costProof.cost.month < end ? costProof : null;
   const provedHybrid = hybridScope && currentProofs?.hybrid?.scope === hybridScope ? currentProofs.hybrid : null;
   const modelHybrid = product?.id === "ruv-garantie-80" && model?.provenance.product === product.id
     && source !== "confirmed" && capital !== null && model.provenance.contributionWeights
     ? modeledHybridPools(model.provenance.portfolio, model.provenance.contributionWeights, capital) : null;
-  const split = calendar && capital !== null && lumpBps !== null ? payoutSplit(capital, lumpBps, calendar.payout) : null;
+  const selective = useMemo(() => {
+    if (!union || !calendar || capital === null || parsed.status !== "computed") return null;
+    try {
+      return { status: "computed" as const, value: splitUnionPayout(capital, taxCapital,
+        parsed.fundedBps, parsed.unfundedBps, calendar.payout) };
+    } catch (error) { return modelIssue(error); }
+  }, [union, calendar, capital, parsed, taxCapital]);
+  const unionSplit = selective?.status === "computed" ? selective.value : null;
+  const split = union ? unionSplit
+    : calendar && capital !== null && lumpBps !== null ? payoutSplit(capital, lumpBps, calendar.payout) : null;
+  const capitalOnly = Boolean(unionSplit && unionSplit.lumpCents > 0 && unionSplit.planStartCents === 0);
 
   useEffect(() => {
     // Drop incompatible offer evidence so returning to a previous setting cannot revive it.
@@ -258,14 +282,15 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   }, [activeOffer, currentProofs, changeProofs]);
 
   const display = useMemo(() => {
-    if (!screenAllowed || !calendar || capital === null || parsed.status !== "computed" || durationIssue) return null;
+    if (!screenAllowed || !calendar || capital === null || parsed.status !== "computed" || union && !unionSplit || durationIssue) return null;
     try {
       const rate = annuity && factorCents !== null
         ? calculateModelAnnuity(capital, calendar.payout, parsed.lumpBps, factorCents, taxCapital) : null;
-      const result = annuity || !end ? null : dynamic
-        ? calculateDynamicPayout(capital, calendar.payout, end, parsed.rateBps, parsed.lumpBps, validCost ? [validCost.cost] : [])
+      const result = annuity || !end || capitalOnly ? null : dynamic
+        ? calculateDynamicPayout(capital, calendar.payout, end, parsed.rateBps, parsed.lumpBps, validCost ? [validCost.cost] : [],
+          unionSplit ? { interval, selective: unionSplit } : undefined)
         : calculateNeutralPayout(capital, calendar.payout, end, parsed.rateBps, parsed.lumpBps);
-      if (!rate && !result) return open("PAYOUT_FACTOR_OPEN", "factor");
+      if (!rate && !result && !capitalOnly) return open("PAYOUT_FACTOR_OPEN", "factor");
       let price = null;
       if (valueBasis === "real") {
         try { price = model?.price ?? payoutPrice(terms, now); }
@@ -279,24 +304,24 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
         convert(row.balanceCents, row.month);
         convert(row.paidCents, row.month);
       }
-      const attribution = result ? attributePlan(result, calendar.payout, taxCapital) : null;
       const convertSigned = (cents: number, month: string) => deflate ? signedOutputCents(deflate(euros(cents), month), month) : cents;
-      return { status: "computed" as const, result, rate, price, convert, convertSigned, attribution };
+      return { status: "computed" as const, result, rate, price, convert, convertSigned };
     } catch (error) { return modelIssue(error); }
-  }, [screenAllowed, calendar, capital, parsed, annuity, factorCents, dynamic, end, durationIssue, valueBasis, terms, now, model?.price, taxCapital, validCost]);
+  }, [screenAllowed, calendar, capital, parsed, annuity, factorCents, dynamic, end, durationIssue, valueBasis, terms, now, model?.price, taxCapital, validCost, capitalOnly, union, unionSplit, interval]);
   const computed = display?.status === "computed" ? display : null;
   const result = computed?.result ?? null;
   const problem = !screenAllowed ? "PAYOUT_SCREEN_BLOCKED"
     : calendarResult?.status === "O" ? calendarResult.reason
       : capital === null ? source === "confirmed" ? "PAYOUT_PROOF_OPEN" : projection?.status === "O" ? projection.reason : null
-        : parsed.status === "O" ? parsed.reason : durationIssue ? "PAYOUT_DURATION_INVALID" : display?.status === "O" ? display.reason : null;
+        : parsed.status === "O" ? parsed.reason === "PAYOUT_LUMP_INVALID" && union ? "PAYOUT_UNION_LUMP_INVALID" : parsed.reason
+          : selective?.status === "O" ? selective.reason : durationIssue ? "PAYOUT_DURATION_INVALID" : display?.status === "O" ? display.reason : null;
   const optionVisible = (value: PayoutSource) => value === source || value === "main" || value === "reference" || value === "stress"
     || value === "lower" && terms.scenarios || value === "higher" && terms.scenarios || value === "without" && terms.compareWithout
     || (value === "alternateReference" || value === "alternateStress") && stressSettings.compare || value === "confirmed" && Boolean(confirmed);
   const caption = display?.status === "computed" && display.price
     ? `In Preisen von ${monthLabel(display.price.referenceMonth)} · ${pct.format(display.price.inflation.bps / 100)} % Inflation p. a.`
     : "Nominale Beträge zum jeweiligen Zeitpunkt";
-  const firstRate = calendar && computed ? chartMoney(computed.convert(
+  const firstRate = calendar && computed && !capitalOnly ? chartMoney(computed.convert(
     result ? valueBasis === "real" || dynamic ? result.rows[0].paidCents : result.rateCents : computed.rate!.rateCents, calendar.payout)) : null;
   const lastMonth = result?.rows.at(-1)?.month;
   const fundsOpen = source !== "confirmed" && model?.provenance.fundingOpen;
@@ -309,12 +334,12 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const settlement = settlementEligibility?.scope === smallPensionScope ? settlementEligibility : null;
   const actualContract = advisor && documentedScope && conditionsMet ? confirmed?.contractId ?? null : null;
   const netScope = jsonHash([smallPensionScope, settlement?.identity, advisor, screenAllowed, previewBlocked, actualContract, terms,
-    end, lumpBps, parsed, settings.factor, settings.guarantee, settings.surplus, validCost?.cost]);
+    end, lumpBps, parsed, unionSplit, taxCapital, settings.factor, settings.guarantee, settings.surplus, validCost?.cost]);
   const knownBirth = plan.birthYear && timing.birthMonth && !timing.birthMonthAssumed
     ? `${plan.birthYear}-${timing.birthMonth.padStart(2, "0")}` : "";
   const pickProduct = (value: PayoutSettings["product"]) => {
     const retainedEnd = !product && settings.endAgeEdited ? settings.endAge : settings.productEndAge;
-    change({ ...settings, product: value, form: "plan", productEndAge: retainedEnd,
+    change({ ...settings, product: value, form: "plan", productEndAge: retainedEnd, fundedLump: "0", unfundedLump: "0",
       source: source === "confirmed" ? "main" : source });
     changeProofs(prior => prior ? { ...prior, annuity: undefined, hybrid: undefined, cost: undefined,
       minimum: prior.minimum?.productId ? undefined : prior.minimum,
@@ -348,24 +373,28 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
         {product && !conditionsMet && <p className="avd-note avd-payout-condition">{conditionsUnmet
           ? "Eine tarifliche Voraussetzung ist im gewählten Szenario nicht erfüllt. Berechenbare Beträge dienen als Modellorientierung."
           : "Tarifliche Voraussetzungen sind offen. Die Bruttoleistung dient als Modellorientierung."}</p>}
-        {computed && calendar && firstRate !== null && split ? <>
+        {computed && calendar && (firstRate !== null || capitalOnly) && split ? <>
           <div className="avd-payout-result">
             <div className="avd-payout-hero" aria-live="polite">
+              {capitalOnly ? <><span>Einmalige Auszahlung vor Steuern</span>
+                <strong data-testid="payout-lump">{chartMoney(computed.convert(split.lumpCents, calendar.payout))}</strong>
+                <small>Nach der Entnahme ist kein Kapital für Monatszahlungen verfügbar.</small></> : <>
               <span>{valueBasis === "real" ? "Erste Monatszahlung in Kaufkraft" : annuity ? "Lebenslange monatliche Modellrente"
                 : dynamic ? "Anfängliche Monatsrate" : "Monatliche Modellrate"} vor Steuern</span>
               <strong data-testid="payout-rate">{firstRate}</strong>
               <small>{annuity ? "Modellannahme. Der tatsächliche Faktor ergibt sich aus dem individuellen Vertrag oder Angebot."
-                : dynamic ? "Modellrechnung. Die Sollrate wird am Beginn und an jedem Jahrestag neu festgelegt."
+                : union ? `Modellrechnung. Die Sollrate ergibt sich aus dem Restvermögen geteilt durch die Restmonate. Sie wird zu Beginn und danach alle ${interval} Monate neu berechnet. Die tatsächliche Rate kann abweichen.`
+                  : dynamic ? "Modellrechnung. Die Sollrate wird am Beginn und an jedem Jahrestag neu festgelegt."
                   : product ? "Modellrechnung. Die tatsächliche Rate kann abweichen. Die Herstellermechanik ist offen."
                     : fundsOpen ? "Modellrate auf Basis der berechenbaren Zahlungen · Zulagen offen"
-                      : source === "confirmed" ? "Neutrale Projektion aus bestätigtem Kapital" : "Neutrale Projektion aus Modellkapital"}</small>
+                      : source === "confirmed" ? "Neutrale Projektion aus bestätigtem Kapital" : "Neutrale Projektion aus Modellkapital"}</small></>}
             </div>
             <dl className="avd-payout-metrics">
               <div><dt>Auszahlbeginn</dt><dd>{monthLabel(calendar.payout)} · {ageLabel(startingAge!)}</dd>
                 <small>{calendar.assumedDate ? "Modelltermin nach dem Spar- oder Bewertungsende" : "Gewählter Modelltermin"}{calendar.assumedAge ? " · Alter geschätzt" : ""}</small></div>
               {result && lastMonth && <div><dt>Letzter Planmonat</dt><dd>{monthLabel(lastMonth)} · {ageLabel(calendar.age(lastMonth))}</dd>
                 <small>{ruv ? `${result.rows.length / 12} Jahre bis zum Modellende mit ${endAge}` : `${result.rows.length} Monate bis zum ${endAge}. Geburtstag`}</small></div>}
-              {split.lumpCents > 0 && <div><dt>Einmalige Auszahlung</dt><dd data-testid="payout-lump">{chartMoney(computed.convert(split.lumpCents, calendar.payout))}</dd></div>}
+              {split.lumpCents > 0 && !capitalOnly && <div><dt>Einmalige Auszahlung</dt><dd data-testid="payout-lump">{chartMoney(computed.convert(split.lumpCents, calendar.payout))}</dd></div>}
               <div><dt>{annuity ? "Verrentungskapital" : "Kapital für Monatszahlungen"}</dt><dd data-testid="payout-start-capital">{chartMoney(computed.convert(split.planStartCents, calendar.payout))}</dd></div>
             </dl>
           </div>
@@ -374,7 +403,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             <summary>Netto berechnen</summary>
             {netVisited && <PayoutNetPanel key={netScope}
             cashflow={{ start: calendar.payout, capitalCents: split.capitalCents, lumpCents: split.lumpCents, plan: result,
-              positions: taxCapital, annuityCents: computed.rate?.rateCents ?? null, settlement: false }}
+              positions: taxCapital, selective: unionSplit, annuityCents: computed.rate?.rateCents ?? null, settlement: false }}
             rates={computed.rate ? { model: computed.rate.rateCents, guarantee: activeOffer?.guaranteedCents ?? null,
               offer: activeOffer?.totalCents ?? null } : null}
             eligible={newRegime && !conditionsUnmet} canSettle={Boolean(settlement?.eligible)} today={today}
@@ -413,7 +442,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
                 prior && prior === currentProofs ? { ...prior, hybrid: { scope: hybridScope, pools, reference } } : prior)} />)}
           {validCost && <p className="avd-note">{validCost.cost.includedInReturn ? "Belegte Kosten sind bereits in der Rendite berücksichtigt."
             : `Belegter Kostenabzug bis ${chartMoney(validCost.cost.cents)} in ${monthLabel(validCost.cost.month)}.`}</p>}
-          {dynamic && advisor && documentedScope && calendar && lastMonth && <SeparateCostDetails key={"cost:" + documentedScope}
+          {ruv && dynamic && advisor && documentedScope && calendar && lastMonth && <SeparateCostDetails key={"cost:" + documentedScope}
             start={calendar.payout} last={lastMonth} current={costProof}
             save={record => changeProofs(prior => prior && prior === currentProofs
               ? { ...prior, cost: record ? { scope: documentedScope, ...record } : undefined } : prior)} />}
@@ -438,7 +467,8 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             <div><dt>Belegte Mindestleistung</dt><dd>{proofValue("minimum", minimum)}</dd></div>
             <div><dt>Bestätigtes Startkapital</dt><dd>{proofValue("confirmed", confirmed)}</dd></div>
           </dl>
-          {(computed?.attribution || computed?.rate) && <p className="avd-note">Das Modell führt die steuerliche Herkunft bei Teilkapital, Monatszahlungen und Anlageerträgen anteilig fort.</p>}
+          {(computed?.result || computed?.rate || capitalOnly) && <p className="avd-note">{union ? "Die Entnahme folgt den zugeordneten Kapitalanteilen. Monatszahlungen und Anlageerträge folgen anteilig dem verbleibenden Bestand."
+            : "Das Modell führt die steuerliche Herkunft bei Teilkapital, Monatszahlungen und Anlageerträgen anteilig fort."}</p>}
           <p className="avd-note">{taxCapital?.some(part => part.kind === "unknown" && part.cents === 0)
             ? "Kapitalherkunft im gewählten Pfad zugeordnet. Die steuerlichen Beitragsgrundlagen bleiben gesondert zu prüfen."
             : "Steuerliche Herkunft teilweise oder vollständig offen. Die Bruttoauszahlung ist davon unabhängig."}</p>
@@ -467,13 +497,12 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
               .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>
           </select>
         </label>}
-        {product && <label><span id={id + "-form"}>Auszahlform</span>
+        {ruv && product && <label><span id={id + "-form"}>Auszahlform</span>
           <select aria-labelledby={id + "-form"} value={annuity ? "annuity" : "plan"} onChange={event => update("form", event.target.value === "annuity" ? "annuity" : "plan")}>
             <option value="plan">Fondsgebundener Auszahlplan</option>
             {product.annuity.status === "public" && <option value="annuity">Lebenslange Leibrente</option>}
           </select>
-          <small>{ruv ? "Der Fondsplan hat ein festgelegtes Ende. Die Leibrente läuft lebenslang."
-            : "Externe Verrentung nur bei erfüllten Wechselvoraussetzungen und passendem Angebot."}</small>
+          <small>Der Fondsplan hat ein festgelegtes Ende. Die Leibrente läuft lebenslang.</small>
         </label>}
         <label><span id={id + "-source"}>Kapitalquelle</span><select aria-labelledby={id + "-source"} value={source} onChange={event => update("source", event.target.value as PayoutSource)}>
           {payoutSources.filter(([value]) => optionVisible(value)).map(([value, name]) => <option value={value} key={value}>{name}</option>)}
@@ -498,7 +527,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
           <label>Auszahlende mit Lebensalter<input inputMode="numeric" value={ageDraft} readOnly={product?.id === "basis"}
             aria-invalid={Boolean(durationIssue)} onChange={event => product ? update("productEndAge", event.target.value)
               : change({ ...settings, endAgeEdited: true, endAge: event.target.value })} />
-            {product && <small>{product.id === "basis" ? "Tariflich fest bis 85. Die neutrale Laufzeit bleibt erhalten."
+            {product && <small>{product.id === "basis" ? "Modellende mit 85 gemäß Herstellerankündigung."
               : ruv ? "Ganze Jahre, Ende mit 85 bis 95. Vorschlag des Anbieters: 85."
                 : "Ab 85. Das gewählte Ende ist ein Modellwert, die Tarifobergrenze ist offen."}</small>}
           </label>
@@ -507,11 +536,25 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             aria-invalid={parsed.status === "O" && parsed.path === "totalReturn"} onChange={event => update("rate", event.target.value)} />
             <small id={id + "-costs"}>Nach Produkt- und Anlagekosten, vor Steuern.</small></label>
         </>}
+        {union ? <>
+          <label><span id={id + "-funded-lump"}>Entnahme aus gefördertem Kapital in %</span>
+            <input inputMode="decimal" value={settings.fundedLump} aria-labelledby={id + "-funded-lump"} aria-describedby={id + "-funded-limit"}
+            aria-invalid={parsed.status === "O" && parsed.path === "fundedLump"} onChange={event => update("fundedLump", event.target.value)} />
+            <small id={id + "-funded-limit"}>Bis 30 % des zugeordneten geförderten Vermögens.</small></label>
+          <label><span id={id + "-unfunded-lump"}>Entnahme aus ungefördertem Kapital in %</span>
+            <input inputMode="decimal" value={settings.unfundedLump} aria-labelledby={id + "-unfunded-lump"} aria-describedby={id + "-unfunded-limit"}
+            aria-invalid={parsed.status === "O" && parsed.path === "unfundedLump"} onChange={event => update("unfundedLump", event.target.value)} />
+            <small id={id + "-unfunded-limit"}>Bis 100 % des zugeordneten ungeförderten Vermögens.</small></label>
+          <p className="avd-note">Modellannahme zur Teilentnahme. Kapital mit offener Herkunft bleibt im Plan.
+            {parsed.status === "computed" && parsed.fundedBps > 0 && parsed.unfundedBps > 0
+              && " Die kombinierte Entnahme ist eine Modellannahme. Die vertragliche Abwicklung ist offen."}</p>
+        </> : <>
         <label>Teilkapital zu Beginn in %<input inputMode="decimal" value={settings.lump}
           aria-invalid={parsed.status === "O" && parsed.path === "lump"} onChange={event => update("lump", event.target.value)} /></label>
         <input type="range" min={0} max={30} step={1} aria-label="Teilkapital einstellen"
           aria-valuetext={parsed.status === "computed" ? `${pct.format(parsed.lumpBps / 100)} %` : "Offen"}
           value={parsed.status === "computed" ? parsed.lumpBps / 100 : 0} onChange={event => update("lump", event.target.value)} />
+        </>}
       </aside>
     </div>
   </section>;

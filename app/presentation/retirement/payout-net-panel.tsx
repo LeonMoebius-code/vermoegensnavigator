@@ -52,6 +52,7 @@ export function PayoutNetPanel(props: Props) {
   const [contributions, setContributions] = useState("");
   const [holding, setHolding] = useState<"open" | "new" | "legacy">("open");
   const [taxStart, setTaxStart] = useState("");
+  const [closingProof, setClosingProof] = useState<{ reference: string; basisCents: number } | null>(null);
   const [birth, setBirth] = useState("");
   const [age, setAge] = useState("");
   const [loss, setLoss] = useState<"open" | "ignore" | "offset">("open");
@@ -83,10 +84,13 @@ export function PayoutNetPanel(props: Props) {
   const unfunded = originBasis.positions.find(position => position.kind === "unfunded")?.cents ?? 0;
   const hasDifference = unfunded > 0 && (!annuity || active.lumpCents > 0);
   const currentYear = settlement ? startYear : year;
+  const initialContribution = parseEuroCents(contributions);
+  const confirmClosing = Boolean(advisor && contract && !settlement && active.selective?.fullUnfunded
+    && closingProof && closingProof.basisCents === initialContribution);
   const { events, unsettled } = useMemo(() => {
-    const modeled = netCashEvents(active, originBasis.positions, currentYear);
+    const modeled = netCashEvents(active, originBasis.positions, currentYear, confirmClosing);
     if (assumptionBps === null || originBasis.unknown === 0) return modeled;
-    const documented = netCashEvents(active, netOrigin(active, null).positions, currentYear);
+    const documented = netCashEvents(active, netOrigin(active, null).positions, currentYear, confirmClosing);
     const documentedById = new Map(documented.events.map(event => [event.id, event]));
     return { ...modeled, events: modeled.events.map(event => ({
       ...event, documentedFundedCents: documentedById.get(event.id)?.fundedCents ?? 0,
@@ -94,12 +98,11 @@ export function PayoutNetPanel(props: Props) {
       documentedUnfundedValueCents: documentedById.get(event.id)?.unfundedValueCents ?? null,
       documentedFinal: documentedById.get(event.id)?.final,
     })) };
-  }, [active, assumptionBps, originBasis, currentYear]);
+  }, [active, assumptionBps, originBasis, currentYear, confirmClosing]);
   const ageValue = /^\d{1,3}$/.test(age) ? Number(age) : null;
   const start = taxStart.trim() || possibleStart;
   const birthBasis = birth.trim() || knownBirth;
   const birthMatches = !knownBirth || birthBasis.startsWith(knownBirth);
-  const initialContribution = parseEuroCents(contributions);
   const taxed = useMemo(() => taxPayoutEvents(events, {
     contributionCents: initialContribution,
     annuityAge: ageValue,
@@ -187,6 +190,19 @@ export function PayoutNetPanel(props: Props) {
     setTaxProofs({});
     setContribution({ scope: insuranceScope, estimates: {} });
   };
+  const changeClosing = (proof: typeof closingProof) => {
+    setClosingProof(proof);
+    setTaxProofs({});
+  };
+  const recordClosing = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    const reference = String(values.get("reference") ?? "").trim();
+    if (!advisor || !contract || settlement || !active.selective?.fullUnfunded || initialContribution === null
+      || !reference || !values.has("confirmed")) return;
+    changeClosing({ reference, basisCents: initialContribution });
+    event.currentTarget.reset();
+  };
   const recordSettlement = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
@@ -198,6 +214,7 @@ export function PayoutNetPanel(props: Props) {
     setSettlementProofIssue(!valid);
     if (!valid) return;
     setSettlementProofUntil(expires);
+    setClosingProof(null);
     setSettle(false);
     clearEventEvidence();
     event.currentTarget.reset();
@@ -213,6 +230,7 @@ export function PayoutNetPanel(props: Props) {
         </div>
         {canSettle && !documentedSettlement && <label className="retirement-checkbox"><input type="checkbox" checked={settle} onChange={event => {
           setSettle(event.target.checked);
+          setClosingProof(null);
           clearEventEvidence();
         }} /> Qualifizierte Kleinbetragsabfindung als Szenario ansetzen</label>}
         {settlement && <p className="avd-note">{documentedSettlement ? "Belegte" : "Hypothetische"} Abfindung des gesamten Startkapitals zum Auszahlbeginn. Die Nettorechnung enthält ausschließlich diese Einmalzahlung.</p>}
@@ -243,11 +261,23 @@ export function PayoutNetPanel(props: Props) {
       </details>}
       {positiveInitial && <div className="avd-payout-proof">
         {unknown > 0 && <label>Steuerliche Herkunft des offenen Anteils<select value={origin}
-          onChange={event => setOrigin(event.target.value as typeof origin)}>
+          onChange={event => {
+            setOrigin(event.target.value as typeof origin);
+            if (cashflow.selective) {
+              setClosingProof(null);
+              clearEventEvidence();
+            }
+          }}>
           <option value="open">Offen lassen</option><option value="funded">Als vollständig gefördert annehmen</option>
           <option value="mix">Geförderten und ungeförderten Anteil schätzen</option>
         </select><small>{money(unknown)} des Startkapitals mit offener Herkunft.</small></label>}
-        {origin === "mix" && unknown > 0 && <ReturnField label="Ungeförderter Anteil am offenen Kapital in %" value={share} change={setShare} />}
+        {origin === "mix" && unknown > 0 && <ReturnField label="Ungeförderter Anteil am offenen Kapital in %" value={share} change={value => {
+          setShare(value);
+          if (cashflow.selective) {
+            setClosingProof(null);
+            clearEventEvidence();
+          }
+        }} />}
         {mode === "quick" ? <label>Effektive Zusatzsteuer in %<input inputMode="decimal" value={quickRate} onChange={event => setQuickRate(event.target.value)} />
           <small>Soli und Kirchensteuer im Satz berücksichtigen. Keine Fünftelberechnung.</small>
           {!quickRate && <button type="button" className="avd-savings-link" onClick={() => setQuickRate("25")}>Mit beispielhaften 25 % rechnen</button>}
@@ -311,9 +341,13 @@ export function PayoutNetPanel(props: Props) {
       </div>
       {hasDifference && <details className="avd-payout-details">
         <summary>Steuerliche Beitragsgrundlage für ungeförderte Zahlungen</summary>
-        <p>Tragen Sie die unverbrauchten Beiträge zum ungeförderten Bestand vor der ersten Auszahlung ein. Bei der Belegprüfung zählen die Beiträge zum bereits zugeordneten ungeförderten Bestand. Zeitwert und Teilzahlungen folgen der proportionalen Modellzuordnung. Bei Übertragungen oder Nachförderung verwenden Sie die Leistungsmitteilung.</p>
+        <p>Tragen Sie die unverbrauchten Beiträge zum ungeförderten Bestand vor der ersten Auszahlung ein. Bei der Belegprüfung zählen die Beiträge zum bereits zugeordneten ungeförderten Bestand. {active.selective && !settlement ? "Die Teilentnahme folgt den zugeordneten Kapitalanteilen."
+          : "Zeitwert und Teilzahlungen folgen der proportionalen Modellzuordnung."} Bei Übertragungen oder Nachförderung verwenden Sie die Leistungsmitteilung.</p>
         <div className="avd-payout-proof">
-          <ReturnField label="Unverbrauchte ungeförderte Beiträge in Euro" value={contributions} change={setContributions} />
+          <ReturnField label="Unverbrauchte ungeförderte Beiträge in Euro" value={contributions} change={value => {
+            setContributions(value);
+            if (closingProof) changeClosing(null);
+          }} />
           <label>Grundlage für die 12-Jahres- und Altersprüfung<select value={holding} onChange={event => setHolding(event.target.value as typeof holding)}>
             <option value="open">Offen / Sonderfall</option><option value="new">Neuer Vertrag mit bekanntem steuerlichem Beginn</option>
             <option value="legacy">Steuerlicher Beginn im Alt-/Transferfall geklärt</option>
@@ -325,6 +359,18 @@ export function PayoutNetPanel(props: Props) {
               <input value={birth} placeholder={knownBirth || undefined} aria-invalid={!birthMatches} onChange={event => setBirth(event.target.value)} /></label>
           </>}
         </div>
+        {active.selective?.fullUnfunded && !settlement && <>
+          <p>{confirmClosing ? "Für die vollständige Entnahme liegt ein Beleg zur steuerlichen Endabrechnung vor." : "Die Steuer auf die vollständige Entnahme des ungeförderten Anteils bleibt bis zur Klärung der steuerlichen Endabrechnung offen."}</p>
+          {advisor && contract && (confirmClosing ? <p>Endabrechnung laut Beleg {closingProof?.reference}.{" "}
+            <button type="button" className="avd-savings-link" onClick={() => changeClosing(null)}>Beleg zur Endabrechnung entfernen</button></p>
+            : <form className="avd-payout-proof" onSubmit={recordClosing}>
+              <label>Beleg zur steuerlichen Endabrechnung für Vertrag {contract}<input name="reference" maxLength={140} required /></label>
+              <label className="retirement-checkbox"><input name="confirmed" type="checkbox" required />
+                Der Beleg bestätigt, dass die Entnahme im {monthLabel(active.start)} den ungeförderten Teilbestand von {money(known.unfundedCents)} steuerlich abschließt und die erfassten Restbeiträge zutreffen.
+              </label>
+              <button type="submit" className="secondary" disabled={initialContribution === null}>Endabrechnung belegen</button>
+            </form>)}
+        </>}
         <p className="avd-note">Centgenauer Modellverbrauch nach BMF-Systematik. Bei Monatsdaten bleibt die Halbierung im Grenzmonat offen, wenn der maßgebliche Tag unklar ist.</p>
       </details>}
       {insuranceStatus === "voluntary" && <details className="avd-payout-details">
