@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { jsonHash } from "../../domain/case/recovery-hash";
 import { checkSmallPension, remainingGuaranteeMonths, smallPensionThreshold, transferHybridPools,
   type GuaranteeYears, type HybridPools, type SeparatePayoutCost, type SmallPensionContract, type SmallPensionRate } from "../../domain/retirement/product-payout";
 import { parseEuroCents } from "./direct-grant-adapter";
@@ -165,10 +166,14 @@ function relatedPensionRate(draft: RelatedPensionDraft): SmallPensionRate | null
   return smallPensionMonthlyRate(draft.monthly, draft.basis === "exact");
 }
 
-function SmallPensionComparison({ current, threshold, newRegime, hasDate, form, capitalConfirmed, conditionsMet }: {
+export type SettlementEligibility = { scope: string; identity: string; eligible: boolean };
+
+function SmallPensionComparison({ current, threshold, newRegime, hasDate, form, capitalConfirmed, conditionsMet,
+  comparisonScope, onSettlement }: {
   current: Omit<SmallPensionContract, "contractId"> & { contractId: string | null };
   threshold: ReturnType<typeof smallPensionThreshold>; newRegime: boolean; hasDate: boolean;
   form: PaymentForm; capitalConfirmed: boolean; conditionsMet: boolean;
+  comparisonScope: string; onSettlement: (value: SettlementEligibility) => void;
 }) {
   const id = useId();
   const nextRow = useRef(2);
@@ -181,6 +186,10 @@ function SmallPensionComparison({ current, threshold, newRegime, hasDate, form, 
   })) : [];
   const result = current.contractId && coverage !== "open" ? checkSmallPension(
     { ...current, contractId: current.contractId }, related, true, newRegime, threshold?.cents ?? null) : null;
+  const eligible = Boolean(hasDate && newRegime && conditionsMet && result?.coverageKnown
+    && (result.comparison === "equal" || result.comparison === "below"));
+  const identity = jsonHash([comparisonScope, threshold?.cents, current.rate, coverage, related]);
+  useLayoutEffect(() => onSettlement({ scope: comparisonScope, identity, eligible }), [comparisonScope, identity, eligible, onSettlement]);
   const rounded = [current, ...related].some(({ rate }) => rate && "monthlyCents" in rate && rate.roundingCents !== undefined);
   return <>
     {newRegime && hasDate && <div className="avd-payout-proof">
@@ -243,9 +252,9 @@ function SmallPensionComparison({ current, threshold, newRegime, hasDate, form, 
 }
 
 export function SmallPensionDetails({ product, personId, contractId, payout, capital, months, annuityRate, form, newRegime,
-  capitalConfirmed, conditionsMet, comparisonScope }: {
+  capitalConfirmed, conditionsMet, comparisonScope, onSettlement }: {
   product: Product; personId: string; contractId: string | null; payout: string; capital: number | null; comparisonScope: string;
-  months: number | null; annuityRate: SmallPensionRate | null; form: PaymentForm; newRegime: boolean; capitalConfirmed: boolean; conditionsMet: boolean;
+  months: number | null; annuityRate: SmallPensionRate | null; form: PaymentForm; newRegime: boolean; capitalConfirmed: boolean; conditionsMet: boolean; onSettlement: (value: SettlementEligibility) => void;
 }) {
   const [assumption, setAssumption] = useState("");
   const assumedCents = assumption.trim() ? parseEuroCents(assumption) : null;
@@ -263,7 +272,7 @@ export function SmallPensionDetails({ product, personId, contractId, payout, cap
     </div>}
     <SmallPensionComparison key={comparisonScope} current={{ contractId, personId, provider: product.provider, funded: true, rate }}
       threshold={threshold} newRegime={newRegime} hasDate={Boolean(payout)} form={form} capitalConfirmed={capitalConfirmed}
-      conditionsMet={conditionsMet} />
+      conditionsMet={conditionsMet} comparisonScope={comparisonScope} onSettlement={onSettlement} />
     {newRegime && <p>Teilt der Anbieter eine Kleinbetragsrentenabfindung mit, kann der Vertragspartner innerhalb von vier Wochen nach der Mitteilung den Auszahlbeginn auf den 1. Januar des Folgejahres verschieben (§ 1 Abs. 1 Satz 1 Nr. 4 AltZertG).</p>}
   </details>;
 }

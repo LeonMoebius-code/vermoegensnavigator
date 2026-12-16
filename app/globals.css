@@ -8940,3 +8940,29 @@ body[data-print-mode="customer"] .internal-only {
 .avd-payout-fund-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .avd-workspace .avd-payout-dynamic .avd-chart svg { height: clamp(150px, 19vh, 185px); }
 .avd-workspace .avd-payout-dynamic .avd-chart svg.avd-chart-compact { height: 128px; }
+
+.avd-net {
+  margin-block: 12px;
+  padding: clamp(10px, 1.6vw, 16px);
+  border: 1px solid var(--avd-edge);
+  border-radius: 9px;
+  background: #fff;
+}
+.avd-net > summary { width: fit-content; color: var(--navy); font-size: .96rem; }
+.avd-net-body { display: grid; gap: 10px; margin-top: 12px; }
+.avd-net-body > :is(p, .avd-payout-proof) { margin: 0; }
+.avd-net-top, .avd-net-year {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px;
+}
+.avd-net label:not(.retirement-checkbox) { display: grid; gap: 4px; min-width: 0; }
+.avd-net label small { color: var(--avd-subtle); }
+.avd-net label :is(input:not([type="checkbox"]), select) {
+  min-width: 0; width: 100%; min-height: 34px;
+  padding: 4px 8px; border: 1px solid #aebfd0; border-radius: 5px;
+  background: #fff; color: var(--navy);
+}
+.avd-net label button { justify-self: start; text-align: left; }
+.avd-net-year input { max-width: 12rem; }
+.avd-net-result p { margin: 9px 0 0; }
+.avd-net-result .avd-payout-hero strong { font-size: clamp(1.7rem, 3.2vw, 2.65rem); }
+.avd-net .avd-payout-proof label:not(.retirement-checkbox) { align-content: start; }
