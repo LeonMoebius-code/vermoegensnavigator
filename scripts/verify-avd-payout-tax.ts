@@ -176,10 +176,28 @@ test("A53-13/14: remaining ceiling, minimum contribution and voluntary one-offs"
   assert.equal(voluntaryContribution(100000, { ...voluntary, existingCents: 581250 }), 0);
   assert.equal(voluntaryContribution(80000, { ...voluntary, existingCents: 50000 }), 2000);
   assert.equal(voluntaryContribution(100000, { ...voluntary, careBps: null }), null);
+  assert.equal(voluntaryContribution(-100000, voluntary), null);
   const special = taxPayoutEvents([event(100000, { kind: "lump" })], ordinaryBasis);
   assert.equal(netPayoutYear(special, { tax: assumedTax, insurance: voluntary, loss: "open" }).rows[0].contribution, null);
   assert.equal(netPayoutYear(special, { tax: assumedTax, insurance: voluntary, loss: "open",
     specialContributions: { [special[0].id]: 5500 } }).rows[0].netCents, 69500);
+});
+
+test("HU02: voluntary contributions and income tax each use their own basis", () => {
+  const insurance = { kind: "voluntary", ceilingCents: 581250, minimumCents: 120000, existingCents: 570000,
+    relevantBps: 10000, healthBps: 1750, careBps: 250 } as const;
+  const payments = [event(100000, { fundedCents: 70000 }),
+    event(8000000, { kind: "lump", fundedCents: 3000000, unfundedCents: 5000000, contributionClosingOpen: true })];
+  const openTax = taxPayoutEvents(payments, ordinaryBasis);
+  const options = { tax: assumedTax, insurance, loss: "open" } as const;
+  const open = netPayoutYear(openTax, { ...options, specialContributions: { [payments[1].id]: 5500 } });
+  assert.deepEqual(open.rows.map(row => [row.additionalTax, row.contribution, row.netCents]),
+    [[null, 2250, null], [null, 5500, null]]);
+
+  const taxed = taxPayoutEvents([event(100000), event(100000, { kind: "lump" })], ordinaryBasis);
+  const openInsurance = netPayoutYear(taxed, { ...options, insurance: { ...insurance, relevantBps: null } });
+  assert.deepEqual(openInsurance.rows.map(row => [row.additionalTax, row.contribution, row.netCents]),
+    [[25000, null, null], [25000, null, null]]);
 });
 
 test("A53-X05: §9a bound per person, explicit deductions, surcharges and unmodeled contexts", () => {

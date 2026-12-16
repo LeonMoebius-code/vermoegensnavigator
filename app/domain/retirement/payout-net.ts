@@ -149,7 +149,7 @@ export type Insurance =
 
 export function voluntaryContribution(grossCents: number, basis: Extract<Insurance, { kind: "voluntary" }>) {
   const { existingCents, minimumCents, ceilingCents, relevantBps, healthBps, careBps } = basis;
-  if (!isAmount(existingCents) || !isAmount(minimumCents) || !isAmount(ceilingCents) || ceilingCents === 0
+  if (!isAmount(grossCents) || !isAmount(existingCents) || !isAmount(minimumCents) || !isAmount(ceilingCents) || ceilingCents === 0
     || minimumCents > ceilingCents || !isBps(relevantBps) || !isBps(healthBps) || !isBps(careBps)
     || healthBps + careBps > 10000) return null;
   const eligible = centsShare(grossCents, relevantBps, 10000);

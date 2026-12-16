@@ -127,7 +127,9 @@ export function PayoutNetPanel(props: Props) {
   } : { kind: insuranceStatus === "kvdr" && !eligible ? "open" : insuranceStatus };
   // Keep only the current contribution context so returning to an earlier
   // status or assessment cannot revive a previous proof or estimate.
-  const insuranceScope = JSON.stringify([evidenceKey, advisor, contract, insuranceDraft.reference, insurance]);
+  // Tax attribution can change without changing the assessed payments.
+  const insuranceScope = JSON.stringify([evidenceKey, advisor, contract, insuranceDraft.reference, insurance,
+    rows.map(({ id, grossCents }) => [id, grossCents])]);
   const [savedContribution, setContribution] = useState<ContributionEvidence>(() => ({ scope: insuranceScope, estimates: {} }));
   const contribution = savedContribution.scope === insuranceScope ? savedContribution : { scope: insuranceScope, estimates: {} };
   if (contribution !== savedContribution) setContribution(contribution);
@@ -265,7 +267,7 @@ export function PayoutNetPanel(props: Props) {
             setOrigin(event.target.value as typeof origin);
             if (cashflow.selective) {
               setClosingProof(null);
-              clearEventEvidence();
+              setTaxProofs({});
             }
           }}>
           <option value="open">Offen lassen</option><option value="funded">Als vollständig gefördert annehmen</option>
@@ -275,7 +277,7 @@ export function PayoutNetPanel(props: Props) {
           setShare(value);
           if (cashflow.selective) {
             setClosingProof(null);
-            clearEventEvidence();
+            setTaxProofs({});
           }
         }} />}
         {mode === "quick" ? <label>Effektive Zusatzsteuer in %<input inputMode="decimal" value={quickRate} onChange={event => setQuickRate(event.target.value)} />
