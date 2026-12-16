@@ -91,6 +91,8 @@ export function PayoutNetPanel(props: Props) {
     return { ...modeled, events: modeled.events.map(event => ({
       ...event, documentedFundedCents: documentedById.get(event.id)?.fundedCents ?? 0,
       documentedUnfundedCents: documentedById.get(event.id)?.unfundedCents ?? 0,
+      documentedUnfundedValueCents: documentedById.get(event.id)?.unfundedValueCents ?? null,
+      documentedFinal: documentedById.get(event.id)?.final,
     })) };
   }, [active, assumptionBps, originBasis, currentYear]);
   const ageValue = /^\d{1,3}$/.test(age) ? Number(age) : null;
@@ -142,7 +144,8 @@ export function PayoutNetPanel(props: Props) {
   }
   const net = netPayoutYear(rows, { tax, insurance, loss, specialContributions: specialAmounts,
     taxableProof: taxProof?.taxable, annualTaxableProof: taxProof?.annualTaxable });
-  const lossExists = rows.some(row => (row.differenceCents ?? 0) < 0);
+  const lossExists = rows.some(row => (row.differenceCents ?? 0) < 0
+    || taxProof && row.proofBasis?.loss != null);
   const annualOnly = taxProof?.annualTaxable !== undefined;
   const lastPlanYear = cashflow.plan?.rows.at(-1)?.month.slice(0, 4);
   const closingOpen = unsettled && initialContribution !== null && initialContribution > 0
@@ -308,7 +311,7 @@ export function PayoutNetPanel(props: Props) {
       </div>
       {hasDifference && <details className="avd-payout-details">
         <summary>Steuerliche Beitragsgrundlage für ungeförderte Zahlungen</summary>
-        <p>Tragen Sie die unverbrauchten Beiträge zum ungeförderten Bestand vor der ersten Auszahlung ein. Zeitwert und Teilzahlungen folgen der proportionalen Modellzuordnung. Bei Übertragungen oder Nachförderung verwenden Sie die Leistungsmitteilung.</p>
+        <p>Tragen Sie die unverbrauchten Beiträge zum ungeförderten Bestand vor der ersten Auszahlung ein. Bei der Belegprüfung zählen die Beiträge zum bereits zugeordneten ungeförderten Bestand. Zeitwert und Teilzahlungen folgen der proportionalen Modellzuordnung. Bei Übertragungen oder Nachförderung verwenden Sie die Leistungsmitteilung.</p>
         <div className="avd-payout-proof">
           <ReturnField label="Unverbrauchte ungeförderte Beiträge in Euro" value={contributions} change={setContributions} />
           <label>Grundlage für die 12-Jahres- und Altersprüfung<select value={holding} onChange={event => setHolding(event.target.value as typeof holding)}>

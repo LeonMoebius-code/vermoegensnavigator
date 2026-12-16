@@ -13,21 +13,27 @@ export type PayoutEvent = {
   unfundedCents: number;
   documentedUnfundedCents?: number;
   unfundedValueCents: number | null;
+  documentedUnfundedValueCents?: number | null;
   method: "difference" | "annuity";
   final: boolean;
+  documentedFinal?: boolean;
 };
 
-export type TaxableEvent = PayoutEvent & {
+type TaxableParts = PayoutEvent & {
   unknownCents: number;
   usedCents: number | null;
   differenceCents: number | null;
   remainingCents: number | null;
   taxableCents: number | null;
+  unfundedTaxableCents: number | null;
+  differenceBps: number | null;
 };
 
-export function taxPayoutEvents(events: readonly PayoutEvent[], basis: {
+type TaxBasis = {
   contributionCents: number | null; holding: HoldingPeriod | null; annuityAge: number | null;
-}) {
+};
+
+function taxParts(events: readonly PayoutEvent[], basis: TaxBasis): TaxableParts[] {
   let remainingCents = basis.contributionCents;
   const annuityBps = annuityTaxBps(basis.annuityAge);
   const cumulativeBasis = new Map<string, number>();
@@ -39,16 +45,16 @@ export function taxPayoutEvents(events: readonly PayoutEvent[], basis: {
     cumulativeBasis.set(key, updated);
     return centsShare(updated, bps, 10000) - centsShare(previous, bps, 10000);
   };
-  return events.map((event): TaxableEvent => {
+  return events.map(event => {
     const { fundedCents, unfundedCents, grossCents } = event;
-    const valid = isAmount(fundedCents) && isAmount(unfundedCents) && fundedCents + unfundedCents <= grossCents;
+    const valid = isAmount(grossCents) && isAmount(fundedCents) && isAmount(unfundedCents)
+      && fundedCents + unfundedCents <= grossCents;
     const unknownCents = valid ? grossCents - fundedCents - unfundedCents : grossCents;
-    let usedCents = null, differenceCents = null, taxableCents = null;
-    if (valid && event.method === "difference" && unknownCents > 0) remainingCents = null;
-    if (valid && unfundedCents === 0 && unknownCents === 0) taxableCents = fundedCents;
-    if (valid && unfundedCents > 0 && event.method === "annuity" && annuityBps !== null && unknownCents === 0) {
-      const portion = taxableShare(event, unfundedCents, annuityBps);
-      if (portion !== null) taxableCents = fundedCents + portion;
+    let usedCents = null, differenceCents = null;
+    let unfundedTaxableCents = valid && unfundedCents === 0 ? 0 : null;
+    const differenceBps = event.method === "difference" ? differenceTaxBps(event.month, basis.holding) : null;
+    if (valid && unfundedCents > 0 && event.method === "annuity" && annuityBps !== null) {
+      unfundedTaxableCents = taxableShare(event, unfundedCents, annuityBps);
     }
     if (valid && unfundedCents > 0 && event.method === "difference" && remainingCents !== null) {
       const steps = consumePayoutContributions(unfundedCents, event.unfundedValueCents, remainingCents, event.final);
@@ -56,15 +62,76 @@ export function taxPayoutEvents(events: readonly PayoutEvent[], basis: {
       if (steps) {
         usedCents = steps.usedCents;
         differenceCents = steps.differenceCents;
-        const bps = differenceTaxBps(event.month, basis.holding);
-        if (differenceCents === 0 || bps !== null) {
-          const portion = taxableShare(event, differenceCents, bps ?? 0);
-          if (portion !== null) taxableCents = fundedCents + portion;
+        if (differenceCents === 0 || differenceBps !== null) {
+          unfundedTaxableCents = taxableShare(event, differenceCents, differenceBps ?? 0);
         }
       }
     }
-    return { ...event, unknownCents, usedCents, differenceCents, remainingCents, taxableCents };
+    const taxableCents = valid && unknownCents === 0 && unfundedTaxableCents !== null
+      ? fundedCents + unfundedTaxableCents : null;
+    return { ...event, unknownCents, usedCents, differenceCents, remainingCents,
+      taxableCents, unfundedTaxableCents, differenceBps };
   });
+}
+
+type TaxRange = { minimum: number; maximum: number };
+type TaxProofBasis = {
+  ordinary: TaxRange;
+  loss: TaxRange | null;
+  lossUnclearBelow: number | null;
+};
+export type TaxableEvent = TaxableParts & { proofBasis: TaxProofBasis | null };
+
+function shareBound(cents: number, bps: number, upper: boolean) {
+  const product = BigInt(cents) * BigInt(bps);
+  return Number((product + (upper ? 9999n : 0n)) / 10000n);
+}
+
+function proofBasis(event: TaxableParts): TaxProofBasis | null {
+  const { grossCents, fundedCents, unfundedCents, unknownCents, unfundedTaxableCents, differenceCents, differenceBps } = event;
+  if (!isAmount(grossCents) || !isAmount(fundedCents) || !isAmount(unfundedCents)
+    || fundedCents + unfundedCents > grossCents) return null;
+
+  let minimum = fundedCents;
+  let maximum = fundedCents + unknownCents;
+  let loss = null;
+  if (differenceCents !== null && differenceCents < 0) {
+    loss = unfundedTaxableCents === null
+      ? { minimum: differenceCents, maximum: Math.ceil(differenceCents / 2) }
+      : { minimum: unfundedTaxableCents, maximum: unfundedTaxableCents };
+  } else if (unfundedTaxableCents !== null) {
+    minimum += unfundedTaxableCents;
+    maximum += unfundedTaxableCents;
+  } else if (differenceCents !== null) {
+    minimum += Math.floor(differenceCents / 2);
+    maximum += differenceCents;
+  } else if (event.method === "annuity") {
+    minimum += shareBound(unfundedCents, annuityTaxBps(120) ?? 0, false);
+    maximum += shareBound(unfundedCents, annuityTaxBps(0) ?? 10000, true);
+  } else {
+    maximum += differenceBps === 5000 ? Math.ceil(unfundedCents / 2) : unfundedCents;
+  }
+  // Only an unresolved final difference can hide a loss. With a separate
+  // unknown origin, even a positive total can conceal one within that share.
+  const unclearClosing = event.method === "difference" && event.final;
+  const lossUnclearBelow = !unclearClosing ? null
+    : unknownCents > 0 ? maximum
+    : differenceCents === null && unfundedCents > 0 ? fundedCents : null;
+  return { ordinary: { minimum, maximum }, loss, lossUnclearBelow };
+}
+
+export function taxPayoutEvents(events: readonly PayoutEvent[], basis: TaxBasis): TaxableEvent[] {
+  const modeled = taxParts(events, basis);
+  const hasAssumptions = events.some(event => event.documentedFundedCents !== undefined || event.documentedUnfundedCents !== undefined);
+  const documented = hasAssumptions ? taxParts(events.map(event => ({
+    ...event,
+    fundedCents: event.documentedFundedCents ?? event.fundedCents,
+    unfundedCents: event.documentedUnfundedCents ?? event.unfundedCents,
+    unfundedValueCents: event.documentedUnfundedValueCents === undefined
+      ? event.unfundedValueCents : event.documentedUnfundedValueCents,
+    final: event.documentedFinal ?? event.final,
+  })), basis) : modeled;
+  return modeled.map((event, index) => ({ ...event, proofBasis: proofBasis(documented[index]) }));
 }
 
 export type TaxMethod =
@@ -143,50 +210,65 @@ function containsLoss(event: TaxableEvent) {
 
 function modeledTaxable(event: TaxableEvent, loss: NetOptions["loss"]) {
   if (!containsLoss(event)) return event.taxableCents;
-  if (loss === "ignore") return event.fundedCents;
+  if (loss === "ignore") return event.unknownCents === 0 ? event.fundedCents : null;
   return loss === "offset" ? event.taxableCents : null;
 }
 
+function addRanges(ranges: readonly TaxRange[]): TaxRange {
+  return { minimum: sum(ranges, range => range.minimum), maximum: sum(ranges, range => range.maximum) };
+}
+
 function reconcileTaxProof(events: readonly TaxableEvent[], proof: number, loss: NetOptions["loss"]) {
-  const funded = events.map(event => event.documentedFundedCents ?? event.fundedCents);
-  const minimum = sum(funded, value => value);
-  const gross = sum(events, event => event.grossCents);
-  if (!events.length || !isCents(proof) || !isAmount(minimum) || !isAmount(gross) || proof > gross) {
-    return { amounts: null, conflict: true };
+  const bases = events.map(event => event.proofBasis);
+  if (!bases.length || !bases.every(base => base !== null) || !isCents(proof)
+    || !isAmount(sum(events, event => event.grossCents))) {
+    return { resolved: null, conflict: true };
+  }
+  const ordinary = bases.map(base => base.ordinary);
+  const lossRanges = bases.flatMap(base => base.loss === null ? [] : [base.loss]);
+  const taxable = addRanges(ordinary);
+  const losses = addRanges(lossRanges);
+  const minimum = taxable.minimum + losses.minimum;
+  const maximum = taxable.maximum + losses.maximum;
+  if (!isCents(losses.minimum) || !isCents(minimum) || !isCents(maximum) || proof > maximum) {
+    return { resolved: null, conflict: true };
   }
 
-  if (events.some(containsLoss)) {
-    // Keep an identified loss attached to its payment. A total can confirm the
-    // model, but cannot supply a missing allocation or decide loss treatment.
-    const raw = events.map(event => event.taxableCents);
-    if (raw.every(value => value !== null)) {
-      if (sum(raw, value => value) !== proof) return { amounts: null, conflict: true };
-    } else {
-      const beforeLoss = events.map(event => modeledTaxable(event, "ignore"));
-      if (!beforeLoss.every(value => value !== null)) return { amounts: null, conflict: false };
-      const lower = sum(events, event => event.taxableCents
-        ?? event.fundedCents + (event.differenceCents ?? 0));
-      const upper = sum(beforeLoss, value => value);
-      if (proof < lower || proof > upper) return { amounts: null, conflict: true };
-      if (loss !== "ignore") return { amounts: null, conflict: false };
-      return { amounts: beforeLoss, conflict: false };
-    }
-    return { amounts: events.map(event => modeledTaxable(event, loss)), conflict: false };
+  const unclearLoss = bases.some(base => base.lossUnclearBelow !== null);
+  const lossThreshold = bases.length === 1 && bases[0].lossUnclearBelow !== null
+    ? bases[0].lossUnclearBelow + losses.maximum : maximum;
+  if (unclearLoss && proof < lossThreshold) return { resolved: null, conflict: false };
+  if (proof < minimum) return { resolved: null, conflict: true };
+  if (lossRanges.length && loss === "open") return { resolved: null, conflict: false };
+  if (loss === "ignore") {
+    const lower = Math.max(taxable.minimum, proof - losses.maximum);
+    const upper = Math.min(taxable.maximum, proof - losses.minimum);
+    // A total with an unquantified loss only supports the loss-free result
+    // when the remaining taxable amount is independently determined.
+    return { resolved: lower === upper ? { total: lower, ranges: ordinary } : null, conflict: false };
   }
 
-  const unresolvedLoss = events.some((event, index) => event.method === "difference" && event.final
-    && event.differenceCents === null && funded[index] < event.grossCents);
-  const possibleFunded = events.length === 1
-    ? gross - (events[0].documentedUnfundedCents ?? events[0].unfundedCents) : gross;
-  if (proof < minimum || unresolvedLoss && proof < possibleFunded) {
-    return { amounts: null, conflict: !unresolvedLoss };
-  }
+  if (losses.minimum !== losses.maximum) return { resolved: null, conflict: false };
+  const ranges = bases.map(({ ordinary, loss }) => ({
+    minimum: ordinary.minimum + (loss?.minimum ?? 0),
+    maximum: ordinary.maximum + (loss?.maximum ?? 0),
+  }));
+  return { resolved: { total: proof, ranges }, conflict: false };
+}
 
-  // Only allocate the unverified remainder. A documented funded amount is
-  // taxable in full, even where an assumption about the open share differs.
-  const capacity = events.map((event, index) => event.grossCents - funded[index]);
-  const amounts = allocateCharge(proof - minimum, capacity).map((value, index) => value + funded[index]);
-  return { amounts, conflict: false };
+function annualProofCharge(events: readonly TaxableEvent[], total: number, ranges: readonly TaxRange[], tax: TaxMethod) {
+  if (tax.kind === "quick") return annualCharge(total, 0, tax);
+  // The yearly total is independent of payment allocation. The one-fifth
+  // rule additionally needs an unambiguous separately qualified amount.
+  const ordinary: TaxRange[] = [], extraordinary: TaxRange[] = [];
+  for (const [index, event] of events.entries()) {
+    (event.kind === "settlement" ? extraordinary : ordinary).push(ranges[index]);
+  }
+  const normal = addRanges(ordinary);
+  const qualified = addRanges(extraordinary);
+  const lower = Math.max(0, qualified.minimum, total - normal.maximum);
+  const upper = Math.max(0, Math.min(qualified.maximum, total - normal.minimum));
+  return lower === upper ? annualCharge(total, lower, tax) : null;
 }
 
 export function netPayoutYear(events: readonly TaxableEvent[], options: NetOptions) {
@@ -199,13 +281,23 @@ export function netPayoutYear(events: readonly TaxableEvent[], options: NetOptio
   const ordered = [...regular, ...oneOff];
   const annualOnly = annualTaxableProof !== undefined;
   let proofConflict = false;
+  const reconcile = (group: readonly TaxableEvent[], proof: number) => {
+    const result = reconcileTaxProof(group, proof, loss);
+    proofConflict ||= result.conflict;
+    return result.resolved;
+  };
   const inputs = (group: readonly TaxableEvent[], proof: number | undefined) => {
     if (proof === undefined) return group.map(event => modeledTaxable(event, loss));
-    const resolved = reconcileTaxProof(group, proof, loss);
-    proofConflict ||= resolved.conflict;
-    return resolved.amounts ?? group.map(() => null);
+    const resolved = reconcile(group, proof);
+    if (!resolved) return group.map(() => null);
+    // For a running-payment total, apportion only the unresolved remainder.
+    // Events and components with a fixed basis have no allocation capacity.
+    const { total, ranges } = resolved;
+    const minimum = sum(ranges, range => range.minimum);
+    return allocateCharge(total - minimum, ranges.map(range => range.maximum - range.minimum))
+      .map((amount, index) => amount + ranges[index].minimum);
   };
-  const annualInputs = annualOnly ? inputs(ordered, annualTaxableProof) : [];
+  const annualProof = annualOnly ? reconcile(ordered, annualTaxableProof) : null;
   const taxInputs = annualOnly ? ordered.map(() => null) : [
     ...(taxableProof?.regular === undefined
       ? regular.flatMap(event => inputs([event], taxableProof?.[event.id]))
@@ -254,12 +346,9 @@ export function netPayoutYear(events: readonly TaxableEvent[], options: NetOptio
     return { ...event, additionalTax, surcharge, contribution, afterIncomeTax,
       netCents: afterIncomeTax === null || surcharge === null || contribution === null ? null : afterIncomeTax - surcharge - contribution };
   });
-  const applicableInputs = annualOnly ? annualInputs : taxInputs;
-  const taxableCents = applicableInputs.every(value => value !== null)
-    ? sum(applicableInputs, value => value) : null;
-  const annual = annualOnly && taxableCents !== null
-    ? charge(taxableCents, ordered.reduce((total, event, index) => event.kind === "settlement"
-      ? total + Math.max(0, annualInputs[index] ?? 0) : total, 0)) : null;
+  const taxableCents = annualOnly ? annualProof?.total ?? null
+    : taxInputs.every(value => value !== null) ? sum(taxInputs, value => value) : null;
+  const annual = annualProof ? annualProofCharge(ordered, annualProof.total, annualProof.ranges, tax) : null;
   const annualSurcharge = annualOnly
     ? isAmount(individualSurcharge) ? individualSurcharge : tax.kind === "tariff" && individualSurcharge === null ? null : annual?.surchargeCents ?? null
     : null;

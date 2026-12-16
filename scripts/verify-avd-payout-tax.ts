@@ -264,3 +264,109 @@ test("A53 HOLD-01: annual and running totals preserve documented portions and fi
     unfundedValueCents: 30000, final: true })], ordinaryBasis);
   assert.equal(netPayoutYear(missing, { ...options, annualTaxableProof: 180000 }).annual, null);
 });
+
+test("A53 HOLD-01 follow-up A: the funded and unfunded annuity amounts jointly fix both proof limits", () => {
+  const rent = event(100000, { method: "annuity", fundedCents: 70000, unfundedCents: 30000 });
+  const rows = taxPayoutEvents([rent], { ...ordinaryBasis, annuityAge: 67 });
+  const options = { tax: assumedTax, insurance: { kind: "private" }, loss: "open" } as const;
+  assert.equal(netPayoutYear(rows, options).rows[0].netCents, 81225);
+  for (const proof of [
+    (value: number) => ({ taxableProof: { [rent.id]: value } }),
+    (value: number) => ({ taxableProof: { regular: value } }),
+    (value: number) => ({ annualTaxableProof: value }),
+  ]) {
+    for (const value of [70000, 75099, 75101, 100000]) {
+      const result = netPayoutYear(rows, { ...options, ...proof(value) });
+      assert.equal(result.taxableCents, null, String(value));
+      assert.equal(result.proofConflict, true);
+    }
+    const result = netPayoutYear(rows, { ...options, ...proof(75100) });
+    assert.equal(result.taxableCents, 75100);
+    assert.equal(result.annual?.taxCents ?? result.rows[0].additionalTax, 18775);
+  }
+});
+
+test("A53 HOLD-01 follow-up B: only genuinely unknown origin can supplement an annuity", () => {
+  const rent = event(100000, { method: "annuity", fundedCents: 70000, unfundedCents: 20000 });
+  const assumption = { ...rent, fundedCents: 80000, documentedFundedCents: 70000, documentedUnfundedCents: 20000 };
+  const options = { tax: assumedTax, insurance: kvdr, loss: "open" } as const;
+  for (const payment of [rent, assumption]) {
+    const rows = taxPayoutEvents([payment], { ...ordinaryBasis, annuityAge: 67 });
+    for (const [proof, expected] of [[70000, null], [73399, null], [73400, 73400],
+      [80000, 80000], [83400, 83400], [83401, null], [100000, null]] as const) {
+      const result = netPayoutYear(rows, { ...options, taxableProof: { regular: proof } });
+      assert.equal(result.taxableCents, expected, String(proof));
+    }
+  }
+  const fullyKnown = { ...rent, fundedCents: 70000, unfundedCents: 30000 };
+  const second = { ...rent, id: "2041-08:regular", month: "2041-08" };
+  const mixedMonths = taxPayoutEvents([fullyKnown, second], { ...ordinaryBasis, annuityAge: 67 });
+  const result = netPayoutYear(mixedMonths, { ...options, taxableProof: { regular: 155100 } });
+  assert.deepEqual(result.rows.map(row => row.additionalTax), [18775, 20000]);
+  const ageOpen = taxPayoutEvents([rent], ordinaryBasis);
+  for (const [proof, expected] of [[70199, null], [80000, 80000], [91801, null]] as const) {
+    assert.equal(netPayoutYear(ageOpen, { ...options, taxableProof: { regular: proof } }).taxableCents, expected);
+  }
+});
+
+test("A53 HOLD-01 follow-up C: known capital gains, half inclusion and contribution returns limit proof", () => {
+  const first = event(100000, { kind: "lump", fundedCents: 70000, unfundedCents: 20000, unfundedValueCents: 60000 });
+  const regular = event(100000, { fundedCents: 70000, unfundedCents: 30000, unfundedValueCents: 40000 });
+  const last = event(120000, { kind: "closing", fundedCents: 110000, unfundedCents: 10000, unfundedValueCents: 10000, final: true });
+  const basis = { ...ordinaryBasis, contributionCents: 45000,
+    holding: { taxStart: "2027-01", birth: "1968-01", context: "new" } } as const;
+  const rows = taxPayoutEvents([first, regular, last], basis);
+  assert.deepEqual(rows.map(row => [row.usedCents, row.remainingCents, row.differenceCents]), [
+    [15000, 30000, 5000], [22500, 7500, 7500], [7500, 0, 2500],
+  ]);
+  const options = { tax: assumedTax, insurance: kvdr, loss: "open" } as const;
+  assert.equal(netPayoutYear(rows, { ...options, taxableProof: { [first.id]: 80000 } }).taxableCents, 265000);
+  for (const value of [70000, 82501, 100000]) {
+    assert.equal(netPayoutYear(rows, { ...options, taxableProof: { [first.id]: value } }).taxableCents, null);
+  }
+  const yearly = netPayoutYear(rows, { ...options, annualTaxableProof: 265000 });
+  assert.equal(yearly.annual?.taxCents, 66250);
+  assert.ok(yearly.rows.every(row => row.additionalTax === null));
+  assert.equal(netPayoutYear(rows, { ...options, annualTaxableProof: 267501 }).annual, null);
+  assert.equal(netPayoutYear(rows, { ...options, taxableProof: { regular: 77500, [first.id]: 80000 } }).taxableCents, null);
+
+  const capital = event(100000, { kind: "closing", fundedCents: 70000, unfundedCents: 30000, unfundedValueCents: 30000, final: true });
+  for (const [contributionCents, taxStart, expected] of [
+    [20000, "2027-01", 75000], [20000, "2035-01", 80000], [30000, "2027-01", 70000],
+  ] as const) {
+    const closing = taxPayoutEvents([capital], { ...basis, contributionCents, holding: { ...basis.holding, taxStart } });
+    for (const offset of [-1, 0, 1]) {
+      assert.equal(netPayoutYear(closing, { ...options, taxableProof: { [capital.id]: expected + offset } }).taxableCents,
+        offset === 0 ? expected : null);
+    }
+  }
+  const contributionsOpen = taxPayoutEvents([regular], { ...basis, contributionCents: null });
+  assert.equal(netPayoutYear(contributionsOpen, { ...options, taxableProof: { regular: 85000 } }).taxableCents, 85000);
+  assert.equal(netPayoutYear(contributionsOpen, { ...options, taxableProof: { regular: 85001 } }).taxableCents, null);
+});
+
+test("A53 HOLD-01 follow-up C: an annual total with an independent taxable loss still needs an explicit loss choice", () => {
+  const rent = event(100000, { method: "annuity", fundedCents: 70000, unfundedCents: 30000 });
+  const lump = event(40000, { kind: "lump", fundedCents: 0 });
+  const closing = event(100000, { kind: "closing", fundedCents: 70000, unfundedCents: 30000,
+    unfundedValueCents: 30000, final: true });
+  const rows = taxPayoutEvents([lump, rent, closing], { contributionCents: 50000, annuityAge: 67,
+    holding: { taxStart: "2035-01", birth: "1968-01", context: "new" } });
+  const options = { tax: tariff, insurance: kvdr };
+  assert.equal(netPayoutYear(rows, { ...options, annualTaxableProof: 140100, loss: "open" }).annual, null);
+  assert.equal(netPayoutYear(rows, { ...options, annualTaxableProof: 140100, loss: "ignore" }).taxableCents, 160100);
+  const accepted = netPayoutYear(rows, { ...options, annualTaxableProof: 140100, loss: "offset" });
+  assert.equal(accepted.taxableCents, 140100);
+  assert.ok(accepted.rows.every(row => row.additionalTax === null));
+  for (const value of [125099, 165101]) {
+    assert.equal(netPayoutYear(rows, { ...options, annualTaxableProof: value, loss: "offset" }).annual, null);
+  }
+
+  const assumedClosing = { ...closing, documentedFundedCents: 70000, documentedUnfundedCents: 20000,
+    documentedUnfundedValueCents: 20000 };
+  const assumed = taxPayoutEvents([assumedClosing], { contributionCents: 25000, annuityAge: null,
+    holding: { taxStart: "2035-01", birth: "1968-01", context: "new" } });
+  assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "open" }).annual, null);
+  assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "ignore" }).taxableCents, 80000);
+  assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "offset" }).taxableCents, 75000);
+});
