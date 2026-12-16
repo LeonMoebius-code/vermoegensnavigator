@@ -9,7 +9,9 @@ export type PayoutEvent = {
   kind: "regular" | "lump" | "closing" | "settlement";
   grossCents: number;
   fundedCents: number;
+  documentedFundedCents?: number;
   unfundedCents: number;
+  documentedUnfundedCents?: number;
   unfundedValueCents: number | null;
   method: "difference" | "annuity";
   final: boolean;
@@ -135,23 +137,82 @@ type NetOptions = {
   loss: "open" | "ignore" | "offset";
 };
 
+function containsLoss(event: TaxableEvent) {
+  return event.differenceCents !== null && event.differenceCents < 0;
+}
+
+function modeledTaxable(event: TaxableEvent, loss: NetOptions["loss"]) {
+  if (!containsLoss(event)) return event.taxableCents;
+  if (loss === "ignore") return event.fundedCents;
+  return loss === "offset" ? event.taxableCents : null;
+}
+
+function reconcileTaxProof(events: readonly TaxableEvent[], proof: number, loss: NetOptions["loss"]) {
+  const funded = events.map(event => event.documentedFundedCents ?? event.fundedCents);
+  const minimum = sum(funded, value => value);
+  const gross = sum(events, event => event.grossCents);
+  if (!events.length || !isCents(proof) || !isAmount(minimum) || !isAmount(gross) || proof > gross) {
+    return { amounts: null, conflict: true };
+  }
+
+  if (events.some(containsLoss)) {
+    // Keep an identified loss attached to its payment. A total can confirm the
+    // model, but cannot supply a missing allocation or decide loss treatment.
+    const raw = events.map(event => event.taxableCents);
+    if (raw.every(value => value !== null)) {
+      if (sum(raw, value => value) !== proof) return { amounts: null, conflict: true };
+    } else {
+      const beforeLoss = events.map(event => modeledTaxable(event, "ignore"));
+      if (!beforeLoss.every(value => value !== null)) return { amounts: null, conflict: false };
+      const lower = sum(events, event => event.taxableCents
+        ?? event.fundedCents + (event.differenceCents ?? 0));
+      const upper = sum(beforeLoss, value => value);
+      if (proof < lower || proof > upper) return { amounts: null, conflict: true };
+      if (loss !== "ignore") return { amounts: null, conflict: false };
+      return { amounts: beforeLoss, conflict: false };
+    }
+    return { amounts: events.map(event => modeledTaxable(event, loss)), conflict: false };
+  }
+
+  const unresolvedLoss = events.some((event, index) => event.method === "difference" && event.final
+    && event.differenceCents === null && funded[index] < event.grossCents);
+  const possibleFunded = events.length === 1
+    ? gross - (events[0].documentedUnfundedCents ?? events[0].unfundedCents) : gross;
+  if (proof < minimum || unresolvedLoss && proof < possibleFunded) {
+    return { amounts: null, conflict: !unresolvedLoss };
+  }
+
+  // Only allocate the unverified remainder. A documented funded amount is
+  // taxable in full, even where an assumption about the open share differs.
+  const capacity = events.map((event, index) => event.grossCents - funded[index]);
+  const amounts = allocateCharge(proof - minimum, capacity).map((value, index) => value + funded[index]);
+  return { amounts, conflict: false };
+}
+
 export function netPayoutYear(events: readonly TaxableEvent[], options: NetOptions) {
-  const { tax, insurance, loss, taxableProof, annualTaxableProof, specialContributions } = options;
+  const { tax, insurance, taxableProof, annualTaxableProof, specialContributions } = options;
+  const loss = tax.kind === "quick" && options.loss === "offset" ? "open" : options.loss;
   // Regular income enters the annual tariff first. One-offs follow in calendar order,
   // with an initial lump sum before a closing adjustment on the same date.
   const regular = events.filter(row => row.kind === "regular");
   const oneOff = events.filter(row => row.kind !== "regular").sort((a, b) => a.month.localeCompare(b.month));
   const ordered = [...regular, ...oneOff];
-  const annualOnly = isCents(annualTaxableProof);
-  const taxInputs = ordered.map(event => {
-    if (annualOnly) return null;
-    const amount = taxableProof?.[event.id] ?? event.taxableCents;
-    const lossPart = isCents(taxableProof?.[event.id]) ? Math.min(0, amount ?? 0) : Math.min(0, (amount ?? 0) - event.fundedCents);
-    if (amount === null || lossPart < 0 && loss === "open") return null;
-    return loss === "ignore" ? amount - lossPart : amount;
-  });
+  const annualOnly = annualTaxableProof !== undefined;
+  let proofConflict = false;
+  const inputs = (group: readonly TaxableEvent[], proof: number | undefined) => {
+    if (proof === undefined) return group.map(event => modeledTaxable(event, loss));
+    const resolved = reconcileTaxProof(group, proof, loss);
+    proofConflict ||= resolved.conflict;
+    return resolved.amounts ?? group.map(() => null);
+  };
+  const annualInputs = annualOnly ? inputs(ordered, annualTaxableProof) : [];
+  const taxInputs = annualOnly ? ordered.map(() => null) : [
+    ...(taxableProof?.regular === undefined
+      ? regular.flatMap(event => inputs([event], taxableProof?.[event.id]))
+      : inputs(regular, taxableProof.regular)),
+    ...oneOff.flatMap(event => inputs([event], taxableProof?.[event.id])),
+  ];
   const charge = (amount: number, exceptional = 0) => annualCharge(amount, exceptional, tax);
-  const allTaxKnown = taxInputs.every(value => value !== null);
   const regularKnown = taxInputs.slice(0, regular.length).every(value => value !== null);
   let amount = sum(taxInputs.slice(0, regular.length), v => v ?? 0);
   let exceptional = 0;
@@ -184,17 +245,23 @@ export function netPayoutYear(events: readonly TaxableEvent[], options: NetOptio
       : manualSurcharges?.[i] ?? (i < regular.length ? regularSurcharge[i] ?? null : charges[i - regular.length]?.surchargeCents ?? null);
     let contribution = null;
     if (insurance.kind === "private" || insurance.kind === "kvdr") contribution = 0;
-    if (insurance.kind === "voluntary") contribution = event.kind === "regular"
-      ? voluntaryContribution(event.grossCents, insurance) : specialContributions?.[event.id] ?? null;
+    if (insurance.kind === "voluntary") {
+      const special = specialContributions?.[event.id];
+      contribution = event.kind === "regular" ? voluntaryContribution(event.grossCents, insurance)
+        : isAmount(special) ? special : null;
+    }
     const afterIncomeTax = additionalTax === null ? null : event.grossCents - additionalTax;
     return { ...event, additionalTax, surcharge, contribution, afterIncomeTax,
       netCents: afterIncomeTax === null || surcharge === null || contribution === null ? null : afterIncomeTax - surcharge - contribution };
   });
-  const annual = annualOnly && (annualTaxableProof >= 0 || loss !== "open")
-    ? charge(loss === "ignore" ? Math.max(0, annualTaxableProof) : annualTaxableProof) : null;
+  const applicableInputs = annualOnly ? annualInputs : taxInputs;
+  const taxableCents = applicableInputs.every(value => value !== null)
+    ? sum(applicableInputs, value => value) : null;
+  const annual = annualOnly && taxableCents !== null
+    ? charge(taxableCents, ordered.reduce((total, event, index) => event.kind === "settlement"
+      ? total + Math.max(0, annualInputs[index] ?? 0) : total, 0)) : null;
   const annualSurcharge = annualOnly
     ? isAmount(individualSurcharge) ? individualSurcharge : tax.kind === "tariff" && individualSurcharge === null ? null : annual?.surchargeCents ?? null
     : null;
-  return { rows, annual, annualSurcharge, taxableCents: annualOnly ? annualTaxableProof
-    : allTaxKnown ? sum(taxInputs, value => value ?? 0) : null, regularTaxCents: regularCharge?.taxCents ?? null };
+  return { rows, annual, annualSurcharge, taxableCents, proofConflict, regularTaxCents: regularCharge?.taxCents ?? null };
 }

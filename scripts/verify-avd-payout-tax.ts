@@ -195,7 +195,7 @@ test("A53-X05: §9a bound per person, explicit deductions, surcharges and unmode
   assert.equal(priceRows([payout], { ...tariff, additionalDeductionsCents: 10000 }).rows[0].additionalTax, 318900);
   assert.equal(priceRows([payout], { ...tariff, churchBps: 800 }).rows[0].surcharge, 25736);
   assert.equal(priceRows([payout], { ...tariff, additionalSurchargeCents: 1500 }).rows[0].surcharge, 1500);
-  const proofOnly = netPayoutYear(taxPayoutEvents([event(100000), event(900000, { kind: "lump" })], ordinaryBasis),
+  const proofOnly = netPayoutYear(taxPayoutEvents([event(100000), event(900000, { kind: "lump", fundedCents: 0 })], ordinaryBasis),
     { tax: assumedTax, insurance: kvdr, loss: "open", annualTaxableProof: 400000 });
   assert.equal(proofOnly.annual?.taxCents, 100000);
   assert.equal(proofOnly.annualSurcharge, 0);
@@ -211,4 +211,56 @@ test("A53-18: use the existing deflator after calculating nominal taxes and assi
   const real = result.rows.map(row => signedOutputCents(deflate(euros(row.netCents!), row.month), row.month));
   assert.ok(real[0] < result.rows[0].netCents! && real[1] < result.rows[1].netCents!);
   assert.equal(priceRows(payouts, tariff).rows.reduce((sum, row) => sum + row.additionalTax!, 0), annualTax);
+});
+
+test("A53 HOLD-01: an event proof cannot replace 1,000 euros of documented funded benefits with zero", () => {
+  const rows = taxPayoutEvents([event(100000, { kind: "lump" })], ordinaryBasis);
+  const options = { tax: assumedTax, insurance: kvdr, loss: "open" } as const;
+  const conflict = netPayoutYear(rows, { ...options, taxableProof: { [rows[0].id]: 0 } });
+  assert.deepEqual([conflict.taxableCents, conflict.rows[0].netCents], [null, null]);
+  assert.equal(netPayoutYear(rows, options).rows[0].netCents, 75000);
+});
+
+test("A53 HOLD-01: evidence of a positive taxable total preserves the loss choice", () => {
+  const closing = event(100000, { kind: "closing", fundedCents: 70000, unfundedCents: 30000,
+    unfundedValueCents: 30000, final: true });
+  const basis = { ...ordinaryBasis, contributionCents: 50000,
+    holding: { context: "new", taxStart: "2030-01", birth: "1968-01" } } as const;
+  const rows = taxPayoutEvents([closing], basis);
+  assert.equal(rows[0].differenceCents, -20000);
+  for (const proof of [{ taxableProof: { [closing.id]: 50000 } }, { annualTaxableProof: 50000 }]) {
+    const options = { tax: tariff, insurance: kvdr, ...proof };
+    const open = netPayoutYear(rows, { ...options, loss: "open" });
+    assert.deepEqual([open.taxableCents, open.rows[0].additionalTax, open.annual], [null, null, null]);
+    const ignored = netPayoutYear(rows, { ...options, loss: "ignore" });
+    const offset = netPayoutYear(rows, { ...options, loss: "offset" });
+    assert.equal(ignored.taxableCents, 70000);
+    assert.equal(ignored.annual?.taxCents ?? ignored.rows[0].additionalTax, 17400);
+    assert.equal(offset.taxableCents, 50000);
+    assert.equal(offset.annual?.taxCents ?? offset.rows[0].additionalTax, 12400);
+    assert.equal(netPayoutYear(rows, { ...options, tax: assumedTax, loss: "offset" }).taxableCents, null);
+    const noHolding = taxPayoutEvents([closing], { ...basis, holding: null });
+    assert.equal(netPayoutYear(noHolding, { ...options, loss: "ignore" }).taxableCents, 70000);
+    assert.equal(netPayoutYear(noHolding, { ...options, loss: "offset" }).taxableCents, null);
+  }
+});
+
+test("A53 HOLD-01: annual and running totals preserve documented portions and fill genuinely open portions", () => {
+  const first = event(100000);
+  const second = event(100000, { month: "2041-08", documentedFundedCents: 0, documentedUnfundedCents: 0 });
+  const rows = taxPayoutEvents([first, second], ordinaryBasis);
+  const options = { tax: assumedTax, insurance: kvdr, loss: "open" } as const;
+  for (const proof of [{ taxableProof: { regular: 90000 } }, { annualTaxableProof: 90000 }]) {
+    const result = netPayoutYear(rows, { ...options, ...proof });
+    assert.equal(result.taxableCents, null);
+    assert.equal(result.proofConflict, true);
+  }
+  const reconciled = netPayoutYear(rows, { ...options, taxableProof: { regular: 125000 } });
+  assert.equal(reconciled.taxableCents, 125000);
+  assert.deepEqual(reconciled.rows.map(row => row.additionalTax), [25000, 6250]);
+  const zero = netPayoutYear(rows, { ...options, taxableProof: { [second.id]: 0 } });
+  assert.deepEqual(zero.rows.map(row => row.netCents), [75000, 100000]);
+  const missing = taxPayoutEvents([first, event(100000, { kind: "closing", fundedCents: 70000, unfundedCents: 30000,
+    unfundedValueCents: 30000, final: true })], ordinaryBasis);
+  assert.equal(netPayoutYear(missing, { ...options, annualTaxableProof: 180000 }).annual, null);
 });

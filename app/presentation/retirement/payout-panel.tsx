@@ -307,9 +307,9 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
     source, capital, availableMonths, minimum?.evidence.version, confirmed?.evidence.version,
     activeOffer?.version, source === "confirmed" ? null : model?.provenance.resultRevision]);
   const settlement = settlementEligibility?.scope === smallPensionScope ? settlementEligibility : null;
-  const netScope = jsonHash([smallPensionScope, settlement?.identity, advisor, screenAllowed, previewBlocked, terms,
-    end, lumpBps, parsed, settings.factor, settings.guarantee, settings.surplus, validCost?.cost]);
   const actualContract = advisor && documentedScope && conditionsMet ? confirmed?.contractId ?? null : null;
+  const netScope = jsonHash([smallPensionScope, settlement?.identity, advisor, screenAllowed, previewBlocked, actualContract, terms,
+    end, lumpBps, parsed, settings.factor, settings.guarantee, settings.surplus, validCost?.cost]);
   const knownBirth = plan.birthYear && timing.birthMonth && !timing.birthMonthAssumed
     ? `${plan.birthYear}-${timing.birthMonth.padStart(2, "0")}` : "";
   const pickProduct = (value: PayoutSettings["product"]) => {
