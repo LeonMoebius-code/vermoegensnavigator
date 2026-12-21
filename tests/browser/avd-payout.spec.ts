@@ -380,7 +380,7 @@ test("A5.2: product switching, R+V annual rates and shared monthly chart navigat
     await product(page).selectOption(id);
     const union = !id.startsWith("ruv-");
     await expect(form(page).locator('option[value="annuity"]')).toHaveCount(union ? 0 : 1);
-    await expect(monthlyChart).toHaveCount(union ? 0 : 1);
+    await expect(monthlyChart).toBeVisible();
     if (union) {
       await expect(page.getByText(/Die tatsächliche Rate kann abweichen/)).toBeVisible();
       await expect(endAge(page)).toHaveValue(id === "basis" ? "85" : "90");
@@ -1154,4 +1154,230 @@ test("A5.3 HOLD-01: a yearly certificate for annuity and capital keeps payment a
   await expect(special).toHaveText("Offen netto");
   await submitNetEvidence(page, { tax: "40000" });
   await expect(special).toHaveText(money(40000) + " netto");
+});
+
+test("HU02: Union recalculates at the model interval and preserves the neutral path", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await enter(page);
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await product(page).selectOption("basis");
+  await expect(endAge(page)).toHaveValue("85");
+  await expect(endAge(page)).not.toBeEditable();
+  await expect(rate(page)).toHaveText(money(1157.41));
+  const monthly = page.getByRole("figure", { name: "Monatliche Bruttoauszahlung" });
+  await monthly.getByText("Wertetabelle · Monatliche Bruttoauszahlung").click();
+  await expect(monthly.getByRole("row", { name: /^01\/2036 / }).getByRole("cell")).toHaveText(money(1193.24));
+  await monthly.getByText("Wertetabelle · Monatliche Bruttoauszahlung").click();
+  await captureNet(page, info, "HU02-Desktop-Basis.png");
+
+  for (const id of ["pro", "garantie"]) {
+    await product(page).selectOption(id);
+    await endAge(page).fill("85");
+    await expect(rate(page)).toHaveText(money(1157.41));
+    await expect(page.getByText(/alle 36 Monate neu berechnet/)).toBeVisible();
+    await monthly.getByText("Wertetabelle · Monatliche Bruttoauszahlung").click();
+    await expect(monthly.getByRole("row", { name: /^01\/2036 / }).getByRole("cell")).toHaveText(money(1157.41));
+    await expect(monthly.getByRole("row", { name: /^01\/2038 / }).getByRole("cell")).toHaveText(money(1275.92));
+    await monthly.getByText("Wertetabelle · Monatliche Bruttoauszahlung").click();
+    await endAge(page).fill("84");
+    await expect(rate(page)).toHaveCount(0);
+    await endAge(page).fill("96");
+    await expect(rate(page)).toBeVisible();
+  }
+  await retirementButton(page, "Kaufkraft").click();
+  await endAge(page).fill("85");
+  await expect(rate(page)).toHaveText(money(1157.41 / 1.02 ** (97 / 12)));
+  await product(page).selectOption("neutral");
+  await expect(monthly).toHaveCount(0);
+  await expect(lump(page)).toHaveValue("0");
+  await expect(endAge(page)).toHaveValue("90");
+});
+
+async function enterUnionProof(page: Page, total: string, funded: string, unfunded: string) {
+  await enter(page);
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await useAdvisorView(page);
+  await product(page).selectOption("basis");
+  await openPayoutDetails(page, "Vertrags- oder Angebotswert belegen");
+  await openPayoutDetails(page, "Belegte Kapitalanteile (optional)");
+  await retirementInput(page, "Gefördertes Kapital in Euro").fill(funded);
+  await retirementInput(page, "Ungefördertes Kapital in Euro").fill(unfunded);
+  await smallPensionProof(page, "V1", total);
+  await payoutReturn(page).fill("0");
+}
+
+const fundedLump = (page: Page) => retirementInput(page, "Entnahme aus gefördertem Kapital in %");
+const unfundedLump = (page: Page) => retirementInput(page, "Entnahme aus ungefördertem Kapital in %");
+const lumpValue = (page: Page) => page.getByTestId("payout-lump");
+
+test("HU02: separate payments use confirmed origins and only a bound closing proof settles tax", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await enterUnionProof(page, "250000", "200000", "50000");
+  await expect(fundedLump(page)).toHaveValue("0");
+  await expect(unfundedLump(page)).toHaveValue("0");
+  await fundedLump(page).fill("30");
+  await expect(lumpValue(page)).toHaveText(money(60000));
+  await unfundedLump(page).fill("100");
+  await expect(page.getByText(/Die kombinierte Entnahme ist eine Modellannahme/)).toBeVisible();
+  await expect(lumpValue(page)).toHaveText(money(110000));
+  await expect(amount(page)).toHaveText(money(140000));
+  await expect(rate(page)).toHaveText(money(648.15));
+  await expect(page.getByTestId("payout-total")).toHaveText(money(250000));
+  expect(await page.locator(".avd-payout").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await captureNet(page, info, "HU02-Notebook-Kombination.png");
+
+  await openPayoutDetails(page, "Netto berechnen");
+  await quickRate(page).fill("25");
+  await netInsurance(page).selectOption("private");
+  const special = page.getByTestId("payout-net-special");
+  await expect(special).toHaveText("Offen netto");
+  const contributionTitle = "Steuerliche Beitragsgrundlage für ungeförderte Zahlungen";
+  await openPayoutDetails(page, contributionTitle);
+  await retirementInput(page, "Unverbrauchte ungeförderte Beiträge in Euro").fill("40000");
+  await page.getByLabel("Grundlage für die 12-Jahres- und Altersprüfung").selectOption("legacy");
+  await retirementInput(page, "Steuerlicher Vertragsbeginn (JJJJ-MM oder JJJJ-MM-TT)").fill("2022-01");
+  await retirementInput(page, "Geburtsdatum (JJJJ-MM oder JJJJ-MM-TT)").fill("1968-01");
+  await expect(special).toHaveText("Offen netto");
+  await page.getByLabel(/Beleg zur steuerlichen Endabrechnung für Vertrag V1/).fill("Synthetische Leistungsmitteilung");
+  await page.getByRole("checkbox", { name: /den ungeförderten Teilbestand von/ }).check();
+  await retirementButton(page, "Endabrechnung belegen").click();
+  await expect(special).toHaveText(money(93750) + " netto");
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+  await expect(yearlyTaxable(page)).toHaveText(money(72777.80));
+  await expect(annualTax(page)).toHaveText(money(18194.45));
+  await captureNet(page, info, "HU02-Notebook-Netto.png");
+
+  await fundedLump(page).fill("20");
+  await fundedLump(page).fill("30");
+  await openPayoutDetails(page, "Netto berechnen");
+  await openPayoutDetails(page, contributionTitle);
+  await expect(retirementButton(page, "Endabrechnung belegen")).toBeDisabled();
+  await expect(special).toHaveText("Offen netto");
+  await expect(proofAmount(page, "confirmed")).toContainText(money(250000));
+});
+
+test("HU02: unassigned funds stay invested and a complete withdrawal has no monthly plot", async ({ page }) => {
+  await enterUnionProof(page, "250000", "100000", "50000");
+  await fundedLump(page).fill("30");
+  await unfundedLump(page).fill("100");
+  await expect(lumpValue(page)).toHaveText(money(80000));
+  await expect(amount(page)).toHaveText(money(170000));
+  await openPayoutDetails(page, "Netto berechnen");
+  await quickRate(page).fill("25");
+  await netInsurance(page).selectOption("voluntary");
+  const special = page.getByTestId("payout-net-special");
+  const estimate = page.getByLabel("Zusätzliche KV/PV für Teilkapital 2035 in Euro");
+  const contribution = page.getByText("Zusätzliche KV/PV", { exact: true }).filter({ visible: true }).locator("..").locator("dd");
+  await expect(special).toHaveText("Offen netto");
+  await expect(contribution).toHaveText("Offen");
+  await estimate.fill("22,50");
+  await expect(contribution).toHaveText(money(22.50));
+  await netOrigin(page).selectOption("funded");
+  await expect(estimate).toHaveValue("22,50");
+  await expect(contribution).toHaveText(money(22.50));
+  await expect(special).toHaveText("Offen netto");
+  await expect(lumpValue(page)).toHaveText(money(80000));
+  await unfundedLump(page).fill("100,01");
+  await expect(rate(page)).toHaveCount(0);
+  await expect(page.getByText(/Geben Sie 0 bis 30 % des geförderten/)).toBeVisible();
+  await product(page).selectOption("neutral");
+  await lump(page).fill("31");
+  await expect(rate(page)).toHaveCount(0);
+
+  await enterUnionProof(page, "50000", "0", "50000");
+  await unfundedLump(page).fill("100");
+  await expect(lumpValue(page)).toHaveText(money(50000));
+  await expect(amount(page)).toHaveText(money(0));
+  await expect(rate(page)).toHaveCount(0);
+  await expect(chart(page)).toHaveCount(0);
+  await openPayoutDetails(page, "Netto berechnen");
+  await expect(page.getByTestId("payout-net-special")).toHaveCount(1);
+  await expect(netRate(page)).toHaveCount(0);
+});
+
+test("HU02 HOLD-01: an estimated origin cannot borrow a confirmed contribution basis", async ({ page }) => {
+  await enterUnionProof(page, "250000", "100000", "50000");
+  await fundedLump(page).fill("30");
+  await unfundedLump(page).fill("100");
+  await openPayoutDetails(page, "Netto berechnen");
+  await quickRate(page).fill("25");
+  await netInsurance(page).selectOption("voluntary");
+  const estimate = page.getByLabel("Zusätzliche KV/PV für Teilkapital 2035 in Euro");
+  await openPayoutDetails(page, "Beitragsgrundlagen der freiwilligen GKV");
+  for (const [label, value] of [
+    ["Beitragsbemessungsgrenze monatlich in Euro", "5812,50"],
+    ["Mindestbemessung monatlich in Euro", "1200"],
+    ["Übrige beitragspflichtige Einnahmen monatlich in Euro", "5700"],
+    ["Beitragsrelevanter Anteil der laufenden Bruttozahlung in %", "100"],
+    ["Effektiver KV-Satz einschließlich Zusatzbeitrag in %", "17,5"],
+    ["Effektiver PV-Satz in %", "2,5"],
+  ] as const) await page.getByLabel(label, { exact: true }).fill(value);
+  await estimate.fill("55");
+
+  const origin = netOrigin(page);
+  const share = page.getByLabel("Ungeförderter Anteil am offenen Kapital in %");
+  await origin.selectOption("mix");
+  await share.fill("100");
+  const contributionTitle = "Steuerliche Beitragsgrundlage für ungeförderte Zahlungen";
+  await openPayoutDetails(page, contributionTitle);
+  const contributions = retirementInput(page, "Unverbrauchte ungeförderte Beiträge in Euro");
+  await contributions.fill("40000");
+  await page.getByLabel("Grundlage für die 12-Jahres- und Altersprüfung").selectOption("legacy");
+  await retirementInput(page, "Steuerlicher Vertragsbeginn (JJJJ-MM oder JJJJ-MM-TT)").fill("2022-01");
+  await retirementInput(page, "Geburtsdatum (JJJJ-MM oder JJJJ-MM-TT)").fill("1968-01");
+  const special = page.getByTestId("payout-net-special");
+  const confirmClosing = async () => {
+    await page.getByLabel(/Beleg zur steuerlichen Endabrechnung für Vertrag V1/).fill("Synthetische Leistungsmitteilung");
+    await page.getByRole("checkbox", { name: /den ungeförderten Teilbestand von/ }).check();
+    await retirementButton(page, "Endabrechnung belegen").click();
+  };
+  await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
+  await expect(special).toHaveText("Offen netto");
+  await confirmClosing();
+
+  const difference = page.getByText("Unterschiedsbetrag vor Halbierung und Verlustausgleich", { exact: true }).locator("..").locator("dd");
+  const monthlyContribution = page.getByText("Zusätzliche KV/PV je Zahlungsmonat", { exact: true }).locator("..").locator("dd");
+  await expect(lumpValue(page)).toHaveText(money(80000));
+  await expect(amount(page)).toHaveText(money(170000));
+  await expect(rate(page)).toHaveText(money(787.04));
+  await expect(yearlyTaxable(page)).toHaveText("Offen");
+  await expect(difference).toHaveText("Offen");
+  await expect(annualTax(page)).toHaveText("Offen");
+  await expect(netRate(page)).toHaveText("Offen");
+  await expect(special).toHaveText("Offen netto");
+  await expect(monthlyContribution).toHaveText(money(22.50));
+  await expect(estimate).toHaveValue("55");
+
+  await origin.selectOption("funded");
+  await expect(contributions).toHaveValue("40000");
+  await expect(page.getByText(/Endabrechnung laut Beleg/)).toBeVisible();
+  await expect(difference).toHaveText(money(10000));
+  await expect(yearlyTaxable(page)).toHaveText(money(44444.48));
+  await expect(special).toHaveText(money(71195) + " netto");
+  await origin.selectOption("mix");
+  await expect(share).toHaveValue("100");
+  await expect(annualTax(page)).toHaveText("Offen");
+  await expect(estimate).toHaveValue("55");
+
+  await contributions.fill("60000");
+  await expect(page.getByText(/Endabrechnung laut Beleg/)).toHaveCount(0);
+  const loss = page.getByLabel("Steuerlicher Verlustausgleich");
+  await expect(loss).toHaveCount(0);
+  await confirmClosing();
+  await expect(loss).toHaveValue("open");
+  await loss.selectOption("ignore");
+  await expect(annualTax(page)).toHaveText("Offen");
+  await expect(special).toHaveText("Offen netto");
+  await expect(monthlyContribution).toHaveText(money(22.50));
+
+  await fundedLump(page).fill("20");
+  await fundedLump(page).fill("30");
+  await openPayoutDetails(page, "Netto berechnen");
+  await openPayoutDetails(page, contributionTitle);
+  await expect(contributions).toHaveValue("");
+  await expect(retirementButton(page, "Endabrechnung belegen")).toBeDisabled();
+  await expect(special).toHaveText("Offen netto");
+  await expect(lumpValue(page)).toHaveText(money(80000));
 });

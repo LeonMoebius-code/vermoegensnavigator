@@ -147,3 +147,21 @@ test("AVD-HU-HOLD02: UniVorsorge Pro shows the same optional target in the matri
   }
   await expect(row("Beitragsgarantie").getByText("Keine Beitragsgarantie", { exact: true })).toHaveCount(2);
 });
+
+test("HU02: the public finder shows the Union announcement beside the six existing products", async ({ page }) => {
+  await enter(page);
+  await enterStep(page, "A3");
+  await retirementButton(page, "Produkte vergleichen").click();
+  await expect(page.getByText("Herstellerstand 16.12.2026")).toBeVisible();
+  await expect(page.locator("[data-testid^='product-']").filter({ has: page.getByRole("checkbox") })).toHaveCount(6);
+  await expect(page.getByText("UniVorsorge Lite", { exact: true })).toHaveCount(0);
+  const garantie = page.getByTestId("product-garantie");
+  await garantie.getByLabel("Details und Quellen zu UniVorsorge Garantie").click();
+  await expect(garantie.getByText(/prüft die Aufteilung zwischen Aktienfonds und sieben Rentenfonds börsentäglich/)).toBeVisible();
+  await expect(garantie.locator(".avd-product-detail-body")).toContainText(/tatsächliche Aktienexposition kann davon abweichen/);
+  await expect(page.getByText(/Vertriebsfreigabe bei der Bank sind offen/)).toBeVisible();
+  for (const [id, cost] of [["basis", "0,65"], ["pro", "1,50"], ["garantie", "1,50"],
+    ["ruv-standard", "0,73"], ["ruv-individuell", "1,07"], ["ruv-garantie-80", "1,19"]]) {
+    await expect(page.getByTestId("product-" + id)).toContainText(new RegExp(cost + "\\s*%"));
+  }
+});

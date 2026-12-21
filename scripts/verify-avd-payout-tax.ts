@@ -5,8 +5,8 @@ import {
   remainingPensionAllowance, solidarity2026,
 } from "../app/domain/retirement/payout-tax";
 import { netPayoutYear, taxPayoutEvents, voluntaryContribution, type PayoutEvent, type TaxMethod } from "../app/domain/retirement/payout-net";
-import { calculateDynamicPayout } from "../app/domain/retirement/product-payout";
-import { netCashEvents, netOrigin } from "../app/presentation/retirement/payout-net-events";
+import { calculateDynamicPayout, splitUnionPayout } from "../app/domain/retirement/product-payout";
+import { netCashEvents, netCashEventsForOrigin, netOrigin } from "../app/presentation/retirement/payout-net-events";
 import { deflatorFor, BERLIN_CALENDAR, reservePrice } from "../app/domain/retirement/premium-price";
 import { euros, signedOutputCents } from "../app/domain/retirement/model-decimal";
 
@@ -176,10 +176,28 @@ test("A53-13/14: remaining ceiling, minimum contribution and voluntary one-offs"
   assert.equal(voluntaryContribution(100000, { ...voluntary, existingCents: 581250 }), 0);
   assert.equal(voluntaryContribution(80000, { ...voluntary, existingCents: 50000 }), 2000);
   assert.equal(voluntaryContribution(100000, { ...voluntary, careBps: null }), null);
+  assert.equal(voluntaryContribution(-100000, voluntary), null);
   const special = taxPayoutEvents([event(100000, { kind: "lump" })], ordinaryBasis);
   assert.equal(netPayoutYear(special, { tax: assumedTax, insurance: voluntary, loss: "open" }).rows[0].contribution, null);
   assert.equal(netPayoutYear(special, { tax: assumedTax, insurance: voluntary, loss: "open",
     specialContributions: { [special[0].id]: 5500 } }).rows[0].netCents, 69500);
+});
+
+test("HU02: voluntary contributions and income tax each use their own basis", () => {
+  const insurance = { kind: "voluntary", ceilingCents: 581250, minimumCents: 120000, existingCents: 570000,
+    relevantBps: 10000, healthBps: 1750, careBps: 250 } as const;
+  const payments = [event(100000, { fundedCents: 70000 }),
+    event(8000000, { kind: "lump", fundedCents: 3000000, unfundedCents: 5000000, contributionClosingOpen: true })];
+  const openTax = taxPayoutEvents(payments, ordinaryBasis);
+  const options = { tax: assumedTax, insurance, loss: "open" } as const;
+  const open = netPayoutYear(openTax, { ...options, specialContributions: { [payments[1].id]: 5500 } });
+  assert.deepEqual(open.rows.map(row => [row.additionalTax, row.contribution, row.netCents]),
+    [[null, 2250, null], [null, 5500, null]]);
+
+  const taxed = taxPayoutEvents([event(100000), event(100000, { kind: "lump" })], ordinaryBasis);
+  const openInsurance = netPayoutYear(taxed, { ...options, insurance: { ...insurance, relevantBps: null } });
+  assert.deepEqual(openInsurance.rows.map(row => [row.additionalTax, row.contribution, row.netCents]),
+    [[25000, null, null], [25000, null, null]]);
 });
 
 test("A53-X05: §9a bound per person, explicit deductions, surcharges and unmodeled contexts", () => {
@@ -369,4 +387,95 @@ test("A53 HOLD-01 follow-up C: an annual total with an independent taxable loss 
   assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "open" }).annual, null);
   assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "ignore" }).taxableCents, 80000);
   assert.equal(netPayoutYear(assumed, { ...options, annualTaxableProof: 75000, loss: "offset" }).taxableCents, 75000);
+});
+
+test("HU02-15–17: selective lump attribution and documented final accounts carry through A5.3 once", () => {
+  const start = "2041-07";
+  const capitalCents = 25000000;
+  const positions = [{ kind: "funded", cents: 20000000 }, { kind: "unfunded", cents: 5000000 }] as const;
+  const selective = splitUnionPayout(capitalCents, positions, 3000, 10000, start);
+  const plan = calculateDynamicPayout(capitalCents, start, "2059-07", 0, 0, [], { interval: 36, selective });
+  const cashflow = { start, capitalCents, lumpCents: selective.lumpCents, positions, selective, plan,
+    annuityCents: null, settlement: false };
+  const withoutProof = netCashEvents(cashflow, positions, 2041);
+  const withProof = netCashEvents(cashflow, positions, 2041, true);
+  const [unresolved, ...rows] = withoutProof.events;
+  assert.equal(withoutProof.events.filter(row => row.kind === "lump").length, 1);
+  assert.equal(withoutProof.events.reduce((sum, row) => sum + BigInt(row.grossCents), 0n), plan.totalCents);
+  assert.deepEqual([unresolved.fundedCents, unresolved.unfundedCents, unresolved.final], [6000000, 5000000, false]);
+  assert(rows.every(row => row.unfundedCents === 0 && row.fundedCents === row.grossCents));
+  const options = { tax: assumedTax, insurance: { kind: "private" }, loss: "open" } as const;
+  const holding = { context: "new", taxStart: "2027-01-02", birth: "1974-01-02" } as const;
+  const taxBasis = { holding, annuityAge: null, contributionCents: 4000000 };
+  const open = taxPayoutEvents([unresolved], taxBasis);
+  assert.equal(open[0].taxableCents, null);
+  assert.equal(netPayoutYear(open, { ...options, taxableProof: { [unresolved.id]: 6500000 } }).taxableCents, null);
+  const [lump] = withProof.events;
+  assert.equal(lump.final, true);
+  const half = netPayoutYear(taxPayoutEvents([lump], taxBasis), options);
+  assert.equal(half.taxableCents, 6500000);
+  assert.equal(half.rows[0].additionalTax, 1625000);
+  assert.equal(half.rows[0].netCents, 9375000);
+  const full = netPayoutYear(taxPayoutEvents([lump], { ...taxBasis, holding: { ...holding, taxStart: "2035-01" } }), options);
+  assert.equal(full.taxableCents, 7000000);
+  assert.equal(full.rows[0].additionalTax, 1750000);
+  assert.equal(taxPayoutEvents([lump], { ...taxBasis, contributionCents: null })[0].taxableCents, null);
+
+  const lossBasis = { ...taxBasis, contributionCents: 6000000 };
+  assert.equal(taxPayoutEvents([unresolved], lossBasis)[0].differenceCents, null);
+  assert.equal(taxPayoutEvents([lump], lossBasis)[0].differenceCents, -1000000);
+  const lossOpen = netPayoutYear(taxPayoutEvents([lump], lossBasis), options);
+  assert.equal(lossOpen.rows[0].netCents, null);
+  assert.equal(netPayoutYear(taxPayoutEvents([lump], lossBasis), { ...options, loss: "ignore" }).taxableCents, 6000000);
+
+  const only = splitUnionPayout(5000000, [positions[1]], 0, 10000, start);
+  const onlyCashflow = { ...cashflow, capitalCents: 5000000, lumpCents: 5000000, selective: only, plan: null };
+  const [onlyEvent] = netCashEvents(onlyCashflow, [positions[1]], 2041).events;
+  assert.equal(onlyEvent.grossCents, 5000000);
+  assert.equal(onlyEvent.final, false);
+});
+
+test("HU02 HOLD-01: an estimated unfunded share has no contribution basis from another pool", () => {
+  const start = "2041-01", capitalCents = 25000000;
+  const positions = [{ kind: "funded", cents: 10000000 }, { kind: "unfunded", cents: 5000000 },
+    { kind: "unknown", cents: 10000000 }] as const;
+  const selective = splitUnionPayout(capitalCents, positions, 3000, 10000, start);
+  assert.deepEqual([selective.lumpCents, selective.planStartCents], [8000000, 17000000]);
+  const plan = calculateDynamicPayout(capitalCents, start, "2059-01", 0, 0, [], { interval: 12, selective });
+  const cashflow = { start, capitalCents, lumpCents: selective.lumpCents, positions, selective, plan,
+    annuityCents: null, settlement: false };
+  const holding = { context: "new", taxStart: "2027-01-02", birth: "1974-01-02" } as const;
+  const estimate = (share: number | null, confirmedClosing: boolean, contributionCents = 4000000) => {
+    const { events } = netCashEventsForOrigin(cashflow, netOrigin(cashflow, share), share, 2041, confirmedClosing);
+    assert.equal(events.filter(row => row.kind === "lump").length, 1);
+    assert.equal(events.reduce((total, row) => total + BigInt(row.grossCents), 0n), plan.totalCents);
+    return taxPayoutEvents(events, { holding, annuityAge: null, contributionCents });
+  };
+  const insurance = { kind: "voluntary", ceilingCents: 581250, minimumCents: 120000, existingCents: 570000,
+    relevantBps: 10000, healthBps: 1750, careBps: 250 } as const;
+  const year = (rows: ReturnType<typeof estimate>) => rows.filter(row => row.month.startsWith("2041-"));
+  const options = { tax: assumedTax, insurance, loss: "open", specialContributions: { [start + ":lump"]: 5500 } } as const;
+  assert.equal(estimate(10000, false)[0].differenceCents, null);
+  for (const share of [null, 5000, 10000]) {
+    const [lump, ...regular] = estimate(share, true);
+    assert.deepEqual([lump.fundedCents, lump.unfundedCents, lump.usedCents, lump.differenceCents, lump.taxableCents],
+      [3000000, 5000000, 4000000, 1000000, 3500000]);
+    assert(regular.every(row => row.unfundedCents === 0 && row.unknownCents > 0 && row.usedCents === null
+      && row.differenceCents === null && row.taxableCents === null));
+    const rows = year([lump, ...regular]);
+    const net = netPayoutYear(rows, options);
+    assert.equal(net.taxableCents, null);
+    assert(net.rows.every(row => row.netCents === null && row.additionalTax === null
+      && row.contribution === (row.kind === "regular" ? 2250 : 5500)));
+    assert.equal(netPayoutYear(rows, { ...options, taxableProof: { [lump.id]: 3400000 } }).proofConflict, true);
+    const proven = netPayoutYear(rows, { ...options, annualTaxableProof: 4000000 });
+    assert.equal(proven.annual?.taxCents, 1000000);
+  }
+  const funded = netPayoutYear(year(estimate(0, true)), options);
+  assert.equal(funded.taxableCents, 4444448);
+  assert.equal(funded.rows.at(-1)?.netCents, 7119500);
+  const lossRows = year(estimate(10000, true, 6000000));
+  assert.equal(lossRows[0].differenceCents, -1000000);
+  assert.equal(netPayoutYear(lossRows, options).taxableCents, null);
+  assert.equal(netPayoutYear(lossRows, { ...options, loss: "ignore" }).taxableCents, null);
 });

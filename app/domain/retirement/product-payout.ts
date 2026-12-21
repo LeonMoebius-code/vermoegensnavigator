@@ -20,6 +20,34 @@ export function payoutSplit(capitalCents: number, lumpBps: number, at: string) {
   return { capitalCents, lumpCents, planStartCents: capitalCents - lumpCents };
 }
 
+export function splitUnionPayout(capitalCents: number, positions: PayoutPositions | null | undefined,
+  fundedBps: number, unfundedBps: number, at: string) {
+  requireAvd(validCents(capitalCents), "PAYOUT_CAPITAL_OPEN", "capital");
+  requireAvd(Number.isInteger(fundedBps) && fundedBps >= 0 && fundedBps <= 3000
+    && Number.isInteger(unfundedBps) && unfundedBps >= 0 && unfundedBps <= 10000, "PAYOUT_LUMP_INVALID", "lump");
+  const source = positions ?? [{ kind: "unknown", cents: capitalCents } as const];
+  requireAvd(new Set(source.map(part => part.kind)).size === source.length
+    && source.every(part => part.cents === null || validCents(part.cents))
+    && source.reduce((sum, part) => sum + (part.cents ?? 0), 0) === capitalCents, "PAYOUT_ORIGIN_INVALID", "capital");
+  const paid = source.map(part => {
+    const bps = part.kind === "funded" ? fundedBps : part.kind === "unfunded" ? unfundedBps : 0;
+    const [amount] = splitBalance(euros(part.cents ?? 0), [bps]);
+    return { kind: part.kind, cents: outputCents(amount, at) };
+  });
+  const retained = subtractPositions(source, paid);
+  const lumpCents = paid.reduce((sum, part) => sum + part.cents, 0);
+  const unfunded = source.find(part => part.kind === "unfunded")?.cents ?? 0;
+  const fullUnfunded = unfunded > 0 && paid.some(part => part.kind === "unfunded" && part.cents === unfunded);
+  return { capitalCents, lumpCents, planStartCents: capitalCents - lumpCents, paid, retained, fullUnfunded };
+}
+
+export type UnionPayoutSplit = ReturnType<typeof splitUnionPayout>;
+
+function subtractPositions(positions: PayoutPositions, paid: PayoutPositions): PayoutPositions {
+  return positions.map(part => ({ kind: part.kind,
+    cents: part.cents === null ? null : part.cents - (paid.find(row => row.kind === part.kind)?.cents ?? 0) }));
+}
+
 /** Split a model amount in the same proportions, closing cent differences by cumulative rounding. */
 function proportional(cents: number, weights: readonly number[]) {
   const total = weights.reduce((sum, part) => sum + part, 0);
@@ -62,21 +90,24 @@ export type PayoutRow = {
 };
 
 export function attributePlan(result: { capitalCents: number; planStartCents: number; rows: readonly PayoutRow[] },
-  start: string, positions: PayoutPositions | null | undefined) {
+  start: string, positions: PayoutPositions | null | undefined, selective?: UnionPayoutSplit | null) {
   const available = payoutAttribution(result.capitalCents, positions)(result.capitalCents);
   const allocate = (amount: number, basis: PayoutPositions) => {
     const values = proportional(amount, basis.map(part => part.cents ?? 0));
     return basis.map((part, i) => ({ kind: part.kind, cents: part.cents === null ? null : values[i] }));
   };
-  const lump = allocate(result.capitalCents - result.planStartCents, available);
-  let balance = difference(available, lump);
+  const lump = selective?.paid ?? allocate(result.capitalCents - result.planStartCents, available);
+  const remaining = selective
+    ? positions ? subtractPositions(available, lump) : selective.retained
+    : difference(available, lump);
+  let balance = remaining;
   return {
     lump: { month: start, positions: lump },
     rows: result.rows.map(row => {
       const opening = balance;
       const charges = row.costCents ?? 0;
       const change = row.balanceCents + row.paidCents + charges - row.openingCents;
-      const spread = allocate(Math.abs(change), row.openingCents ? opening : available);
+      const spread = allocate(Math.abs(change), row.openingCents ? opening : selective ? remaining : available);
       const earnings = change < 0 ? spread.map(part => ({ ...part, cents: part.cents === null ? null : -part.cents })) : spread;
       const grown = difference(opening, earnings.map(part => ({ ...part, cents: part.cents === null ? null : -part.cents })));
       const costs = allocate(charges, grown);
@@ -102,9 +133,10 @@ export type SeparatePayoutCost = {
 };
 
 export function calculateDynamicPayout(capitalCents: number, start: string, endExclusive: string,
-  annualBps: number, lumpBps: number, costs: readonly SeparatePayoutCost[] = []) {
+  annualBps: number, lumpBps: number, costs: readonly SeparatePayoutCost[] = [],
+  options?: { interval: 12 | 36; selective?: UnionPayoutSplit }) {
   const count = payoutDuration(start, endExclusive);
-  const split = payoutSplit(capitalCents, lumpBps, start);
+  const split = options?.selective ?? payoutSplit(capitalCents, lumpBps, start);
   requireAvd(Number.isInteger(annualBps) && annualBps >= CUSTOMER_RETURN.minBps && annualBps <= CUSTOMER_RETURN.maxBps,
     "TOTAL_RETURN_RANGE", "payoutReturn");
   const factor = monthlyFactor(SCALE + basisPoints(annualBps), "payoutReturn");
@@ -120,7 +152,7 @@ export function calculateDynamicPayout(capitalCents: number, start: string, endE
   const rows = Array.from({ length: count }, (_, i) => {
     const month = shiftMonth(start, i);
     const openingCents = outputCents(balance, month);
-    if (i % 12 === 0) scheduledCents = outputCents(balance / BigInt(count - i), month);
+    if (i % (options?.interval ?? 12) === 0) scheduledCents = outputCents(balance / BigInt(count - i), month);
     const grown = advanceSavingsMonth(balance, factor, 0n);
     const charge = costByMonth.get(month) ?? 0n;
     const available = grown > charge ? grown - charge : 0n;
