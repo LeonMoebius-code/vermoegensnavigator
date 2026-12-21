@@ -31,6 +31,36 @@ export function netOrigin(cashflow: NetCashflow, shareOfUnknownUnfunded: number 
   return { positions, known, unknown };
 }
 
+export function netCashEventsForOrigin(cashflow: NetCashflow, origin: ReturnType<typeof netOrigin>,
+  assumptionBps: number | null, year: number, confirmedClosing: boolean) {
+  if (assumptionBps === null || origin.unknown === 0) {
+    return netCashEvents(cashflow, origin.positions, year, confirmedClosing);
+  }
+  const documented = netCashEvents(cashflow, netOrigin(cashflow, null).positions, year, confirmedClosing);
+  if (cashflow.selective && !cashflow.settlement) {
+    // The remaining contributions belong to the documented unfunded pool.
+    // A modeled unfunded share stays open for tax, even after that pool closes.
+    const fundedBps = BigInt(10000 - assumptionBps);
+    return { ...documented, events: documented.events.map(event => {
+      const openCents = event.grossCents - event.fundedCents - event.unfundedCents;
+      // Round down the funded assumption to keep fractional unresolved amounts open.
+      const assumedFunded = Number(BigInt(openCents) * fundedBps / 10000n);
+      return assumedFunded === 0 ? event : {
+        ...event, fundedCents: event.fundedCents + assumedFunded, documentedFundedCents: event.fundedCents,
+      };
+    }) };
+  }
+  const modeled = netCashEvents(cashflow, origin.positions, year, confirmedClosing);
+  const documentedById = new Map(documented.events.map(event => [event.id, event]));
+  return { ...modeled, events: modeled.events.map(event => {
+    const proof = documentedById.get(event.id);
+    return {
+      ...event, documentedFundedCents: proof?.fundedCents ?? 0, documentedUnfundedCents: proof?.unfundedCents ?? 0,
+      documentedUnfundedValueCents: proof?.unfundedValueCents ?? null, documentedFinal: proof?.final,
+    };
+  }) };
+}
+
 export function netCashEvents(cashflow: NetCashflow, positions: PayoutPositions, annuityYear: number, confirmedClosing = false) {
   const { start, plan, lumpCents, capitalCents, annuityCents, settlement } = cashflow;
   const events: PayoutEvent[] = [];

@@ -6,7 +6,7 @@ import {
 } from "../app/domain/retirement/payout-tax";
 import { netPayoutYear, taxPayoutEvents, voluntaryContribution, type PayoutEvent, type TaxMethod } from "../app/domain/retirement/payout-net";
 import { calculateDynamicPayout, splitUnionPayout } from "../app/domain/retirement/product-payout";
-import { netCashEvents, netOrigin } from "../app/presentation/retirement/payout-net-events";
+import { netCashEvents, netCashEventsForOrigin, netOrigin } from "../app/presentation/retirement/payout-net-events";
 import { deflatorFor, BERLIN_CALENDAR, reservePrice } from "../app/domain/retirement/premium-price";
 import { euros, signedOutputCents } from "../app/domain/retirement/model-decimal";
 
@@ -433,4 +433,49 @@ test("HU02-15–17: selective lump attribution and documented final accounts car
   const [onlyEvent] = netCashEvents(onlyCashflow, [positions[1]], 2041).events;
   assert.equal(onlyEvent.grossCents, 5000000);
   assert.equal(onlyEvent.final, false);
+});
+
+test("HU02 HOLD-01: an estimated unfunded share has no contribution basis from another pool", () => {
+  const start = "2041-01", capitalCents = 25000000;
+  const positions = [{ kind: "funded", cents: 10000000 }, { kind: "unfunded", cents: 5000000 },
+    { kind: "unknown", cents: 10000000 }] as const;
+  const selective = splitUnionPayout(capitalCents, positions, 3000, 10000, start);
+  assert.deepEqual([selective.lumpCents, selective.planStartCents], [8000000, 17000000]);
+  const plan = calculateDynamicPayout(capitalCents, start, "2059-01", 0, 0, [], { interval: 12, selective });
+  const cashflow = { start, capitalCents, lumpCents: selective.lumpCents, positions, selective, plan,
+    annuityCents: null, settlement: false };
+  const holding = { context: "new", taxStart: "2027-01-02", birth: "1974-01-02" } as const;
+  const estimate = (share: number | null, confirmedClosing: boolean, contributionCents = 4000000) => {
+    const { events } = netCashEventsForOrigin(cashflow, netOrigin(cashflow, share), share, 2041, confirmedClosing);
+    assert.equal(events.filter(row => row.kind === "lump").length, 1);
+    assert.equal(events.reduce((total, row) => total + BigInt(row.grossCents), 0n), plan.totalCents);
+    return taxPayoutEvents(events, { holding, annuityAge: null, contributionCents });
+  };
+  const insurance = { kind: "voluntary", ceilingCents: 581250, minimumCents: 120000, existingCents: 570000,
+    relevantBps: 10000, healthBps: 1750, careBps: 250 } as const;
+  const year = (rows: ReturnType<typeof estimate>) => rows.filter(row => row.month.startsWith("2041-"));
+  const options = { tax: assumedTax, insurance, loss: "open", specialContributions: { [start + ":lump"]: 5500 } } as const;
+  assert.equal(estimate(10000, false)[0].differenceCents, null);
+  for (const share of [null, 5000, 10000]) {
+    const [lump, ...regular] = estimate(share, true);
+    assert.deepEqual([lump.fundedCents, lump.unfundedCents, lump.usedCents, lump.differenceCents, lump.taxableCents],
+      [3000000, 5000000, 4000000, 1000000, 3500000]);
+    assert(regular.every(row => row.unfundedCents === 0 && row.unknownCents > 0 && row.usedCents === null
+      && row.differenceCents === null && row.taxableCents === null));
+    const rows = year([lump, ...regular]);
+    const net = netPayoutYear(rows, options);
+    assert.equal(net.taxableCents, null);
+    assert(net.rows.every(row => row.netCents === null && row.additionalTax === null
+      && row.contribution === (row.kind === "regular" ? 2250 : 5500)));
+    assert.equal(netPayoutYear(rows, { ...options, taxableProof: { [lump.id]: 3400000 } }).proofConflict, true);
+    const proven = netPayoutYear(rows, { ...options, annualTaxableProof: 4000000 });
+    assert.equal(proven.annual?.taxCents, 1000000);
+  }
+  const funded = netPayoutYear(year(estimate(0, true)), options);
+  assert.equal(funded.taxableCents, 4444448);
+  assert.equal(funded.rows.at(-1)?.netCents, 7119500);
+  const lossRows = year(estimate(10000, true, 6000000));
+  assert.equal(lossRows[0].differenceCents, -1000000);
+  assert.equal(netPayoutYear(lossRows, options).taxableCents, null);
+  assert.equal(netPayoutYear(lossRows, { ...options, loss: "ignore" }).taxableCents, null);
 });

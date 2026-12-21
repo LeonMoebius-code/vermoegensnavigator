@@ -3,7 +3,7 @@ import { netPayoutYear, taxPayoutEvents, type Insurance, type TaxMethod } from "
 import { PAYOUT_TAX_REFERENCE, centsShare, isBps } from "../../domain/retirement/payout-tax";
 import { parseEuroCents } from "./direct-grant-adapter";
 import { chartMoney, monthLabel } from "./premium-chart";
-import { netCashEvents, netOrigin, type NetCashflow } from "./payout-net-events";
+import { netCashEventsForOrigin, netOrigin, type NetCashflow } from "./payout-net-events";
 import { validPayoutDay } from "./payout-basis";
 import { eventNames, PayoutNetProof, signedEuroCents, type NetContributionProof, type NetTaxProof } from "./payout-net-proof";
 
@@ -87,18 +87,10 @@ export function PayoutNetPanel(props: Props) {
   const initialContribution = parseEuroCents(contributions);
   const confirmClosing = Boolean(advisor && contract && !settlement && active.selective?.fullUnfunded
     && closingProof && closingProof.basisCents === initialContribution);
-  const { events, unsettled } = useMemo(() => {
-    const modeled = netCashEvents(active, originBasis.positions, currentYear, confirmClosing);
-    if (assumptionBps === null || originBasis.unknown === 0) return modeled;
-    const documented = netCashEvents(active, netOrigin(active, null).positions, currentYear, confirmClosing);
-    const documentedById = new Map(documented.events.map(event => [event.id, event]));
-    return { ...modeled, events: modeled.events.map(event => ({
-      ...event, documentedFundedCents: documentedById.get(event.id)?.fundedCents ?? 0,
-      documentedUnfundedCents: documentedById.get(event.id)?.unfundedCents ?? 0,
-      documentedUnfundedValueCents: documentedById.get(event.id)?.unfundedValueCents ?? null,
-      documentedFinal: documentedById.get(event.id)?.final,
-    })) };
-  }, [active, assumptionBps, originBasis, currentYear, confirmClosing]);
+  const { events, unsettled } = useMemo(
+    () => netCashEventsForOrigin(active, originBasis, assumptionBps, currentYear, confirmClosing),
+    [active, originBasis, assumptionBps, currentYear, confirmClosing],
+  );
   const ageValue = /^\d{1,3}$/.test(age) ? Number(age) : null;
   const start = taxStart.trim() || possibleStart;
   const birthBasis = birth.trim() || knownBirth;
@@ -265,20 +257,14 @@ export function PayoutNetPanel(props: Props) {
         {unknown > 0 && <label>Steuerliche Herkunft des offenen Anteils<select value={origin}
           onChange={event => {
             setOrigin(event.target.value as typeof origin);
-            if (cashflow.selective) {
-              setClosingProof(null);
-              setTaxProofs({});
-            }
+            if (cashflow.selective) setTaxProofs({});
           }}>
           <option value="open">Offen lassen</option><option value="funded">Als vollständig gefördert annehmen</option>
           <option value="mix">Geförderten und ungeförderten Anteil schätzen</option>
         </select><small>{money(unknown)} des Startkapitals mit offener Herkunft.</small></label>}
         {origin === "mix" && unknown > 0 && <ReturnField label="Ungeförderter Anteil am offenen Kapital in %" value={share} change={value => {
           setShare(value);
-          if (cashflow.selective) {
-            setClosingProof(null);
-            setTaxProofs({});
-          }
+          if (cashflow.selective) setTaxProofs({});
         }} />}
         {mode === "quick" ? <label>Effektive Zusatzsteuer in %<input inputMode="decimal" value={quickRate} onChange={event => setQuickRate(event.target.value)} />
           <small>Soli und Kirchensteuer im Satz berücksichtigen. Keine Fünftelberechnung.</small>
@@ -343,7 +329,7 @@ export function PayoutNetPanel(props: Props) {
       </div>
       {hasDifference && <details className="avd-payout-details">
         <summary>Steuerliche Beitragsgrundlage für ungeförderte Zahlungen</summary>
-        <p>Tragen Sie die unverbrauchten Beiträge zum ungeförderten Bestand vor der ersten Auszahlung ein. Bei der Belegprüfung zählen die Beiträge zum bereits zugeordneten ungeförderten Bestand. {active.selective && !settlement ? "Die Teilentnahme folgt den zugeordneten Kapitalanteilen."
+        <p>Tragen Sie die unverbrauchten Beiträge zum ungeförderten Bestand vor der ersten Auszahlung ein. Bei der Belegprüfung zählen die Beiträge zum bereits zugeordneten ungeförderten Bestand. {active.selective && !settlement ? "Bei getrennter Teilentnahme gelten die Restbeiträge für den bereits zugeordneten ungeförderten Teilbestand. Für modellhaft ungefördertes Kapital bleibt die Beitragsgrundlage offen."
           : "Zeitwert und Teilzahlungen folgen der proportionalen Modellzuordnung."} Bei Übertragungen oder Nachförderung verwenden Sie die Leistungsmitteilung.</p>
         <div className="avd-payout-proof">
           <ReturnField label="Unverbrauchte ungeförderte Beiträge in Euro" value={contributions} change={value => {
@@ -435,7 +421,9 @@ export function PayoutNetPanel(props: Props) {
           <div><dt>Bruttozufluss</dt><dd>{money(total(net.rows, "grossCents"))}</dd></div>
           <div><dt>Steuerlich anzusetzende Leistung vor Abzügen</dt><dd data-testid="payout-net-taxable">{money(net.taxableCents)}</dd></div>
           {hasDifference && <div><dt>Unterschiedsbetrag vor Halbierung und Verlustausgleich</dt>
-            <dd>{money(rows.some(row => row.method === "difference" && row.unfundedCents > 0 && row.differenceCents === null) ? null
+            <dd>{money(rows.some(row => row.method === "difference" && (
+              row.unfundedCents > 0 && row.differenceCents === null || active.selective && !settlement && row.unknownCents > 0
+            )) ? null
               : rows.reduce((sum, row) => sum + (row.differenceCents ?? 0), 0))}</dd></div>}
           <div><dt>Zusätzliche {mode === "quick" ? "Steuer" : "Einkommensteuer"}</dt><dd data-testid="payout-net-annual-tax">{money(annualOnly ? net.annual?.taxCents ?? null : total(net.rows, "additionalTax"))}</dd></div>
           {mode === "tariff" && <div><dt>Steuerzuschläge</dt><dd>{money(annualOnly ? net.annualSurcharge : total(net.rows, "surcharge"))}</dd></div>}
