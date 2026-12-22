@@ -1,3 +1,4 @@
+import { DEFAULT_NET_PERSONAL } from "./payout-net-panel";
 import { newPremiumIdentity } from "../../domain/retirement/premium-contract";
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { directGrantRuleContext } from "../../domain/retirement/direct-grant-rules";
@@ -86,6 +87,8 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
   const [analysis, setAnalysis] = useState<Analysis>("capital");
   const [showEvidence, setShowEvidence] = useState(false);
   const [payoutSettings, setPayoutSettings] = useState(DEFAULT_PAYOUT);
+  const [netPersonal, setNetPersonal] = useState(DEFAULT_NET_PERSONAL);
+  const [netDetailsOpen, setNetDetailsOpen] = useState(false);
   const [payoutProofs, setPayoutProofs] = useState<PayoutProofs | null>(null);
   const [capitalTerms, setCapitalTerms] = useState(DEFAULT_CAPITAL_TERMS);
   const [stressSettings, setStressSettings] = useState(START_STRESS_SETTINGS);
@@ -354,7 +357,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
     const fresh = emptyCustomerPlan();
     storePlan(fresh); storeAnswers({ ...emptyRetirementAnswers(), year: paymentYear(fresh.capital.start) });
     setChildEndYears({}); setTaxRate("");
-    setYearFocus(0); setPayoutSettings(DEFAULT_PAYOUT); setPayoutProofs(null); setShowEvidence(false);
+    setYearFocus(0); setPayoutSettings(DEFAULT_PAYOUT); setNetPersonal(DEFAULT_NET_PERSONAL); setNetDetailsOpen(false); setPayoutProofs(null); setShowEvidence(false);
   };
 
   const guided = steps.find(s => s.id === step);
@@ -390,6 +393,10 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
     ? savingsFundingYears(activePaymentBasis.timeline, ownBasis.events, { ...answers, otherContract: multipleContracts },
       plan.birthYear, premiumTiming.birthMonth, childEndYears, plan.evidence)
     : [], [activePaymentBasis, ownBasis, answers, plan.birthYear, premiumTiming.birthMonth, childEndYears, plan.evidence, fundingEvidence, multipleContracts]);
+  const taxYears = useMemo(() => existingContract || plan.funding === "special" ? [] : savingsYears.map(year => ({
+    year: year.year, own: year.own, status: year.check.status,
+    eligibleModel: Boolean(year.check.rule && !year.check.otherContract && !year.eligibilityDenied),
+  })), [savingsYears, existingContract, plan.funding]);
   const autoSelection = useMemo(() => activePaymentBasis.effective && activePaymentBasis.timeline
     ? selectSavingsFunding(activePaymentBasis.effective, premiumId, activePaymentBasis.timeline, savingsYears) : null,
   [activePaymentBasis, premiumId, savingsYears]);
@@ -526,10 +533,11 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
           setPayout={payoutMonth => changeTiming({ ...premiumTiming, payoutMonth })} settings={payoutSettings}
           change={settings => { setPayoutSettings(settings); setDirty(true); }} terms={capitalTerms} stressSettings={stressSettings}
           selection={capitalSelection} caseId={premiumId} caseRevision={premiumRevision} fundingEvidence={fundingEvidence}
-          fundingOpen={capitalFundingOpen} screenAllowed={screenAllowed} existingContract={existingContract} previewBlocked={previewBlocked}
+          fundingOpen={capitalFundingOpen} taxYears={taxYears} screenAllowed={screenAllowed} existingContract={existingContract} previewBlocked={previewBlocked}
           multipleContracts={multipleContracts} advisor={advisor} proofs={payoutProofs}
           finderContext={finderContext} selectedProducts={productFinder.selected}
           changeProofs={update => { setPayoutProofs(update); setDirty(true); }}
+          netPersonal={netPersonal} setNetPersonal={setNetPersonal} netDetailsOpen={netDetailsOpen} setNetDetailsOpen={setNetDetailsOpen}
           editCapital={() => navigateA("a4")} editStress={() => { navigateA("a4"); setAnalysis("stress"); setTariffStress(false); }} />
         : <>
         {!referenceCapital && <div className="avd-analysis-topbar avd-development-nav">
@@ -542,7 +550,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
         {!referenceCapital && analysis === "capital" && !showEvidence ? <>
           <CapitalDevelopmentPanel headingRef={title} plan={plan} change={updatePlan} timing={premiumTiming} changeTiming={changeTiming}
             basis={activePaymentBasis} caseId={premiumId} selection={capitalSelection} fundingEvidence={fundingEvidence}
-            fundingOpen={capitalFundingOpen}
+            fundingOpen={capitalFundingOpen} taxYears={taxYears}
             terms={capitalTerms} changeTerms={changeCapitalTerms}
             screenAllowed={screenAllowed}
             paymentIssue={ownBasis?.issue ?? null} usesDossier={Boolean(ownBasis?.usesDossier)} advisor={advisor}
@@ -559,7 +567,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
         </> : !referenceCapital && analysis === "stress" && !(tariffAvailable && tariffStress !== false) ?
           <StressDevelopmentPanel headingRef={title} settings={stressSettings} change={settings => { setStressSettings(settings); setDirty(true); }}
             terms={capitalTerms} changeTerms={changeCapitalTerms} basis={activePaymentBasis} plan={plan} caseId={premiumId}
-            selection={capitalSelection} fundingEvidence={fundingEvidence} fundingOpen={capitalFundingOpen}
+            selection={capitalSelection} fundingEvidence={fundingEvidence} fundingOpen={capitalFundingOpen} taxYears={taxYears}
             existingContract={existingContract} screenAllowed={screenAllowed} selectedProducts={productFinder.selected} payout={premiumTiming.payoutMonth}
             setPayout={payoutMonth => changeTiming({ ...premiumTiming, payoutMonth })}
             birthMonth={premiumTiming.birthMonthAssumed ? "" : premiumTiming.birthMonth} editPlan={() => setAnalysis("capital")}

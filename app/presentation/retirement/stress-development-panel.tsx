@@ -1,3 +1,4 @@
+import type { ModelTaxYear } from "../../domain/retirement/model-tax-origin";
 import { useId, useMemo, useState, type ReactNode, type Ref } from "react";
 import { monthIndex, shiftMonth } from "../../domain/retirement/premium-calendar";
 import { COMFORT_60, COMFORT_100, PRODUCT_IDS, PRODUCT_RETURNS, publicScenarioProduct, withoutLifecycle, type StressProfile } from "../../domain/retirement/stress-profiles";
@@ -9,13 +10,13 @@ import { chosenScenario, lossBps, projectStress, stressCalendar, type Model, typ
 
 const products = PRODUCT_IDS.map(id => ({ id, name: publicScenarioProduct(id).name }));
 const neutral = [
-  ["equity", "100 % Aktien"], ["balanced", "60 % Aktien / 40 % defensiv"],
+  ["equity", "100 % Aktien"], ["equity80", "80 % Aktien / 20 % defensiv"], ["balanced", "60 % Aktien / 40 % defensiv"], ["equity40", "40 % Aktien / 60 % defensiv"],
   ["lifecycle", "Ablaufmanagement"], ["custom", "Freie Aktienquote"],
 ] as const;
 const stressColor = "#126b83", baseColor = "#376284";
 const wholeEuro = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const pct = new Intl.NumberFormat("de-DE", { style: "percent", maximumFractionDigits: 2 });
-const rate = (value: number | null) => value === null ? "Offen" : pct.format(value / 100);
+const rate = (value: number | null) => value === null ? "Offen" : pct.format((value === 0 || Math.abs(value) < .005 ? 0 : value) / 100);
 const readRate = (text: string) => {
   const clean = text.trim().replace(",", ".");
   return clean && Number.isFinite(Number(clean)) ? rate(Number(clean)) : "Offen";
@@ -149,6 +150,12 @@ function StressResults({ result, savingsEnd, scenario, moveCrash, birthYear, bir
       <small>{result.guarantee.cents === null ? "Die Garantiebasis ist unvollständig. " : ""}
         Die Stichtagsgarantie ist separat vom modellierten Marktwert ausgewiesen.</small>
     </aside>}
+    {stressed.rows.at(-1)?.modelOrigin && <details className="avd-payout-details">
+      <summary>Steuerliche Herkunft bei Auszahlbeginn (Modell)</summary>
+      <dl className="avd-payout-evidence">{([["funded","Gefördert"],["unfunded","Ungefördert"],["unknown","Offen"]] as const).map(([part,label]) =>
+        <div key={part}><dt>{label}</dt><dd data-testid={"stress-origin-"+part}>{money(stressed.rows.at(-1)?.modelOrigin?.[part])}</dd></div>)}</dl>
+      <p className="avd-note">Mit Crash und Wertentwicklung. Keine Vertragsnachweise.</p>
+    </details>}
     {pools && <details className="avd-stress-pools">
       <summary>Sicherungsvermögen und Fondsanlage bei Auszahlbeginn</summary>
       <dl>
@@ -209,7 +216,7 @@ function StressResults({ result, savingsEnd, scenario, moveCrash, birthYear, bir
 function Metric({ label, metric, cents, children }: { label: string; metric: string; cents?: number | null; children?: ReactNode }) {
   return <div data-loss={cents != null && cents < 0}>
     <dt>{label}</dt>
-    <dd><span data-testid={`stress-${metric}`} data-cents={cents ?? undefined}>{cents == null ? "Offen" : wholeEuro.format(cents / 100)}</span>
+    <dd><span data-testid={`stress-${metric}`} data-cents={cents ?? undefined}>{cents == null ? "Offen" : wholeEuro.format((cents === 0 ? 0 : cents) / 100)}</span>
       {children}</dd>
   </div>;
 }
@@ -229,10 +236,10 @@ function comparisonNames(scenario: StressProfile) {
 }
 
 export function StressDevelopmentPanel({ settings, change, terms, changeTerms, headingRef, basis, plan, caseId, selection, fundingEvidence,
-  fundingOpen, existingContract, screenAllowed, selectedProducts, payout, setPayout, birthMonth, editPlan, legacy }: {
+  fundingOpen, taxYears, existingContract, screenAllowed, selectedProducts, payout, setPayout, birthMonth, editPlan, legacy }: {
   settings: StressSettings; change: (settings: StressSettings) => void; terms: CapitalTerms; changeTerms: (terms: CapitalTerms) => void;
   headingRef: Ref<HTMLHeadingElement>; basis: ReturnType<typeof timedPaymentBasis>; plan: CustomerPlan; caseId: string;
-  selection: SelectedFunding | null; fundingEvidence: BoundFundingEvidence | null; fundingOpen: boolean; existingContract: boolean;
+  selection: SelectedFunding | null; fundingEvidence: BoundFundingEvidence | null; fundingOpen: boolean; taxYears: readonly ModelTaxYear[]; existingContract: boolean;
   screenAllowed: boolean; selectedProducts: readonly string[]; payout: string; setPayout: (month: string) => void; birthMonth: string;
   editPlan: () => void; legacy?: () => void;
 }) {
@@ -248,9 +255,9 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
   }, [basis.timeline, payout]);
   const result = useMemo(() => screenAllowed && basis.timeline && basis.payments.status === "valid" && scenario
     ? projectStress({ plan, caseId, terms, timeline: basis.timeline, explicitPayout: payout, selection, fundingEvidence, fundingOpen,
-      existingContract, scenario, defensiveReturn: settings.defensive, crashMonth: settings.crash, marketLoss: settings.loss,
+      existingContract, taxYears, scenario, defensiveReturn: settings.defensive, crashMonth: settings.crash, marketLoss: settings.loss,
       compare: settings.compare, now: new Date().toISOString() }) : null,
-  [screenAllowed, basis, scenario, plan, caseId, terms, payout, selection, fundingEvidence, fundingOpen, existingContract, settings]);
+  [screenAllowed, basis, scenario, plan, caseId, terms, payout, selection, fundingEvidence, fundingOpen, taxYears, existingContract, settings]);
   const update = <K extends keyof StressSettings>(key: K, value: StressSettings[K]) => change({ ...settings, [key]: value });
   const month = settings.crash ?? calendar?.defaultMonth ?? "";
   const monthAt = calendar?.months.indexOf(month) ?? -1;
@@ -262,9 +269,18 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
   const setVariant = (next: Variant) => change({ ...settings, variant: next, compare: false,
     equity: (model === "pro" || model === "garantie") && next === "free" ? NaN : settings.equity });
   const selectModel = (next: Model) => change({ ...settings, model: next, variant: "default",
-    equity: next === "custom" ? 60 : 100, compare: false });
+    equity: next === "custom" ? 60 : 100, compare: false,
+    comparisons: (next === "product-open" || Boolean(productOptions[next])) === productMode ? settings.comparisons : [] });
+  const comparisonProfiles = settings.comparisons ?? [];
+  const scenarioKey = (profile: StressProfile) => JSON.stringify(profile);
+  const variants = scenario ? [scenario, ...comparisonProfiles.filter(profile => scenarioKey(profile) !== scenarioKey(scenario) && PRODUCT_IDS.some(id => id === profile.kind) === productMode)].slice(0,3) : [];
+  const comparisonResults = useMemo(() => screenAllowed && basis.timeline && basis.payments.status === "valid" && variants.length > 1
+    ? variants.map(profile => ({ profile, result: projectStress({ plan, caseId, terms, timeline: basis.timeline!, explicitPayout: payout,
+      selection, fundingEvidence, fundingOpen, taxYears, existingContract, scenario: profile, defensiveReturn: settings.defensive,
+      crashMonth: settings.crash, marketLoss: settings.loss, compare: false, now: new Date().toISOString() }) })) : [],
+    [screenAllowed,basis,plan,caseId,terms,payout,selection,fundingEvidence,fundingOpen,taxYears,existingContract,settings,scenario]);
   const presets = calendar ? [
-    { label: "Früh", value: calendar.months[0] },
+    { label: "Früh", value: calendar.months[Math.min(calendar.months.length - 1, Math.max(0, Math.floor(calendar.months.length * .2)))] },
     { label: "5 Jahre vorher", value: monthIndex(calendar.dates.payoutStart!.month) - monthIndex(calendar.months[0]) >= 60
       ? shiftMonth(calendar.dates.payoutStart!.month, -60) : "" },
     { label: "Kurz vor Auszahlung", value: calendar.months.at(-1)! },
@@ -280,6 +296,17 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
         : "Wählen Sie eine Annahme für die Aktienquote."
       : basis.issue ?? (basis.payments.status === "invalid_input" ? basis.payments.message : "Bitte den Sparplan prüfen.");
 
+  const profileName = (profile: StressProfile) => {
+    if (profile.kind === "equity") return "100 % Aktien";
+    if (profile.kind === "balanced") return "60 % Aktien";
+    if (profile.kind === "custom") return `${profile.equity} % Aktien`;
+    if (profile.kind === "lifecycle") return `Ablaufmanagement · ${profile.from} auf ${profile.to} %`;
+    const product = publicScenarioProduct(profile.kind);
+    const parameters = profile.kind === "basis" ? `${profile.before} % vor Sicherungsphase`
+      : profile.kind === "pro" ? profile.stabilizedEquity === undefined ? "Ohne Stabilisierung" : `${profile.stabilizedEquity} % nach Stabilisierung`
+      : profile.kind === "garantie" || profile.kind === "ruv-standard" ? `${profile.equity} % Aktien` : "weights" in profile ? profile.weights.join(" / ") + " %" : "";
+    return product.name + " · " + parameters;
+  };
   const showCompare = scenario && withoutLifecycle(scenario);
   const ownCents = result?.status === "computed" ? result.base.ownPaymentEvents.reduce((sum, item) => sum + item.cents, 0) : null;
   const grantCents = result?.status === "computed" ? result.base.grantEvents.reduce((sum, item) => sum + item.cents, 0) : null;
@@ -400,6 +427,31 @@ export function StressDevelopmentPanel({ settings, change, terms, changeTerms, h
         {legacy && <button type="button" className="secondary" onClick={legacy}>Freigegebenes Tarifprofil öffnen</button>}
       </aside>
     </div>
+    {screenAllowed && scenario && <details className="avd-optional-comparison">
+      <summary>Bis zu drei Anlagekonzepte vergleichen</summary>
+      <p className="avd-note">Aktuelles Profil vormerken und anschließend ein anderes Profil einstellen. Alle Varianten verwenden denselben Crashmonat, Marktverlust, Zahlungsplan und dieselbe Wertbasis. Allgemeine Netto- und produktspezifische Bruttomodelle bleiben getrennt.</p>
+      <div className="avd-compare-toolbar">
+        <button type="button" className="secondary" disabled={comparisonProfiles.length >= 2 || comparisonProfiles.some(profile => scenarioKey(profile) === scenarioKey(scenario))}
+          onClick={() => update("comparisons", [...comparisonProfiles, scenario])}>Aktuelles Profil vormerken</button>
+        {comparisonProfiles.map((profile,i) => <button key={i} type="button" className="secondary"
+          onClick={() => update("comparisons", comparisonProfiles.filter((_,index) => index !== i))}>{profileName(profile)} entfernen</button>)}
+      </div>
+      {comparisonResults.length > 1 && <div className="avd-table-scroll" tabIndex={0} role="region" aria-label="Anlagekonzeptvergleich">
+        <table className="avd-stress-compare" data-testid="stress-profile-comparison">
+          <thead><tr><th scope="col">Anlagekonzept</th><th scope="col">Ohne Crash</th><th scope="col">Mit Crash</th><th scope="col">Differenz</th><th scope="col">Sofortverlust</th><th scope="col">Garantie am Stichtag</th></tr></thead>
+          <tbody>{comparisonResults.map(({profile,result: comparison},i) => {
+            const computed = comparison.status === "computed" ? comparison : null;
+            const event = computed && eventAt(computed.stressed,computed.month);
+            return <tr key={i}><th scope="row">{profileName(profile)}{i === 0 && <small> · Aktuell</small>}</th>
+              <td>{money(computed?.base.specifiedEnd.status === "computed" ? computed.base.specifiedEnd.cents : null)}</td>
+              <td>{money(computed?.stressed.specifiedEnd.status === "computed" ? computed.stressed.specifiedEnd.cents : null)}</td>
+              <td>{money(computed?.endDifferenceCents == null ? null : -computed.endDifferenceCents)}</td>
+              <td>{money(event ? -event.lossCents : null)}</td>
+              <td>{computed?.guarantee ? money(computed.guarantee.cents) : "Nicht angesetzt"}</td></tr>;
+          })}</tbody>
+        </table>
+      </div>}
+    </details>}
     <p className="avd-note">Der einmalige Crash betrifft nur den Aktienanteil. Danach gelten die gewählten Modellrenditen weiter.</p>
   </section>;
 }

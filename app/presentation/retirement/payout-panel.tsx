@@ -1,3 +1,5 @@
+import { PayoutComparison, type Strategy } from "./payout-comparison";
+import type { ModelTaxYear } from "../../domain/retirement/model-tax-origin";
 import { useEffect, useId, useMemo, useState, type Dispatch, type FormEvent, type Ref, type SetStateAction } from "react";
 import { jsonHash } from "../../domain/case/recovery-hash";
 import { requireAvd } from "../../domain/retirement/avd-data";
@@ -21,7 +23,7 @@ import type { ProductId } from "./product-finder-data";
 import type { FinderContext } from "./product-finder-timing";
 import { activeAnnuityProof, annuityProofScope, confirmPayoutProof, currentPayoutProofs, payoutCalendar, payoutPrice, payoutSources, projectPayoutBasis,
   recordPayoutProof, type PayoutProof, type PayoutProofs, type PayoutSource } from "./payout-basis";
-import { PayoutNetPanel } from "./payout-net-panel";
+import { PayoutNetPanel, type NetPersonal } from "./payout-net-panel";
 import type { StressSettings } from "./stress-development";
 
 export type PayoutSettings = ProductPayoutSettings & {
@@ -82,21 +84,25 @@ function PayoutChart({ result, convert, calendar, basisLabel, dynamic }: {
 }) {
   const [selected, inspect] = useState<number | null>(null);
   const months = [calendar.valuationEnd, ...result.rows.map(row => row.month)];
-  const paid = [null, ...result.rows.map(row => convert(row.paidCents, row.month))];
+  const finalExtra = (row: PlanPayout["rows"][number], i: number) => "finalExtraCents" in row ? row.finalExtraCents as number
+    : i === result.rows.length-1 ? Math.max(0,row.paidCents-result.rateCents) : 0;
+  const paid = [null, ...result.rows.map((row,i) => convert(row.paidCents-finalExtra(row,i), row.month))];
+  const last = result.rows.at(-1)!;
+  const closing = finalExtra(last,result.rows.length-1);
   const monthly = { axisLabel: basisLabel, openingLabel: "Planstart",
     age: (month: string) => calendar.age(month === calendar.valuationEnd ? calendar.payout : month) };
   return <div className={`avd-linked-plots avd-payout-plot${dynamic ? " avd-payout-dynamic" : ""}`}>
-    <PremiumChart title="Verbleibendes Kapital" months={months} selected={selected} inspect={inspect}
+    <PremiumChart title="Monatliche Bruttoauszahlung" months={months} selected={selected} inspect={inspect}
       monthly={monthly}
+      series={[{ label: "Auszahlung im Monat", color: "#126b83", primary: true, values: paid }]} />
+    {closing > 0 && <p className="avd-note">Zusätzliche Schlusszahlung {monthLabel(last.month)}: <b>{chartMoney(convert(closing,last.month))}</b></p>}
+    <PremiumChart title="Verbleibendes Kapital" months={months} selected={selected} inspect={inspect}
+      compact monthly={monthly}
       series={[
-        { label: "Restkapital", color: "#126b83", primary: true,
+        { label: "Restkapital", color: "#376284", primary: true,
           values: [convert(result.planStartCents, calendar.payout), ...result.rows.map(row => convert(row.balanceCents, row.month))] },
-        { label: "Auszahlung im Monat", color: "#126b83", tooltipOnly: true,
-          values: paid },
+        { label: "Auszahlung im Monat", color: "#126b83", tooltipOnly: true, values: [null, ...result.rows.map(row => convert(row.paidCents,row.month))] },
       ]} />
-    {dynamic && <PremiumChart title="Monatliche Bruttoauszahlung" months={months} selected={selected} inspect={inspect}
-      compact monthly={{ ...monthly, secondary: true }}
-      series={[{ label: "Auszahlung im Monat", color: "#126b83", primary: true, values: paid }]} />}
   </div>;
 }
 
@@ -169,18 +175,22 @@ function ProofForm({ payout, binding, contractId, productId, save, changeContrac
 }
 
 export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settings, change, terms, stressSettings, selection,
-  caseId, caseRevision, fundingEvidence, fundingOpen, screenAllowed, existingContract, previewBlocked, multipleContracts,
-  advisor, proofs, changeProofs, editCapital, editStress, finderContext, selectedProducts }: {
+  caseId, caseRevision, fundingEvidence, fundingOpen, taxYears, screenAllowed, existingContract, previewBlocked, multipleContracts,
+  advisor, proofs, changeProofs, editCapital, editStress, finderContext, selectedProducts, netPersonal, setNetPersonal, netDetailsOpen, setNetDetailsOpen }: {
   headingRef: Ref<HTMLHeadingElement>; plan: CustomerPlan; basis: ReturnType<typeof timedPaymentBasis>; timing: TimelineDraft;
   setPayout: (month: string) => void; settings: PayoutSettings; change: (settings: PayoutSettings) => void; terms: CapitalTerms;
   stressSettings: StressSettings; selection: SelectedFunding | null; caseId: string; caseRevision: string;
-  fundingEvidence: BoundFundingEvidence | null; fundingOpen: boolean; screenAllowed: boolean; existingContract: boolean;
+  fundingEvidence: BoundFundingEvidence | null; fundingOpen: boolean; taxYears: readonly ModelTaxYear[]; screenAllowed: boolean; existingContract: boolean;
   previewBlocked: boolean; multipleContracts: boolean; advisor: boolean; proofs: PayoutProofs | null;
   changeProofs: Dispatch<SetStateAction<PayoutProofs | null>>;
+  netPersonal: NetPersonal; setNetPersonal: Dispatch<SetStateAction<NetPersonal>>;
+  netDetailsOpen: boolean; setNetDetailsOpen: (open:boolean)=>void;
   editCapital: () => void; editStress: () => void; finderContext: FinderContext; selectedProducts: readonly ProductId[];
 }) {
   const id = useId();
-  const [netVisited, setNetVisited] = useState(false);
+
+  const [comparisonStrategies, setComparisonStrategies] = useState<Strategy[]>([]);
+  const [comparisonOpen, setComparisonOpen] = useState(false);
   const [settlementEligibility, setSettlementEligibility] = useState<SettlementEligibility | null>(null);
   const valueBasis = settings.valueBasis ?? terms.valueBasis;
   const source = settings.source;
@@ -215,9 +225,9 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const modelSource = source === "confirmed" ? "main" : source;
   const projection = useMemo(() => screenAllowed && basis.timeline && calendar && basis.payments.status === "valid" && !previewBlocked
     ? projectPayoutBasis({ plan, caseId, caseRevision, terms, timeline: basis.timeline, calendar, selection, fundingEvidence,
-      fundingOpen, stressSettings, existingContract, now, source: modelSource }) : null,
+      fundingOpen, taxYears, stressSettings, existingContract, now, source: modelSource }) : null,
   [screenAllowed, basis, calendar, previewBlocked, plan, caseId, caseRevision, terms, selection, fundingEvidence, fundingOpen,
-    stressSettings, existingContract, now, modelSource]);
+    taxYears, stressSettings, existingContract, now, modelSource]);
   const model = projection?.status === "computed" ? projection : null;
   const incompatiblePath = Boolean(product && model?.provenance.product && product.id !== model.provenance.product);
   const capital = source === "confirmed" ? confirmed?.cents ?? null : incompatiblePath ? null : model?.nominalCents ?? null;
@@ -247,6 +257,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const conditions = product && calendar ? payoutConditions(product, finderContext, calendar.payout, oldRegime, calendar.assumedDate, termsProof) : [];
   const conditionsMet = conditions.length > 0 && conditions.every(condition => condition.status === "met");
   const conditionsUnmet = conditions.some(condition => condition.status === "unmet");
+  const modelConditionsMet = conditions.length > 0 && conditions.filter(condition => condition.label !== "Auszahltermin").every(condition => condition.status === "met");
   const newRegime = !oldRegime && Boolean(termsProof?.start || !finderContext.existingContract && finderContext.start && finderContext.start >= "2027-01");
   const factorCents = parseEuroCents(settings.factor);
   const lumpBps = parsed.status === "computed" ? parsed.lumpBps : null;
@@ -337,7 +348,10 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
     end, lumpBps, parsed, unionSplit, taxCapital, settings.factor, settings.guarantee, settings.surplus, validCost?.cost]);
   const knownBirth = plan.birthYear && timing.birthMonth && !timing.birthMonthAssumed
     ? `${plan.birthYear}-${timing.birthMonth.padStart(2, "0")}` : "";
+  const resetFormAssumptions = () => setNetPersonal(prev => ({ ...prev, insuranceDraft:{...prev.insuranceDraft,relevant:""} }));
   const pickProduct = (value: PayoutSettings["product"]) => {
+    resetFormAssumptions();
+    setComparisonStrategies([]);
     const retainedEnd = !product && settings.endAgeEdited ? settings.endAge : settings.productEndAge;
     change({ ...settings, product: value, form: "plan", productEndAge: retainedEnd, fundedLump: "0", unfundedLump: "0",
       source: source === "confirmed" ? "main" : source });
@@ -370,7 +384,8 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
       <div className="avd-payout-main">
         {product && <div className="avd-payout-product-heading"><strong>{product.name}</strong>
           <span>{annuity ? "Lebenslange Leibrente" : dynamic ? "Dynamischer Fondsplan" : "Fondsplan mit neutraler Modellrate"}</span></div>}
-        {product && !conditionsMet && <p className="avd-note avd-payout-condition">{conditionsUnmet
+        {product && modelConditionsMet && (source !== "confirmed" || !termsProof?.start) && <p className="avd-note">Tarifliche Voraussetzungen im Modell erfüllt. Tatsächlicher Vertragsnachweis separat offen.</p>}
+        {product && !modelConditionsMet && <p className="avd-note avd-payout-condition">{conditionsUnmet
           ? "Eine tarifliche Voraussetzung ist im gewählten Szenario nicht erfüllt. Berechenbare Beträge dienen als Modellorientierung."
           : "Tarifliche Voraussetzungen sind offen. Die Bruttoleistung dient als Modellorientierung."}</p>}
         {computed && calendar && (firstRate !== null || capitalOnly) && split ? <>
@@ -398,10 +413,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
               <div><dt>{annuity ? "Verrentungskapital" : "Kapital für Monatszahlungen"}</dt><dd data-testid="payout-start-capital">{chartMoney(computed.convert(split.planStartCents, calendar.payout))}</dd></div>
             </dl>
           </div>
-          {!previewBlocked && <details className="avd-net avd-payout-details"
-            onToggle={event => { if (event.currentTarget.open) setNetVisited(true); }}>
-            <summary>Netto berechnen</summary>
-            {netVisited && <PayoutNetPanel key={netScope}
+          {!previewBlocked && <PayoutNetPanel key={netScope}
             cashflow={{ start: calendar.payout, capitalCents: split.capitalCents, lumpCents: split.lumpCents, plan: result,
               positions: taxCapital, selective: unionSplit, annuityCents: computed.rate?.rateCents ?? null, settlement: false }}
             rates={computed.rate ? { model: computed.rate.rateCents, guarantee: activeOffer?.guaranteedCents ?? null,
@@ -409,8 +421,11 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             eligible={newRegime && !conditionsUnmet} canSettle={Boolean(settlement?.eligible)} today={today}
             contract={actualContract} advisor={advisor} assessedAge={startingAge}
             knownBirth={knownBirth} possibleStart={termsProof?.start || (!existingContract ? finderContext.start ?? "" : "")}
-            priceLabel={caption} convert={computed.convertSigned} />}
-          </details>}
+            priceLabel={caption} convert={computed.convertSigned}
+            realConvert={(cents, month) => {
+              try { const price = model?.price ?? payoutPrice(terms, now); return signedOutputCents(deflatorFor(price)(euros(cents),month),month); }
+              catch { return null; }
+            }} personal={netPersonal} changePersonal={setNetPersonal} detailsOpen={netDetailsOpen} changeDetailsOpen={setNetDetailsOpen} />}
           {result && lastMonth && <>
             <PayoutChart key={`${calendar.payout}:${lastMonth}:${source}:${settings.product}`} dynamic={dynamic}
               result={result} calendar={calendar} convert={computed.convert} basisLabel={caption} />
@@ -418,6 +433,8 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             <p className="avd-note avd-payout-total"><span>Nominale Auszahlungen insgesamt{result.lumpCents > 0 ? " einschließlich Teilkapital" : ""}</span>
               <b data-testid="payout-total">{sumMoney(result.totalCents)}</b></p>
           </>}
+          <PayoutComparison key={settings.product} settings={settings} saved={comparisonStrategies} save={setComparisonStrategies} open={comparisonOpen} onOpen={setComparisonOpen} guaranteedRate={activeOffer?.guaranteedCents ?? null}
+            context={{calendar, capital:split.capitalCents, product, positions:taxCapital, cost:costProof?.cost, convert:computed.convert}} />
         </> : <div className="avd-development-empty" role="status">
           <strong>Monatliche Auszahlung offen</strong>
           <p>{incompatiblePath ? "Der gewählte A4-Produktpfad gehört zu einem anderen Produkt. Wählen Sie eine passende Kapitalquelle."
@@ -474,7 +491,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             : "Steuerliche Herkunft teilweise oder vollständig offen. Die Bruttoauszahlung ist davon unabhängig."}</p>
           {taxCapital?.some(part => part.kind !== "unknown" && part.cents !== null) && <dl className="avd-payout-evidence">
             {taxCapital.map(part => <div key={part.kind}>
-              <dt>{part.kind === "funded" ? source === "confirmed" ? "Geförderter Kapitalanteil laut Beleg" : "Kapital aus zugeordneten Zulagen"
+              <dt>{part.kind === "funded" ? source === "confirmed" ? "Geförderter Kapitalanteil laut Beleg" : "Geförderter Kapitalanteil im Modell"
                 : part.kind === "unfunded" ? "Ungeförderter Kapitalanteil" : "Kapital mit offener Zuordnung"}</dt>
               <dd>{part.cents === null ? "Offen" : chartMoney(part.cents)}</dd>
             </div>)}
@@ -498,7 +515,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
           </select>
         </label>}
         {ruv && product && <label><span id={id + "-form"}>Auszahlform</span>
-          <select aria-labelledby={id + "-form"} value={annuity ? "annuity" : "plan"} onChange={event => update("form", event.target.value === "annuity" ? "annuity" : "plan")}>
+          <select aria-labelledby={id + "-form"} value={annuity ? "annuity" : "plan"} onChange={event => { resetFormAssumptions(); update("form", event.target.value === "annuity" ? "annuity" : "plan"); }}>
             <option value="plan">Fondsgebundener Auszahlplan</option>
             {product.annuity.status === "public" && <option value="annuity">Lebenslange Leibrente</option>}
           </select>
@@ -537,6 +554,8 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
             <small id={id + "-costs"}>Nach Produkt- und Anlagekosten, vor Steuern.</small></label>
         </>}
         {union ? <>
+          <h3 className="avd-control-heading">Teilkapital zum Auszahlbeginn</h3>
+          <p className="avd-note">Nur zugeordnetes Kapital ist für die getrennte Entnahme verfügbar.</p>
           <label><span id={id + "-funded-lump"}>Entnahme aus gefördertem Kapital in %</span>
             <input inputMode="decimal" value={settings.fundedLump} aria-labelledby={id + "-funded-lump"} aria-describedby={id + "-funded-limit"}
             aria-invalid={parsed.status === "O" && parsed.path === "fundedLump"} onChange={event => update("fundedLump", event.target.value)} />

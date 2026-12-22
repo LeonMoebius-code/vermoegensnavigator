@@ -8966,3 +8966,27 @@ body[data-print-mode="customer"] .internal-only {
 .avd-net-result p { margin: 9px 0 0; }
 .avd-net-result .avd-payout-hero strong { font-size: clamp(1.7rem, 3.2vw, 2.65rem); }
 .avd-net .avd-payout-proof label:not(.retirement-checkbox) { align-content: start; }
+
+.avd-net-overview { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:10px; margin:10px 0; }
+.avd-net-overview > div { background:#f6fafb; border:1px solid var(--avd-edge); border-radius:8px; padding:12px; min-width:0; }
+.avd-net-overview dt { color:var(--avd-subtle); font-size:.8rem; }
+.avd-net-overview dd { color:var(--navy); font-size:clamp(1.05rem,2vw,1.5rem); font-weight:700; margin:6px 0 0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.avd-net-overview small { display:block; font-size:.75rem; color:var(--avd-subtle); margin-top:4px; }
+.avd-workspace .avd-payout-plot .avd-chart:first-of-type svg { height:clamp(190px,29vh,275px); }
+.avd-workspace .avd-payout-plot .avd-chart-compact { height:clamp(128px,17vh,180px); }
+.avd-control-heading { font-size:.95rem; margin:10px 0 0; color:var(--navy); }
+.avd-optional-comparison { margin:14px 0; padding:12px; border:1px solid var(--avd-edge); border-radius:8px; background:#fff; min-width:0; }
+.avd-optional-comparison > summary { cursor:pointer; font-weight:650; color:var(--navy); }
+.avd-compare-toolbar { display:flex; flex-wrap:wrap; gap:8px; margin:9px 0; }
+.avd-compare-toolbar button { white-space:normal; text-align:left; overflow-wrap:anywhere; }
+.avd-optional-comparison table { width:100%; min-width:490px; border-collapse:collapse; font-size:.84rem; }
+.avd-optional-comparison :is(th,td) { text-align:left; padding:9px; vertical-align:top; border-bottom:1px solid var(--avd-edge); }
+.avd-optional-comparison td { font-variant-numeric:tabular-nums; }
+.avd-optional-comparison .avd-table-scroll { max-height:none; overflow-x:auto; }
+.avd-optional-comparison table { min-width:630px; table-layout:auto; }
+.avd-optional-comparison table :is(th,td) { min-width:135px; white-space:normal; overflow-wrap:normal; word-break:normal; }
+.avd-optional-comparison table :is(th,td):first-child { min-width:145px; }
+.avd-optional-comparison table thead th { white-space:normal; }
+@container retirement-journey (max-width:430px) {
+  .avd-net-overview { grid-template-columns:minmax(0,1fr); }
+}

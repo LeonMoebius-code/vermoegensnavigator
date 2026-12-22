@@ -1,3 +1,4 @@
+import type { ModelTaxYear } from "../../domain/retirement/model-tax-origin";
 import { useId, useMemo, type CSSProperties, type Ref } from "react";
 import { AvdError } from "../../domain/retirement/avd-data";
 import { CUSTOMER_RETURN, parseCustomerTotalReturn } from "../../domain/retirement/premium-series";
@@ -11,7 +12,7 @@ import { chartMoney, monthLabel, PremiumChart, type ChartSeries } from "./premiu
 import { monthIndex } from "../../domain/retirement/premium-calendar";
 
 const percent = (bps: number) => (bps / 100).toLocaleString("de-DE", { maximumFractionDigits: 2 }) + "\u00a0%";
-const colors = { opening: "#536580", own: "#1467a0", grants: "#884c82", growth: "#177365", loss: "#a42d48", balance: "#073566" };
+const colors = { opening: "#536580", own: "#1467a0", grants: "#884c82", growth: "#237b71", loss: "#a42d48", balance: "#073566" };
 const money = (value: number | null) => value === null ? "Offen" : chartMoney(value);
 const issueText = (issue: string) => {
   if (issue.startsWith("OWN_") && issue.endsWith("_OPEN")) return ownPaymentIssueText(issue);
@@ -46,7 +47,7 @@ function CapitalPlot({ result, birthYear, birthMonth }: { result: Projection; bi
     { ...parts[0], values: points.map(p => p.opening), band: { from: points.map(() => 0), to: points.map(p => p.opening) } },
     { ...parts[1], values: points.map(p => p.own), band: { from: points.map(p => p.opening), to: points.map(p => p.opening + p.own) } },
     { ...parts[2], values: points.map(p => p.grants), band: { from: points.map(p => p.opening + p.own), to: before } },
-    { ...parts[3], color: "#b8dfd3", values: points.map(p => p.growth), band: { from: before, to: balance, side: "positive" } },
+    { ...parts[3], color: "#90cbbc", values: points.map(p => p.growth), band: { from: before, to: balance, side: "positive" } },
     { label: "Wertverlust", color: colors.loss, values: [], band: { from: before, to: balance, side: "negative" }, detail: false },
     ...scenarios.map((scenario, i) => ({ label: percent(scenario.rate), dashed: true, dashPattern: i === 0 ? "4 3" : "10 4",
       color: i === 0 ? "#935020" : "#08706e", values: scenario.points?.map(p => p.balance) ?? [] })),
@@ -83,6 +84,11 @@ function CapitalPlot({ result, birthYear, birthMonth }: { result: Projection; bi
       <dt>{part.label}</dt><dd data-testid={`capital-${part.key}`}>{money(end[part.key])}</dd>
       {part.key === "growth" && hasLoss && <small className="avd-development-loss-key">Schraffur zeigt Wertverlust</small>}
     </div>)}</dl>
+    {result.modelOrigin && <details className="avd-development-extra"><summary>Steuerliche Herkunft im Modell</summary>
+      <dl className="avd-development-parts">{([["funded","Gefördert"],["unfunded","Ungefördert"],["unknown","Offen"]] as const).map(([key,label]) =>
+        <div key={key}><dt>{label}</dt><dd data-testid={"capital-origin-"+key}>{money(result.modelOrigin![key])}</dd></div>)}</dl>
+      <p className="avd-note">Einschließlich Wertentwicklung. Bei eindeutiger unmittelbarer Förderberechtigung werden eigene Modellbeiträge bis 1.800 € pro Beitragsjahr anteilig als gefördert angenommen. Unklare Zahlungen und Anfangsbestände bleiben offen. Keine Vertrags- oder Beitragsnachweise.</p>
+    </details>}
     {advantage !== null && <div className="avd-development-advantage">
       <span>{issue ? "Berechenbarer Kapitalvorteil" : "Kapitalvorteil"} durch Zulagen inkl. Wertentwicklung</span>
       <strong data-testid="capital-advantage">{money(advantage)}</strong>
@@ -92,10 +98,10 @@ function CapitalPlot({ result, birthYear, birthMonth }: { result: Projection; bi
 }
 
 export function CapitalDevelopmentPanel({ headingRef, plan, change, timing, changeTiming, basis, caseId, selection, fundingEvidence,
-  fundingOpen, terms, changeTerms, paymentIssue, usesDossier, screenAllowed, advisor, editFunding }: {
+  fundingOpen, taxYears, terms, changeTerms, paymentIssue, usesDossier, screenAllowed, advisor, editFunding }: {
   headingRef: Ref<HTMLHeadingElement>; plan: CustomerPlan; change: ChangeCustomerPlan; timing: TimelineDraft;
   changeTiming: (draft: TimelineDraft) => void; basis: ReturnType<typeof timedPaymentBasis>; caseId: string;
-  selection: SelectedFunding | null; fundingEvidence: BoundFundingEvidence | null; fundingOpen: boolean; terms: CapitalTerms;
+  selection: SelectedFunding | null; fundingEvidence: BoundFundingEvidence | null; fundingOpen: boolean; taxYears: readonly ModelTaxYear[]; terms: CapitalTerms;
   changeTerms: (terms: CapitalTerms) => void; paymentIssue: string | null; usesDossier: boolean;
   screenAllowed: boolean; advisor: boolean; editFunding: () => void;
 }) {
@@ -104,8 +110,8 @@ export function CapitalDevelopmentPanel({ headingRef, plan, change, timing, chan
   const { payments, timeline } = basis;
   const error = payments.status === "invalid_input" ? payments : null;
   const result = useMemo(() => screenAllowed && timeline && payments.status === "valid"
-    ? projectCapitalDevelopment(plan, caseId, terms, timeline, selection, fundingEvidence, fundingOpen, new Date().toISOString()) : null,
-  [screenAllowed, plan, caseId, terms, timeline, selection, fundingEvidence, fundingOpen, payments]);
+    ? projectCapitalDevelopment(plan, caseId, terms, timeline, selection, fundingEvidence, fundingOpen, new Date().toISOString(), taxYears) : null,
+  [screenAllowed, plan, caseId, terms, timeline, selection, fundingEvidence, fundingOpen, taxYears, payments]);
   const holdings = timing.mode === "holdings_only", usingAge = timing.mode === "end_age";
   const setField = (key: "monthly" | "end" | "initial" | "oneOff" | "oneOffMonth", value: string) => change(p => {
     const next = { ...p.capital, [key]: value };

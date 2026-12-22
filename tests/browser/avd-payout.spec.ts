@@ -220,7 +220,9 @@ test("A5.1: touch exploration closes outside the chart", async ({ browser, baseU
     await expect(chart(page).locator(".avd-chart-tooltip")).toBeVisible();
     await page.locator(".avd-payout-controls h2").tap();
     await expect(chart(page).locator(".avd-chart-tooltip")).toHaveCount(0);
-    await page.touchscreen.tap(plot.x + 20, plot.y + 30);
+    await svg.scrollIntoViewIfNeeded();
+    const resumed = (await svg.boundingBox())!;
+    await page.touchscreen.tap(resumed.x + 20, resumed.y + 30);
     await expect(chart(page).locator(".avd-chart-tooltip")).toBeVisible();
   } finally { await page.context().close(); }
 });
@@ -836,6 +838,8 @@ test("A5.3: lifetime annuity reports a full calendar year and uses the selected 
   await page.getByLabel("Vollendetes Alter bei Rentenbeginn").fill("67");
   await quickRate(page).fill("25");
   await netInsurance(page).selectOption("private");
+  await expect(page.getByLabel("Kalenderjahr der Nettoansicht")).toHaveValue("2036");
+  await page.getByLabel("Kalenderjahr der Nettoansicht").selectOption("2035");
   await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
   await expect(yearlyTaxable(page)).toHaveText(money(765));
   await page.getByLabel("Kalenderjahr der Nettoansicht").selectOption("2036");
@@ -1189,7 +1193,7 @@ test("HU02: Union recalculates at the model interval and preserves the neutral p
   await endAge(page).fill("85");
   await expect(rate(page)).toHaveText(money(1157.41 / 1.02 ** (97 / 12)));
   await product(page).selectOption("neutral");
-  await expect(monthly).toHaveCount(0);
+  await expect(monthly).toBeVisible(); // Neutral plan now prioritizes monthly payments, too.
   await expect(lump(page)).toHaveValue("0");
   await expect(endAge(page)).toHaveValue("90");
 });

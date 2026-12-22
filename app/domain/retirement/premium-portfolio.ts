@@ -1,3 +1,4 @@
+import { OriginLedger, type OriginParts } from "./model-tax-origin";
 import { jsonHash } from "../case/recovery-hash";
 import { requireAvd } from "./avd-data";
 import { ASSET_CLASSES, type AssetClass } from "./model-input";
@@ -284,6 +285,7 @@ export function portfolioRows(input: {
   readonly costs: PortfolioCosts;
   readonly payments: ReadonlyMap<string, readonly Cashflow[]>;
   readonly cashflowOrders: readonly CashflowOrder[];
+  readonly originPayments?: ReadonlyMap<string, OriginParts>;
 }) {
   const { months, timeline, profile, opening, returns, stress, costs, payments, cashflowOrders } = input;
   const windows = profileWindows(profile, timeline);
@@ -326,6 +328,7 @@ export function portfolioRows(input: {
   let balances: readonly bigint[] = hybrid
     ? splitBalance(opening, hybridWeights(hybrid.securedOpeningBps, hybrid.fundWeightsBps), HYBRID_WEIGHT_BASE)
     : splitBalance(opening, profile.openingWeightsBps);
+  const origin = input.originPayments ? new OriginLedger(balances,input.originPayments) : null;
   let blocked: Open | null = null;
   return months.map((month, index) => {
     if (blocked) return { month, outcome: blocked } as const;
@@ -335,8 +338,11 @@ export function portfolioRows(input: {
       const window = matches[0];
       if (window.fromMonth === month && window.openingAction === "HOLDINGS_SWITCH")
         balances = splitBalance(sumBalances(balances), window.targetWeightsBps);
+      origin?.rebalance(balances);
       const rules = scheduledAllocation(allocation, month, index, balances, window);
+      origin?.rebalance(rules.opening);
       balances = rules.opening.map((balance, i) => balance === 0n ? 0n : applyFactor(balance, growth(month, positions[i].assetClass)));
+      origin?.resize(balances);
       let stressValuation: StressValuation | null = null;
       let stressDetails: { eventId: string; exposedCents: number; postMarketCents: number; lossCents: number } | null = null;
       if (stress?.month === month) {
@@ -373,7 +379,12 @@ export function portfolioRows(input: {
         }
         bookedCostCents = outputCents(charged, month);
       }
-      for (const event of asOrdered(events, cashflowOrders, month)) balances = moveCash(balances, event, rules.cash, rules.denominator);
+      origin?.resize(balances);
+      for (const event of asOrdered(events, cashflowOrders, month)) {
+        const before = balances;
+        balances = moveCash(balances, event, rules.cash, rules.denominator);
+        origin?.payment(event,before,balances);
+      }
       const policy = allocation.policy;
       const endAction = actionAt(profile, orders, month, index, rules.target, months[0]);
       const total = sumBalances(balances);
@@ -387,13 +398,14 @@ export function portfolioRows(input: {
       } else if (endAction) {
         balances = splitBalance(total, endAction.weightsBps, rules.denominator);
       }
+      origin?.rebalance(balances);
       const positionCents = balances.map(value => outputCents(value, month));
       const actualWeights = balances.map(value => total === 0n ? null : Number(value * 10_000_000n / total) / 1000);
       const exposures = exposureFor(positions, balances, month);
       const equityShare = exposures.some(value => value === null) ? null : portfolioShare(sumBalances(exposures.map(value => value ?? 0n)), total);
       const asBps = (weights: readonly number[]) => weights.map(weight => weight * 10000 / rules.denominator);
       const fundPools = hybrid ? { secured: balances[0], fund: total - balances[0] } : null;
-      return { month, outcome: { status: "computed", total, positionCents, actualWeights, stress: stressDetails, stressValuation, equityShare, fundPools,
+      return { month, outcome: { status: "computed", total, origin: origin?.total() ?? null, positionCents, actualWeights, stress: stressDetails, stressValuation, equityShare, fundPools,
         profileWindowId: window.id, targetWeightsBps: asBps(rules.target), cashflowWeightsBps: asBps(rules.cash),
         endAction: endAction ?? "NO_END_ACTION", bookedCostCents } } as const;
     } catch (error) {
