@@ -1,3 +1,4 @@
+import type { ModelTaxYear } from "../../domain/retirement/model-tax-origin";
 import { AvdError } from "../../domain/retirement/avd-data";
 import { euros, signedOutputCents } from "../../domain/retirement/model-decimal";
 import { open, type FundingPerspective } from "../../domain/retirement/premium-contract";
@@ -33,19 +34,19 @@ export function annualCapital(curve: Curve) {
 }
 
 export function capitalModelBasis(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
-  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, now: string, valuationEnd?: string) {
+  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, now: string, valuationEnd?: string, taxYears: readonly ModelTaxYear[] = []) {
   const { savings, ownIssue, historicalOnly } = premiumPaymentInputs(plan, caseId, selection, timeline, fundingEvidence, valuationEnd);
   const { price, inflation } = premiumPriceTerms(terms);
   const reservation = terms.valueBasis === "real" ? reservePrice(price, BERLIN_CALENDAR, now, inflation) : null;
   const perspective: FundingPerspective = historicalOnly ? "NUR_BELEGTE_HISTORIE"
     : savings.funding ? "BEDINGT_KOMBINIERT" : "OHNE_ZULAGEN";
-  return { savings, ownIssue, reservation, perspective };
+  return { savings: { ...savings, modelTaxYears: taxYears }, ownIssue, reservation, perspective };
 }
 
 export function capitalModelCurves(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
-  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, now: string, valuationEnd?: string) {
+  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, now: string, valuationEnd?: string, taxYears: readonly ModelTaxYear[] = []) {
   const rate = parseCustomerTotalReturn(terms.netReturn);
-  const { savings, ownIssue, reservation, perspective } = capitalModelBasis(plan, caseId, terms, timeline, selection, fundingEvidence, now, valuationEnd);
+  const { savings, ownIssue, reservation, perspective } = capitalModelBasis(plan, caseId, terms, timeline, selection, fundingEvidence, now, valuationEnd, taxYears);
   const evaluate = (annualBps: number, basis: FundingPerspective, valueBasis = terms.valueBasis, priceBasis = reservation, trackFundingCapital = false) =>
     calculateCurve({ ...savings, profiles: [] }, {
       id: `capital:${basis}:${annualBps}`, scenarioVersion: String(annualBps),
@@ -56,10 +57,10 @@ export function capitalModelCurves(plan: CustomerPlan, caseId: string, terms: Ca
 }
 
 export function projectCapitalDevelopment(plan: CustomerPlan, caseId: string, terms: CapitalTerms, timeline: Timeline,
-  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, fundingOpen: boolean, now: string) {
+  selection: SelectedFunding | null, fundingEvidence: BoundFundingEvidence | null, fundingOpen: boolean, now: string, taxYears: readonly ModelTaxYear[] = []) {
   try {
     const { rate, savings, ownIssue, reservation, perspective, evaluate } =
-      capitalModelCurves(plan, caseId, terms, timeline, selection, fundingEvidence, now);
+      capitalModelCurves(plan, caseId, terms, timeline, selection, fundingEvidence, now, undefined, taxYears);
     const funding = savings.funding;
     const primary = evaluate(rate, perspective);
     if (primary.status === "O") return primary;
@@ -71,7 +72,7 @@ export function projectCapitalDevelopment(plan: CustomerPlan, caseId: string, te
     }) : [];
     const without = terms.compareWithout && !ownIssue ? evaluate(rate, "OHNE_ZULAGEN") : null;
     return { status: "computed" as const, rate, issue, points: annualCapital(primary.value), monthly: primary.value.rows, scenarios,
-      without: without?.status === "computed" ? annualCapital(without.value) : null, price: reservation,
+      without: without?.status === "computed" ? annualCapital(without.value) : null, price: reservation, modelOrigin: primary.value.rows.at(-1)?.modelOrigin ?? null,
       otherValue: oppositeEndValue(terms, now, (basis, priceBasis) => evaluate(rate, perspective, basis, priceBasis)) };
   } catch (error) {
     if (!(error instanceof AvdError)) throw error;

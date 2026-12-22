@@ -1,3 +1,4 @@
+import type { ModelTaxYear } from "../../domain/retirement/model-tax-origin";
 import { jsonHash } from "../../domain/case/recovery-hash";
 import { type GuaranteeYears, type HybridPools, type SeparatePayoutCost, type SmallPensionRate, type Surplus, type TaxPosition } from "../../domain/retirement/product-payout";
 import { requireAvd } from "../../domain/retirement/avd-data";
@@ -54,6 +55,16 @@ export type PayoutProofs = {
   readonly hybrid?: { scope: string; reference: string; pools: HybridPools };
   readonly cost?: { scope: string; reference: string; cost: SeparatePayoutCost };
 };
+
+/** A plan proof belongs to the confirmed capital/contract/tariff scope,
+ * not to the form currently displayed. The caller supplies the existing scope. */
+export function boundPayoutCost(proof: PayoutProofs["cost"], documentedScope: string) {
+  return documentedScope && proof?.scope === documentedScope ? proof : null;
+}
+
+export function payoutCostForPlan(proof: NonNullable<PayoutProofs["cost"]> | null, start: string, endExclusive: string) {
+  return proof && proof.cost.month >= start && proof.cost.month < endExclusive ? proof : null;
+}
 
 export type PayoutProofScope = {
   readonly binding: string;
@@ -145,7 +156,7 @@ const partialFunding = new Set(["A2_FUNDING_INCOMPLETE", "FUNDING_SELECTION_OPEN
 export function projectPayoutBasis(args: {
   plan: CustomerPlan; caseId: string; caseRevision: string; terms: CapitalTerms; timeline: Timeline;
   calendar: ReturnType<typeof payoutCalendar>; selection: SelectedFunding | null; fundingEvidence: BoundFundingEvidence | null;
-  fundingOpen: boolean; stressSettings: StressSettings; existingContract: boolean; now: string;
+  fundingOpen: boolean; taxYears?: readonly ModelTaxYear[]; stressSettings: StressSettings; existingContract: boolean; now: string;
   source: Exclude<PayoutSource, "confirmed">;
 }) {
   const { plan, caseId, caseRevision, terms, timeline, calendar, selection, fundingEvidence,
@@ -162,7 +173,7 @@ export function projectPayoutBasis(args: {
       const scenario = chosenScenario(stressSettings);
       requireAvd(scenario && (!alternate || stressSettings.compare), "PAYOUT_SOURCE_OPEN", "stress");
       const result = projectStress({ plan, caseId, terms: nominal, timeline, explicitPayout: calendar.payout, selection, fundingEvidence,
-        fundingOpen, existingContract, scenario, defensiveReturn: stressSettings.defensive, crashMonth: stressSettings.crash,
+        fundingOpen, existingContract, taxYears: args.taxYears, scenario, defensiveReturn: stressSettings.defensive, crashMonth: stressSettings.crash,
         marketLoss: stressSettings.loss, compare: alternate, now });
       if (result.status === "O") return result;
       const chosen = !alternate ? (source === "stress" ? result.stressed : result.base)
@@ -186,7 +197,7 @@ export function projectPayoutBasis(args: {
       grantRemainderOpen = result.fundingIssue !== null;
     } else {
       const { rate, ownIssue, perspective, evaluate } = capitalModelCurves(plan, caseId, nominal, timeline,
-        selection, fundingEvidence, now, calendar.valuationEnd);
+        selection, fundingEvidence, now, calendar.valuationEnd, args.taxYears);
       requireAvd(!ownIssue, ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments");
       requireAvd(source === "main" || source === "without" && terms.compareWithout
         || (source === "lower" || source === "higher") && terms.scenarios, "PAYOUT_SOURCE_OPEN", "capital");
@@ -210,10 +221,11 @@ export function projectPayoutBasis(args: {
         ?? (payment.contractId === null && !fundingEvidence ? caseId : fundingEvidence?.data.documentedYears.get(ownPaymentYear(payment))?.personId) ?? null;
       return { ...payment, personId, regime: reference?.regimeVersion ?? null, attribution: payment.kind === "grant" ? "funded" : "unknown" };
     });
-    const traceable = curve.traceableGrantCapitalCents ?? null;
-    const funded = traceable === 0 && !curve.grantEvents.length ? null : traceable;
+    const origin = curve.rows.at(-1)?.modelOrigin;
     const taxCapital: readonly Position[] = [
-      { kind: "funded", cents: funded }, { kind: "unfunded", cents: null }, { kind: "unknown", cents: balance.cents - (funded ?? 0) },
+      { kind: "funded", cents: origin?.funded || (origin?.unknown === 0 ? 0 : null) },
+      { kind: "unfunded", cents: origin?.unfunded || (origin?.unknown === 0 ? 0 : null) },
+      { kind: "unknown", cents: origin?.unknown ?? balance.cents },
     ];
     let price = null;
     try { price = payoutPrice(terms, now); }

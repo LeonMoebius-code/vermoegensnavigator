@@ -1,6 +1,7 @@
+import { modelOriginPayments, OriginLedger, originCents, type ModelTaxYear, type OriginParts } from "./model-tax-origin";
 import { jsonHash } from "../case/recovery-hash";
 import { requireAvd } from "./avd-data";
-import { advanceSavingsMonth, basisPoints, euros, monthlyFactor, outputCents, signedOutputCents } from "./model-decimal";
+import { advanceSavingsMonth, applyFactor, basisPoints, euros, monthlyFactor, outputCents, signedOutputCents } from "./model-decimal";
 import { SCALE } from "./projection-decimal";
 import { valuationMonths, type Timeline } from "./premium-calendar";
 import { deflatorFor, priceComparisonBasis, type PriceReservation } from "./premium-price";
@@ -49,6 +50,7 @@ export interface SavingsInputs {
   readonly own: readonly Cashflow[];
   readonly funding: FundingRegister | null;
   readonly profiles: readonly AllocationProfile[];
+  readonly modelTaxYears?: readonly ModelTaxYear[];
 }
 
 function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspective: FundingPerspective, contractId: string | null) {
@@ -87,11 +89,12 @@ function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspect
 }
 
 function singleRateRows(months: readonly string[], opening: bigint, annualBps: number,
-  cost: bigint, payments: ReadonlyMap<string, readonly Cashflow[]>, trackFundingCapital: boolean) {
+  cost: bigint, payments: ReadonlyMap<string, readonly Cashflow[]>, trackFundingCapital: boolean, originPayments?: ReadonlyMap<string, OriginParts>) {
   requireAvd(Number.isSafeInteger(annualBps), "TOTAL_RETURN_INVALID", "totalReturn");
   const annual = SCALE + basisPoints(annualBps);
   const factor = monthlyFactor(annual - cost, "totalReturn"), grossFactor = monthlyFactor(annual, "totalReturn");
   let capital = opening, gross = opening, grantCapital = 0n;
+  const origin = originPayments ? new OriginLedger([opening], originPayments) : null;
   let blocked: Open | null = null;
   return months.map(month => {
     if (blocked) return { month, outcome: blocked } as const;
@@ -100,13 +103,23 @@ function singleRateRows(months: readonly string[], opening: bigint, annualBps: n
       const grants = (payments.get(month) ?? []).reduce((value, event) => event.kind === "grant" ? value + euros(event.cents) : value, 0n);
       grantCapital = advanceSavingsMonth(grantCapital, factor, grants);
     }
+    if (origin) {
+      let running = applyFactor(capital, factor);
+      origin.resize([running]);
+      for (const event of payments.get(month) ?? []) {
+        const before = running; running += euros(event.cents);
+        if (running >= 0n && before >= 0n) origin.payment(event,[before],[running]);
+        else origin.invalidate();
+      }
+    }
     capital = advanceSavingsMonth(capital, factor, paid);
     gross = advanceSavingsMonth(gross, grossFactor, paid);
+    if (capital >= 0n) origin?.resize([capital]);
     if (capital < 0n || gross < 0n) {
       blocked = open("UNTERDECKUNG", "cashflow", month);
       return { month, outcome: blocked } as const;
     }
-    return { month, outcome: { status: "computed", total: capital, gross, grantCapital } } as const;
+    return { month, outcome: { status: "computed", total: capital, gross, grantCapital, origin: origin?.total() ?? null } } as const;
   });
 }
 
@@ -126,6 +139,7 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
     requireAvd(curve.valueBasis !== "real" || price, "PRICE_OPEN", "price");
     if (model.mode === "ETF_BRUTTO") requireAvd(curve.perspective === "OHNE_ZULAGEN", "ETF_REFERENCE_UNFUNDED", "funding");
     const { byMonth, ownScoped, grants, fundingIssues, hasReinvestment, dependency } = paymentBasis(inputs, months, curve.perspective, curve.contractId);
+    const originPayments = inputs.modelTaxYears ? modelOriginPayments(ownScoped, inputs.modelTaxYears, curve.perspective) : undefined;
     let profileIdentity: { id: string; version: string; hash: string; anchor: Timeline["payoutStart"] } | null = null;
     let productGuarantee: ReturnType<typeof guaranteeFor> | null = null;
     let costEvidence: Evidence | null = null;
@@ -133,7 +147,7 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
     let portfolio: ReturnType<typeof portfolioRows> | null = null;
     let scalar: ReturnType<typeof singleRateRows> | null = null;
     if (model.mode === "NEUTRAL" || model.mode === "ETF_BRUTTO") {
-      scalar = singleRateRows(months, opening, model.annualBps, 0n, byMonth, trackFundingCapital);
+      scalar = singleRateRows(months, opening, model.annualBps, 0n, byMonth, trackFundingCapital, originPayments);
     } else if (model.mode === "M1") {
       requireAvd(catalog, "PRODUCT_CATALOG_OPEN", "catalog");
       const cost = costsFor(catalog, "M1", model.product, model.cost);
@@ -147,7 +161,7 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
       if (terms) { costMode = "K1"; costEvidence = terms.costEvidence; }
       portfolio = portfolioRows({ months, timeline: inputs.timeline, opening, profile: model.profile, returns: model.returns,
         stress: model.stress, costs: terms ? portfolioCostFactor(terms.ratio) : { mode: "gross" },
-        payments: byMonth, cashflowOrders: [] });
+        payments: byMonth, cashflowOrders: [], originPayments });
     } else if (model.mode === "M2") {
       requireAvd(catalog, "PRODUCT_CATALOG_OPEN", "catalog");
       const configuration = inputs.profiles.filter(item => item.product.product.hash === model.product.product.hash
@@ -201,6 +215,7 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
         cashflowWeightsBps: allocation.cashflowWeightsBps, endAction: allocation.endAction, bookedCostCents: allocation.bookedCostCents,
       } : null;
       return { month, balance: { status: "computed", cents: outputCents(value, month) }, ownCents, grantCents,
+        modelOrigin: numeric.origin ? originCents(numeric.origin, month, deflate) : null,
         grossCents: gross === null ? null : outputCents(gross, month),
         K1EndDifferenceCents: model.mode === "M1" && gross !== null ? signedOutputCents(gross - value, month) : null,
         portfolio: portfolioState } as const;

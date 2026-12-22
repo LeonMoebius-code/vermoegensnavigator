@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent, type Dispatch, type SetStateAction } from "react";
 import { netPayoutYear, taxPayoutEvents, type Insurance, type TaxMethod } from "../../domain/retirement/payout-net";
 import { PAYOUT_TAX_REFERENCE, centsShare, isBps } from "../../domain/retirement/payout-tax";
 import { parseEuroCents } from "./direct-grant-adapter";
@@ -21,6 +21,9 @@ type Props = {
   possibleStart: string;
   priceLabel: string;
   convert: (cents: number, month: string) => number;
+  realConvert: (cents: number, month: string) => number | null;
+  personal: NetPersonal; changePersonal: Dispatch<SetStateAction<NetPersonal>>;
+  detailsOpen: boolean; changeDetailsOpen: (open: boolean) => void;
 };
 
 const percent = (raw: string) => {
@@ -34,6 +37,13 @@ const defaultInsurance = {
   ceiling: "", minimum: "", existing: "", relevant: "", health: "", care: "",
   reference: "manual" as "manual" | keyof typeof germanyBBG,
 };
+export const DEFAULT_NET_PERSONAL = {
+  mode: "quick" as "quick" | "tariff", quickRate: "", assessment: "single" as "single" | "joint",
+  income: "", allowance: "", deductions: {} as Record<number,string>, solidarity: "open" as "open" | "apply" | "none",
+  church: "", insuranceStatus: "open" as Insurance["kind"],
+  insuranceDraft: defaultInsurance, year: null as number | null,
+};
+export type NetPersonal = typeof DEFAULT_NET_PERSONAL;
 type ContributionEvidence = {
   scope: string;
   estimates: Record<string, string>;
@@ -45,8 +55,16 @@ function ReturnField({ label, value, change }: { label: string; value: string; c
 }
 
 export function PayoutNetPanel(props: Props) {
-  const { cashflow, rates, eligible, canSettle, today, contract, advisor, assessedAge, knownBirth, possibleStart, priceLabel, convert } = props;
-  const [mode, setMode] = useState<"quick" | "tariff">("quick");
+  const { cashflow, rates, eligible, canSettle, today, contract, advisor, assessedAge, knownBirth, possibleStart, priceLabel, convert, realConvert, personal, changePersonal, detailsOpen, changeDetailsOpen } = props;
+  const { mode, quickRate, assessment, income, allowance, deductions, solidarity, church, insuranceStatus, insuranceDraft: personalInsurance } = personal;
+  const [surcharge, setSurcharge] = useState<Record<number,string>>({});
+  const [relevant, setRelevant] = useState("");
+  const insuranceDraft = { ...personalInsurance, relevant };
+  const set = <K extends keyof NetPersonal>(key: K) => (value: NetPersonal[K]) => changePersonal(prev => ({ ...prev, [key]: value }));
+  const setMode = set("mode"), setQuickRate = set("quickRate"), setAssessment = set("assessment"), setIncome = set("income"),
+    setAllowance = set("allowance"), setDeductions = set("deductions"), setSolidarity = set("solidarity"), setChurch = set("church"),
+    setInsuranceStatus = set("insuranceStatus"), setYear = set("year");
+  const setInsuranceDraft = (value: typeof defaultInsurance) => { setRelevant(value.relevant); set("insuranceDraft")({ ...value, relevant:"" }); };
   const [origin, setOrigin] = useState<"open" | "funded" | "mix">("open");
   const [share, setShare] = useState("");
   const [contributions, setContributions] = useState("");
@@ -56,22 +74,21 @@ export function PayoutNetPanel(props: Props) {
   const [birth, setBirth] = useState("");
   const [age, setAge] = useState("");
   const [loss, setLoss] = useState<"open" | "ignore" | "offset">("open");
-  const [quickRate, setQuickRate] = useState("");
-  const [assessment, setAssessment] = useState<"single" | "joint">("single");
-  const [income, setIncome] = useState("");
-  const [allowance, setAllowance] = useState("");
-  const [deductions, setDeductions] = useState<Record<number, string>>({});
-  const [solidarity, setSolidarity] = useState<"open" | "apply" | "none">("open");
-  const [church, setChurch] = useState("");
-  const [surcharge, setSurcharge] = useState<Record<number, string>>({});
-  const [insuranceStatus, setInsuranceStatus] = useState<Insurance["kind"]>("open");
-  const [insuranceDraft, setInsuranceDraft] = useState(defaultInsurance);
   const [rateChoice, setRateChoice] = useState<keyof AnnuityChoices>("model");
   const [settle, setSettle] = useState(false);
   const [settlementProofUntil, setSettlementProofUntil] = useState("");
   const [settlementProofIssue, setSettlementProofIssue] = useState(false);
   const startYear = Number(cashflow.start.slice(0, 4));
-  const [year, setYear] = useState(startYear);
+  const lastYear = Number(cashflow.plan?.rows.at(-1)?.month.slice(0,4) ?? (cashflow.annuityCents !== null ? 9999 : startYear));
+  const firstFullYear = cashflow.annuityCents !== null ? startYear + Number(!cashflow.start.endsWith("-01") && startYear < 9999)
+    : (() => {
+      const counts = new Map<number,number>();
+      for (const row of cashflow.plan?.rows ?? []) {
+        const year = Number(row.month.slice(0,4)); counts.set(year,(counts.get(year) ?? 0)+1);
+      }
+      return [...counts].find(([,months])=>months===12)?.[0] ?? startYear;
+    })();
+  const year = personal.year !== null && personal.year >= startYear && personal.year <= lastYear ? personal.year : firstFullYear;
   const [taxProofs, setTaxProofs] = useState<Record<string, NetTaxProof | undefined>>({});
   const documentedSettlement = Boolean(advisor && contract && settlementProofUntil && settlementProofUntil >= today);
   const settlement = canSettle && (settle || documentedSettlement);
@@ -169,6 +186,24 @@ export function PayoutNetPanel(props: Props) {
   };
   const monthlyNet = closingOpen || net.taxableCents === null ? null : average("netCents", true);
   const afterTax = average("afterIncomeTax", true);
+  const knownFunded = regular.reduce((sum,row) => sum + row.fundedCents, 0);
+  const knownFundedTax = mode === "quick" && percent(quickRate) !== null && regular.length > 0
+    ? centsShare(centsShare(knownFunded, percent(quickRate)!, 10000), 1, regular.length) : null;
+  const isOneOff = !regularNet.length && net.rows.length > 0;
+  const overviewRows = isOneOff ? net.rows : regularNet;
+  const overviewDivisor = isOneOff ? 1 : overviewRows.length;
+  const overviewValue = (field: "grossCents" | "netCents" | "contribution" | "afterIncomeTax") => {
+    const nominal = total(overviewRows,field);
+    return nominal === null || !overviewDivisor ? null : centsShare(nominal,1,overviewDivisor);
+  };
+  const overviewGross = overviewValue("grossCents"), overviewContribution = overviewValue("contribution");
+  const overviewNet = closingOpen || net.taxableCents === null ? null : overviewValue("netCents");
+  const overviewAfterTax = overviewValue("afterIncomeTax");
+  const overviewAfterKV = overviewGross === null || overviewContribution === null ? null : overviewGross-overviewContribution;
+  const realNet = overviewNet === null ? null : (() => {
+    const values = overviewRows.map(row => row.netCents === null ? null : realConvert(row.netCents, row.month));
+    return values.length && values.every(value => value !== null) ? centsShare(values.reduce<number>((sum,value) => sum + (value ?? 0),0),1,overviewDivisor) : null;
+  })();
   const annualContribution = total(net.rows, "contribution");
   const annualGross = total(net.rows, "grossCents");
   const annualNet = annualOnly
@@ -213,7 +248,18 @@ export function PayoutNetPanel(props: Props) {
     clearEventEvidence();
     event.currentTarget.reset();
   };
-  return <div className="avd-net-body">
+  return <>
+    <dl className="avd-net-overview" aria-label="Brutto, Netto und Kaufkraft">
+      <div><dt>{isOneOff ? "Einmalig brutto" : "Ø Brutto monatlich"} · {currentYear} · nominal</dt><dd>{money(overviewGross)}</dd></div>
+      <div><dt>{isOneOff ? "Einmalig Modellnetto" : "Ø Modellnetto monatlich"} · {currentYear} · nominal</dt><dd data-testid="payout-net-overview">{money(overviewNet)}</dd>
+        {overviewNet === null && overviewAfterKV !== null && <small>Nach KV/PV: {money(overviewAfterKV)} · Gesamtnetto offen</small>}
+        {overviewNet === null && overviewAfterTax !== null && <small>Nach ESt: {money(overviewAfterTax)} · Gesamtnetto offen</small>}
+        {overviewNet === null && knownFundedTax !== null && knownFunded > 0 && <small>Geschätzte ESt auf bekannten Förderanteil: {money(knownFundedTax)}</small>}</div>
+      <div><dt>Netto in heutiger Kaufkraft</dt><dd>{money(realNet)}</dd></div>
+    </dl>
+    <details className="avd-net avd-payout-details" open={detailsOpen} onToggle={event => changeDetailsOpen(event.currentTarget.open)}>
+      <summary>Netto berechnen</summary>
+      <div className="avd-net-body">
       <div className="avd-net-top">
         <div className="avd-segment" role="group" aria-label="Steuerberechnung">
           <button type="button" aria-pressed={mode === "quick"} onClick={() => {
@@ -267,7 +313,7 @@ export function PayoutNetPanel(props: Props) {
           if (cashflow.selective) setTaxProofs({});
         }} />}
         {mode === "quick" ? <label>Effektive Zusatzsteuer in %<input inputMode="decimal" value={quickRate} onChange={event => setQuickRate(event.target.value)} />
-          <small>Soli und Kirchensteuer im Satz berücksichtigen. Keine Fünftelberechnung.</small>
+          <small>Illustrative Annahme. Soli und Kirchensteuer im Satz berücksichtigen. Keine Fünftelberechnung.</small>
           {!quickRate && <button type="button" className="avd-savings-link" onClick={() => setQuickRate("25")}>Mit beispielhaften 25 % rechnen</button>}
         </label> : <>
           <label>Veranlagung<select aria-label="Veranlagung" value={assessment} onChange={event => setAssessment(event.target.value === "joint" ? "joint" : "single")}>
@@ -321,6 +367,7 @@ export function PayoutNetPanel(props: Props) {
             <div><dt>Zusätzliche KV/PV</dt><dd>{money(total([row], "contribution", true))}</dd></div>
           </dl>;
         })}
+        {monthlyNet === null && knownFundedTax !== null && knownFunded > 0 && <p>Teilberechnung: geschätzte Zusatzsteuer auf den zugeordneten geförderten Anteil im Monatsdurchschnitt (nominal): <b>{money(knownFundedTax)}</b>. Gesamte Steuer bleibt offen.</p>}
         {annualOnly && net.annual && <p>Der Nachweis enthält eine Jahressumme. Die zusätzliche Steuer lässt sich damit für das Jahr berechnen. Die Zuordnung zu einzelnen Zahlungen bleibt offen.</p>}
         {net.proofConflict && <p>Der Steuernachweis widerspricht der Auszahlungsgrundlage. Prüfen Sie die Beträge und berichtigen Sie die betroffene Grundlage ausdrücklich.</p>}
         {taxProof && !net.proofConflict && net.taxableCents === null && <p>Die Steuer bleibt offen, bis die steuerlichen Bestandteile und ein möglicher Verlust geklärt sind.</p>}
@@ -440,5 +487,5 @@ export function PayoutNetPanel(props: Props) {
       </p>
       {insurance.kind === "private" && <p className="avd-note">Die private Versicherungsprämie bleibt bei der Schätzung unberücksichtigt. Die Auszahlung erzeugt für sich allein keinen einkommensabhängigen Aufschlag.</p>}
       {annuity && eligible && <p className="avd-note">Bei einer qualifizierten lebenslangen Zusatzrente können Freibeträge in der Grundsicherung gelten (§ 82 SGB XII).</p>}
-  </div>;
+  </div></details></>;
 }

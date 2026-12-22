@@ -104,7 +104,7 @@ export function fundingCheck(a: RetirementAnswers, birthYear: string, startYear:
     ? directEntitlement(secondaryEmployment, a.additionalCondition, a.additionalUnder67, ruleYear, ageDifference) : false;
   const needsHousehold = primary === false && secondary === false;
   const needsPartner = needsHousehold && a.household === "yes";
-  const status = primary === true || secondary === true ? "direct"
+  const status: "direct" | "indirect" | "ineligible" | "open" = primary === true || secondary === true ? "direct"
     : needsHousehold && (a.household === "no" || needsPartner && (a.partner === "none" || a.partner === "old")) ? "ineligible"
     : needsPartner && a.partner === "new" ? "indirect" : "open";
   const eligible = status === "direct" || status === "indirect";

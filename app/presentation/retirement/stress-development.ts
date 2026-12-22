@@ -1,3 +1,4 @@
+import type { ModelTaxYear } from "../../domain/retirement/model-tax-origin";
 import type { PortfolioPolicy } from "../../domain/retirement/premium-portfolio";
 import { requireAvd } from "../../domain/retirement/avd-data";
 import { monthIndex, shiftMonth, valuationMonths, type Timeline } from "../../domain/retirement/premium-calendar";
@@ -11,7 +12,7 @@ import { parseStressLoss } from "./premium-product-configuration";
 import type { CustomerPlan } from "./customer-plan-adapter";
 import type { BoundFundingEvidence, SelectedFunding } from "./premium-plan-adapter";
 
-export type Model = StressProfile["kind"] | "product-open";
+export type Model = StressProfile["kind"] | "product-open" | "equity80" | "equity40";
 export type Variant = "default" | "free" | "100" | "60" | "20" | "40";
 type Mix = typeof COMFORT_100;
 export interface StressSettings {
@@ -29,6 +30,7 @@ export interface StressSettings {
   readonly fund: Mix;
   readonly secured: number;
   readonly compare: boolean;
+  readonly comparisons?: readonly StressProfile[];
 }
 
 export const START_STRESS_SETTINGS: StressSettings = {
@@ -42,6 +44,8 @@ export function chosenScenario(s: StressSettings): StressProfile | null {
     case "product-open": return null;
     case "equity": case "balanced": return { kind: model };
     case "custom": return { kind: model, equity };
+    case "equity80": return { kind: "custom", equity: 80 };
+    case "equity40": return { kind: "custom", equity: 40 };
     case "lifecycle": return { kind: model, from, to, years };
     case "basis": return variant === "100" ? { kind: model, before: 100, phase2: 100, phase3: 100 }
       : variant === "free" ? { kind: model, before: equity, phase2, phase3 } : { kind: model, before: equity };
@@ -86,13 +90,13 @@ export function lossBps(text: string) {
 
 export function projectStress(args: { plan: CustomerPlan; caseId: string; terms: CapitalTerms; timeline: Timeline;
   explicitPayout: string; selection: SelectedFunding | null; fundingEvidence: BoundFundingEvidence | null;
-  fundingOpen: boolean; scenario: StressProfile; defensiveReturn: string; crashMonth: string | null;
+  fundingOpen: boolean; taxYears?: readonly ModelTaxYear[]; scenario: StressProfile; defensiveReturn: string; crashMonth: string | null;
   marketLoss: string; compare: boolean; existingContract: boolean; now: string }) {
   try {
     const { plan, caseId, terms, timeline, explicitPayout, selection, fundingEvidence, fundingOpen, now } = args;
     const { dates, months, defaultMonth } = stressCalendar(timeline, explicitPayout);
     const { savings, ownIssue, reservation, perspective } = capitalModelBasis(
-      plan, caseId, terms, timeline, selection, fundingEvidence, now, dates.valuationEnd);
+      plan, caseId, terms, timeline, selection, fundingEvidence, now, dates.valuationEnd, args.taxYears);
     requireAvd(!ownIssue, ownIssue ?? "OWN_PAYMENT_INVALID", "ownPayments");
     const inputs = { ...savings, timeline: { ...savings.timeline, payoutStart: dates.payoutStart }, profiles: [] };
     const month = args.crashMonth ?? defaultMonth;

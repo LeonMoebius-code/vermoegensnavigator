@@ -38,10 +38,10 @@ const axisNumber = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const money = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 const percent = new Intl.NumberFormat("de-DE", { style: "percent", maximumFractionDigits: 2 });
 export const monthLabel = (month: string) => month.slice(5) + "/" + month.slice(0, 4);
-export const chartMoney = (cents: number) => money.format(cents / 100);
+export const chartMoney = (cents: number) => money.format((cents === 0 ? 0 : cents) / 100);
 
 function scaleFor(series: readonly ChartSeries[], isPercent: boolean, bandsUsePlotCoordinates: boolean) {
-  if (isPercent) return { low: 0, high: 100, ticks: [0, 25, 50, 75, 100] };
+  if (isPercent) return { low: 0, high: 100, ticks: [0, 20, 40, 60, 80, 100] };
   const values = series.flatMap(({ values, band, jump, tooltipOnly }) => {
     if (tooltipOnly) return [];
     const coordinates = band ? [...band.from, ...band.to.map((value, i) => {

@@ -401,7 +401,9 @@ test("A4.2 POLISH: short windows deduplicate shortcuts and a zero balance has no
   await expect(metric(page, "equity-before")).toHaveText("Offen");
   await expect(metric(page, "end-difference").locator("..").locator("small")).toHaveCount(0);
   await field(page, "Angenommener Auszahlbeginn").fill("2032-01");
-  await expect(presets.getByRole("button")).toHaveCount(2);
+  await expect(presets.getByRole("button")).toHaveCount(3);
+  await presets.getByRole("button", { name: "Früh" }).click();
+  await expect(field(page, "Crashmonat")).toHaveValue("2028-01");
   await presets.getByRole("button", { name: "Kurz vor Auszahlung" }).click();
   await expect(field(page, "Crashmonat")).toHaveValue("2031-12");
   await field(page, "Angenommener Auszahlbeginn").fill("2029-01");
