@@ -10,7 +10,6 @@ import { publishedProductCatalog } from "../../domain/retirement/published-produ
 import { calculateNeutralPayout } from "../../domain/retirement/neutral-payout";
 import { modelIssue, open } from "../../domain/retirement/premium-contract";
 import { BERLIN_CALENDAR, deflatorFor } from "../../domain/retirement/premium-price";
-import { parseCustomerTotalReturn } from "../../domain/retirement/premium-series";
 import type { CapitalTerms } from "./capital-development";
 import type { CustomerPlan } from "./customer-plan-adapter";
 import { chartMoney, monthLabel, PremiumChart } from "./premium-chart";
@@ -18,10 +17,10 @@ import { ownPaymentIssueText, type timedPaymentBasis, type BoundFundingEvidence,
 import type { TimelineDraft } from "./premium-timeline";
 import { parseEuroCents } from "./direct-grant-adapter";
 import { AnnuityProofForm, HybridDetails, ProductPayoutDetails, SeparateCostDetails, SmallPensionDetails, type SettlementEligibility } from "./payout-advice-details";
-import { DEFAULT_PRODUCT_PAYOUT, matchesProductPlan, modeledHybridPools, payoutConditions, payoutProducts, productPlanEnd, type ProductPayoutSettings } from "./payout-advice";
+import { DEFAULT_PRODUCT_PAYOUT, matchesProductPlan, modeledHybridPools, parsePayoutReturn, payoutConditions, payoutProducts, productPlanEnd, type ProductPayoutSettings } from "./payout-advice";
 import type { ProductId } from "./product-finder-data";
 import type { FinderContext } from "./product-finder-timing";
-import { activeAnnuityProof, annuityProofScope, confirmPayoutProof, currentPayoutProofs, payoutCalendar, payoutPrice, payoutSources, projectPayoutBasis,
+import { activeAnnuityProof, annuityProofScope, boundPayoutCost, confirmPayoutProof, currentPayoutProofs, payoutCalendar, payoutCostForPlan, payoutPrice, payoutSources, projectPayoutBasis,
   recordPayoutProof, type PayoutProof, type PayoutProofs, type PayoutSource } from "./payout-basis";
 import { PayoutNetPanel, type NetPersonal } from "./payout-net-panel";
 import type { StressSettings } from "./stress-development";
@@ -238,7 +237,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
       requireAvd(union || /^-?\d{1,2}(?:[.,]\d{1,2})?$/.test(settings.lump) && lumpBps >= 0 && lumpBps <= 3000, "PAYOUT_LUMP_INVALID", "lump");
       const fundedBps = union ? lumpPercent(settings.fundedLump, 3000, "fundedLump") : 0;
       const unfundedBps = union ? lumpPercent(settings.unfundedLump, 10000, "unfundedLump") : 0;
-      const rateBps = annuity ? 0 : parseCustomerTotalReturn(settings.rate.trim().replace(/^−/, "-"));
+      const rateBps = annuity ? 0 : parsePayoutReturn(settings.rate);
       return { status: "computed" as const, rateBps, lumpBps, fundedBps, unfundedBps };
     } catch (error) { return modelIssue(error); }
   }, [settings.rate, settings.lump, settings.fundedLump, settings.unfundedLump, annuity, union]);
@@ -268,8 +267,10 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
   const documentedScope = binding && confirmed && source === "confirmed" && tariff
     ? jsonHash([binding, tariff, confirmed.evidence.version, confirmed.contractId, calendar?.payout]) : "";
   const hybridScope = product?.id === "ruv-garantie-80" ? documentedScope : "";
-  const costProof = ruv && dynamic && documentedScope && currentProofs?.cost?.scope === documentedScope ? currentProofs.cost : null;
-  const validCost = costProof && calendar && end && costProof.cost.month >= calendar.payout && costProof.cost.month < end ? costProof : null;
+  // Compare a saved fund plan against the same valid, contract-bound proof even
+  // if the current form is an annuity. Only the fund plan consumes the cost.
+  const costProof = boundPayoutCost(currentProofs?.cost, ruv ? documentedScope : "");
+  const validCost = dynamic && calendar && end ? payoutCostForPlan(costProof, calendar.payout, end) : null;
   const provedHybrid = hybridScope && currentProofs?.hybrid?.scope === hybridScope ? currentProofs.hybrid : null;
   const modelHybrid = product?.id === "ruv-garantie-80" && model?.provenance.product === product.id
     && source !== "confirmed" && capital !== null && model.provenance.contributionWeights
@@ -434,7 +435,7 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
               <b data-testid="payout-total">{sumMoney(result.totalCents)}</b></p>
           </>}
           <PayoutComparison key={settings.product} settings={settings} saved={comparisonStrategies} save={setComparisonStrategies} open={comparisonOpen} onOpen={setComparisonOpen} guaranteedRate={activeOffer?.guaranteedCents ?? null}
-            context={{calendar, capital:split.capitalCents, product, positions:taxCapital, cost:costProof?.cost, convert:computed.convert}} />
+            context={{calendar, capital:split.capitalCents, product, positions:taxCapital, costProof, convert:computed.convert}} />
         </> : <div className="avd-development-empty" role="status">
           <strong>Monatliche Auszahlung offen</strong>
           <p>{incompatiblePath ? "Der gewählte A4-Produktpfad gehört zu einem anderen Produkt. Wählen Sie eine passende Kapitalquelle."

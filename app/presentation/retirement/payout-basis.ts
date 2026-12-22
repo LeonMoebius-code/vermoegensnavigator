@@ -56,6 +56,16 @@ export type PayoutProofs = {
   readonly cost?: { scope: string; reference: string; cost: SeparatePayoutCost };
 };
 
+/** A plan proof belongs to the confirmed capital/contract/tariff scope,
+ * not to the form currently displayed. The caller supplies the existing scope. */
+export function boundPayoutCost(proof: PayoutProofs["cost"], documentedScope: string) {
+  return documentedScope && proof?.scope === documentedScope ? proof : null;
+}
+
+export function payoutCostForPlan(proof: NonNullable<PayoutProofs["cost"]> | null, start: string, endExclusive: string) {
+  return proof && proof.cost.month >= start && proof.cost.month < endExclusive ? proof : null;
+}
+
 export type PayoutProofScope = {
   readonly binding: string;
   readonly contractId: string | null;

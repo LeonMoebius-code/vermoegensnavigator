@@ -1,7 +1,13 @@
+import { parseCustomerTotalReturn } from "../../domain/retirement/premium-series";
 import { monthIndex, shiftMonth } from "../../domain/retirement/premium-calendar";
 import { checkPlanEnd, type GuaranteeYears, type HybridPools, type Surplus } from "../../domain/retirement/product-payout";
 import { products, type Product, type ProductId } from "./product-finder-data";
 import type { FinderContext } from "./product-finder-timing";
+
+/** Identical input convention for the active payout and every comparison plan. */
+export function parsePayoutReturn(text: string) {
+  return parseCustomerTotalReturn(text.trim().replace(/^−/, "-"));
+}
 
 export const payoutProducts = products.filter(product => product.plan.status === "public" && product.plan.kind === "fund");
 export type PaymentForm = "plan" | "annuity";

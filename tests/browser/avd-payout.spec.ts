@@ -1385,3 +1385,162 @@ test("HU02 HOLD-01: an estimated origin cannot borrow a confirmed contribution b
   await expect(special).toHaveText("Offen netto");
   await expect(lumpValue(page)).toHaveText(money(80000));
 });
+
+const comparisonTotal = (page: Page) => page.getByTestId("payout-strategy-comparison")
+  .getByRole("row", { name: /^Kumuliert bis Planende/ }).getByRole("cell");
+const comparisonRate = (page: Page) => page.getByTestId("payout-strategy-comparison")
+  .getByRole("row", { name: /^Erste Monatsleistung/ }).getByRole("cell");
+
+async function enterCostComparison(page: Page) {
+  await enter(page, "100000");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await useAdvisorView(page);
+  await product(page).selectOption("ruv-standard");
+  await openPayoutDetails(page, "Kapitalherkunft und Belegstatus");
+  await openPayoutDetails(page, "Vertrags- oder Angebotswert belegen");
+  await submitProof(page, "confirmed", "100000", "V1");
+  await source(page).selectOption("confirmed");
+  await payoutReturn(page).fill("0");
+}
+
+async function recordComparisonCost(page: Page, included = false, month = "2035-01") {
+  await openPayoutDetails(page, "Einmalige Auszahlkosten belegen");
+  await retirementInput(page, "Belegte Auszahlkosten in Euro").fill("10000");
+  await retirementInput(page, "Kostenmonat").fill(month);
+  await retirementInput(page, "Beleg zu den Auszahlkosten").fill("Synthetische Auszahlkosten V1");
+  await page.getByRole("checkbox", { name: /Ich habe diesen einmaligen Abzug/ }).check();
+  await page.getByRole("checkbox", { name: /bereits in der Rendite/ }).setChecked(included);
+  await retirementButton(page, "Kostenbeleg übernehmen").click();
+}
+
+async function saveComparison(page: Page) {
+  await openPayoutDetails(page, "Bis zu drei Auszahlungsstrategien vergleichen");
+  await retirementButton(page, "Aktuelle Strategie vormerken").click();
+}
+
+test("NUTZUNG HOLD-01: saved R+V plan retains exactly 90000 euros after switching to annuity", async ({ page }) => {
+  await enterCostComparison(page);
+  await recordComparisonCost(page);
+  await expect(page.getByTestId("payout-total")).toHaveText(money(90000));
+  await saveComparison(page);
+  await endAge(page).fill("90");
+  await expect(comparisonTotal(page)).toHaveText([money(90000), money(90000)]);
+  await form(page).selectOption("annuity");
+  await expect(comparisonTotal(page)).toHaveText(["Lebensdauer abhängig", money(90000)]);
+  await expect(rate(page)).toHaveText(money(300));
+  await form(page).selectOption("plan");
+  await expect(page.getByTestId("payout-total")).toHaveText(money(90000));
+  await expect(comparisonTotal(page)).toHaveText([money(90000), money(90000)]);
+});
+
+test("NUTZUNG HOLD-02: Unicode minus in saved neutral plan matches 284.40 euros", async ({ page }) => {
+  await enter(page, "100000");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await payoutReturn(page).fill("0");
+  await expect(rate(page)).toHaveText(money(362.32));
+  await saveComparison(page);
+  await payoutReturn(page).fill("−2");
+  await expect(rate(page)).toHaveText(money(284.40));
+  await expect(comparisonRate(page)).toHaveText([money(284.40), money(362.32)]);
+  await saveComparison(page);
+  await payoutReturn(page).fill("3");
+  await expect(comparisonRate(page).nth(2)).toHaveText(money(284.40));
+});
+
+test("NUTZUNG HOLD-01: cost-dependent strategy opens on invalid evidence and reuses only a valid replacement", async ({ page }) => {
+  await enterCostComparison(page);
+  await recordComparisonCost(page);
+  await saveComparison(page);
+  await endAge(page).fill("90");
+  await form(page).selectOption("annuity");
+  await expect(comparisonTotal(page).nth(1)).toHaveText(money(90000));
+
+  // Switching away from confirmed capital is not a valid basis for this proof.
+  await source(page).selectOption("main");
+  await expect(comparisonTotal(page).nth(1)).toHaveText("Modell offen");
+  await expect(rate(page)).toHaveText(money(300));
+  await source(page).selectOption("confirmed");
+  await expect(comparisonTotal(page).nth(1)).toHaveText(money(90000));
+
+  // A foreign contract may not replace the proof or its attached costs.
+  await openPayoutDetails(page, "Kapitalherkunft und Belegstatus");
+  await openPayoutDetails(page, "Vertrags- oder Angebotswert belegen");
+  await submitProof(page, "confirmed", "99999", "V2");
+  await expect(comparisonTotal(page).nth(1)).toHaveText(money(90000));
+
+  // Even an equal capital amount newly attested on V1 is a different proof version.
+  await submitProof(page, "confirmed", "100000", "V1");
+  await expect(comparisonTotal(page).nth(1)).toHaveText("Modell offen");
+  await form(page).selectOption("plan");
+  await expect(page.getByTestId("payout-total")).toHaveText(money(100000));
+  await recordComparisonCost(page, true);
+  await expect(page.getByTestId("payout-total")).toHaveText(money(100000));
+  await expect(comparisonTotal(page)).toHaveText([money(100000), money(100000)]);
+  await form(page).selectOption("annuity");
+  await expect(comparisonTotal(page).nth(1)).toHaveText(money(100000));
+
+  await form(page).selectOption("plan");
+  await openPayoutDetails(page, "Einmalige Auszahlkosten belegen");
+  await retirementButton(page, "Kostenbeleg entfernen").click();
+  await expect(comparisonTotal(page).nth(1)).toHaveText("Modell offen");
+  await recordComparisonCost(page);
+  await expect(comparisonTotal(page)).toHaveText([money(90000), money(90000)]);
+
+  // A new payout date is a different dated capital/cost basis.
+  await source(page).selectOption("main");
+  await date(page).fill("2035-02");
+  await expect(comparisonTotal(page).nth(1)).toHaveText("Modell offen");
+  await expect(page.getByText("Einmalige Auszahlkosten belegen", { exact:true })).toHaveCount(0);
+  await product(page).selectOption("ruv-garantie-80");
+  await expect(page.getByTestId("payout-strategy-comparison")).toHaveCount(0);
+});
+
+test("NUTZUNG HOLD-01: late plan costs remain strategy-specific and subsequently used costs require evidence", async ({ page }) => {
+  await enterCostComparison(page);
+  await saveComparison(page);
+  await endAge(page).fill("90");
+  await recordComparisonCost(page, false, "2055-01");
+  // The shorter saved plan ends before the cost event.
+  await expect(page.getByTestId("payout-total")).toHaveText(money(90000));
+  await expect(comparisonTotal(page)).toHaveText([money(90000), money(100000)]);
+  await form(page).selectOption("annuity");
+  await expect(comparisonTotal(page).nth(1)).toHaveText(money(100000));
+  await form(page).selectOption("plan");
+  // An applicable newly recorded cost affects the saved plan exactly once.
+  await recordComparisonCost(page);
+  await expect(comparisonTotal(page)).toHaveText([money(90000), money(90000)]);
+  await form(page).selectOption("annuity");
+  await expect(comparisonTotal(page).nth(1)).toHaveText(money(90000));
+  await source(page).selectOption("main");
+  await expect(comparisonTotal(page).nth(1)).toHaveText("Modell offen");
+  await source(page).selectOption("confirmed");
+  await expect(comparisonTotal(page).nth(1)).toHaveText(money(90000));
+});
+
+test("NUTZUNG HOLD-02: identical payout return grammar, cent results and invalid input handling", async ({ page }) => {
+  await enter(page, "100000");
+  await enterStep(page, "A5");
+  await date(page).fill("2035-01");
+  await payoutReturn(page).fill("0");
+  await saveComparison(page);
+  for (const text of ["−2", "-2", "−2,00", "-2.00", " −2 "]) {
+    await payoutReturn(page).fill(text);
+    await expect(rate(page)).toHaveText(money(284.40));
+    await expect(comparisonRate(page)).toHaveText([money(284.40), money(362.32)]);
+  }
+  for (const text of ["−10", "-2,25", "0,00", "3,50", "3.50", "15"]) {
+    await payoutReturn(page).fill(text);
+    const actual = await rate(page).innerText();
+    await expect(comparisonRate(page).nth(0)).toHaveText(actual);
+    await expect(comparisonRate(page).nth(1)).toHaveText(money(362.32));
+  }
+  for (const text of ["", "−", "-", "15,01", "−10.01", "2,555", "2,"]) {
+    await payoutReturn(page).fill(text);
+    await expect(rate(page)).toHaveCount(0);
+    await expect(page.getByTestId("payout-strategy-comparison")).toHaveCount(0);
+  }
+  await payoutReturn(page).fill("−2");
+  await expect(comparisonRate(page)).toHaveText([money(284.40), money(362.32)]);
+});

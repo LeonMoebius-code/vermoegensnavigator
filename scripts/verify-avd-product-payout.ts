@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { attributePlan, calculateDynamicPayout, calculateModelAnnuity, checkPlanEnd, checkSmallPension,
   remainingGuaranteeMonths, smallPensionThreshold, splitUnionPayout, transferHybridPools } from "../app/domain/retirement/product-payout";
 import { shiftMonth } from "../app/domain/retirement/premium-calendar";
-import { activeAnnuityProof, annuityProofScope, confirmAnnuityProof, confirmPayoutProof, recordPayoutProof } from "../app/presentation/retirement/payout-basis";
-import { modeledHybridPools, payoutConditions, payoutProducts, productPlanEnd } from "../app/presentation/retirement/payout-advice";
+import { activeAnnuityProof, annuityProofScope, boundPayoutCost, confirmAnnuityProof, confirmPayoutProof, payoutCostForPlan, recordPayoutProof } from "../app/presentation/retirement/payout-basis";
+import { modeledHybridPools, parsePayoutReturn, payoutConditions, payoutProducts, productPlanEnd } from "../app/presentation/retirement/payout-advice";
 
 const start = "2035-01";
 const yearly = (capital: number, months: number, annual: number, lump = 0, costs?: Parameters<typeof calculateDynamicPayout>[5]) =>
@@ -227,4 +227,34 @@ test("HU02-12–14: selective cents, unknown capital, invalid inputs and the leg
   assert.throws(() => splitUnionPayout(1, [{ kind: "funded", cents: -1 }, { kind: "unknown", cents: 2 }], 3000, 0, start));
   assert.throws(() => splitUnionPayout(24999999, basis, 0, 0, start));
   assert.throws(() => yearly(25000000, 216, 0, 3001));
+});
+
+test("NUTZUNG HOLD-01: only a bound proof inside the plan window affects the payout once", () => {
+  const end = shiftMonth(start, 216);
+  const proof = { scope: "V1-confirmed-capital-tariff", reference: "Synthetisch",
+    cost: { documented:true as const, month:start, cents:1000000, includedInReturn:false } };
+  const bound = boundPayoutCost(proof, proof.scope);
+  assert.equal(bound, proof);
+  assert.equal(boundPayoutCost(proof, ""), null);
+  assert.equal(boundPayoutCost(proof, "V2"), null);
+  assert.equal(boundPayoutCost(proof, proof.scope + "-new-capital"), null);
+  assert.equal(payoutCostForPlan(bound, start, end), proof);
+  assert.equal(payoutCostForPlan(bound, shiftMonth(start, 1), end), null);
+  assert.equal(payoutCostForPlan({ ...proof, cost:{ ...proof.cost, month:end } }, start, end), null);
+  const plan = calculateDynamicPayout(10000000,start,end,0,0,[proof.cost]);
+  assert.equal(plan.totalCents,9000000n);
+  assert.equal(plan.rows.reduce((sum,row)=>sum+row.costCents,0),1000000);
+  const included = calculateDynamicPayout(10000000,start,end,0,0,[{ ...proof.cost, includedInReturn:true }]);
+  assert.equal(included.totalCents,10000000n);
+  assert(included.rows.every(row=>row.costCents===0));
+});
+
+test("NUTZUNG HOLD-02: shared payout return parser preserves equivalent values and rejects open or out-of-range values", () => {
+  for (const value of ["−2", "-2", "−2,00", "-2.00", " −2 "]) assert.equal(parsePayoutReturn(value),-200);
+  for (const value of ["−2,25","-2.25"]) assert.equal(parsePayoutReturn(value),-225);
+  for (const value of ["0","0,00","−0","-0.00"]) assert.equal(parsePayoutReturn(value),0);
+  for (const value of ["3,50","3.50"]) assert.equal(parsePayoutReturn(value),350);
+  assert.equal(parsePayoutReturn("−10"),-1000);
+  assert.equal(parsePayoutReturn("15"),1500);
+  for (const value of ["", "−", "-", "15,01", "−10.01", "2,555", "2,","+2"]) assert.throws(()=>parsePayoutReturn(value));
 });
