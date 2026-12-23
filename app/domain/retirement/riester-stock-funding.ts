@@ -59,6 +59,7 @@ export type StockGrantBooking = {
   reference: string;
   includedInOpening: boolean;
   scope: string;
+  openingScope?: string;
   planCreditScope?: string;
   reverses?: string | null;
   /** Separate, actually documented receipt assignment, never a scenario assumption. */
@@ -73,6 +74,8 @@ export type StockGrantBooking = {
 };
 
 export type StockOwnPayment = {
+  scope?: string;
+  openingScope?: string;
   id: string;
   personId: string;
   contractId: string;
@@ -165,8 +168,11 @@ const modelEvidence = (account: StockFundingAccount): Evidence & { class: "S" } 
 });
 
 /** Actual booking scope belongs to the case, never the alternative road. */
-export function stockReceiptScope(caseId: string, contractIdentity: unknown, from: string) {
-  return jsonHash(["B3-booking-context-v2", caseId, contractIdentity, from]);
+export function stockReceiptScope(caseId: string, contractIdentity: unknown, _from: string) {
+  return jsonHash(["B3-booking-context-v3", caseId, contractIdentity]);
+}
+export function stockOpeningReceiptScope(receiptScope: string, from: string, revision: string) {
+  return jsonHash(["B3-opening-inclusion", receiptScope, from, revision]);
 }
 
 /** Compatibility for the directly supplied synthetic historical calculation. */
@@ -188,6 +194,7 @@ export function deriveStockAccounts(
   newRegimeConfirmed: boolean,
   allocation: readonly (DatedBudget & { old: number; new: number })[],
   electionDate?: string,
+  actualScope?: string,
 ): StockFundingAccount[] {
   const added = way === "3" || way === "4A" || way === "4B";
   return funding.accounts.map((account) => {
@@ -208,6 +215,7 @@ export function deriveStockAccounts(
             !isAmount(event.cents) ||
             !monthValid(event.month) ||
             !event.reference.trim() ||
+            (actualScope !== undefined && event.scope !== actualScope) ||
             funding.ownPayments.filter((e) => e.reference === event.reference || e.id === event.id).length !==
               1,
         ) ||
@@ -450,6 +458,7 @@ function receiptLedger(
   transfer: FundingTransfer,
   legacy: boolean,
   actualAccounts: readonly StockFundingAccount[],
+  openingScope: string,
 ) {
   const history: Claim[] = [];
   const events: Booking[] = [];
@@ -517,7 +526,6 @@ function receiptLedger(
     Number.isSafeInteger(entry.cents) &&
     entry.cents !== 0 &&
     !duplicates.has(entry.id) &&
-    (!entry.includedInOpening || entry.month <= from) &&
     redirect(entry);
   const ordered = [...bookings].sort(
     (a, b) =>
@@ -532,6 +540,9 @@ function receiptLedger(
     }
     const evidence = { class: "B" as const, source: entry.reference, version: jsonHash(entry) };
     const current = currentFor(entry);
+    const openingValid =
+      entry.includedInOpening && entry.month <= from && (legacy || entry.openingScope === openingScope);
+    if (entry.includedInOpening && !openingValid) issues.push(open("B3_OPENING_INCLUSION_OPEN", entry.id));
     if (entry.cents! > 0) {
       if (entry.reverses) {
         reject(entry);
@@ -590,7 +601,7 @@ function receiptLedger(
         allocationId: partId,
         bookingVersion: evidence.version,
         reverses: null,
-        openingInclusion: entry.includedInOpening ? scope : null,
+        openingInclusion: openingValid ? openingScope : null,
         amountEvidence: evidence,
       };
       history.push(historical);
@@ -623,7 +634,7 @@ function receiptLedger(
         cents: entry.cents!,
         bookingVersion: evidence.version,
         reverses: original.event.id,
-        openingInclusion: entry.includedInOpening ? scope : null,
+        openingInclusion: openingValid ? openingScope : null,
         amountEvidence: evidence,
       });
     }
@@ -653,6 +664,7 @@ export function annualStockFunding(
   revision: string,
   actualScope?: string,
   actualAccounts: readonly StockFundingAccount[] = accounts,
+  actualOpeningScope?: string,
 ) {
   const issues: Open[] = [];
   const prepared = prepareAccounts(accounts, issues);
@@ -692,6 +704,7 @@ export function annualStockFunding(
   const results = calculatePersonalFunding(allocated, false, true);
   const claims = results.flatMap((result) => result.claims);
   const scope = actualScope ?? stockFundingBinding(accounts, transfer, from);
+  const openingScope = actualOpeningScope ?? scope;
   const receipts = receiptLedger(
     bookings,
     scope,
@@ -700,6 +713,7 @@ export function annualStockFunding(
     transfer,
     actualScope === undefined,
     actualAccounts,
+    openingScope,
   );
   const hypotheses: Hypothesis[] = claims.flatMap((claim) => {
     const account = accounts.find(
@@ -750,8 +764,8 @@ export function annualStockFunding(
     activeClaimVersions: claims.map(claimVersion),
     booked: receipts.events,
     opening: {
-      id: scope,
-      composition: "known",
+      id: openingScope,
+      composition: receipts.issues.some((i) => i.reason === "B3_OPENING_INCLUSION_OPEN") ? "open" : "known",
       includedBookingIds: receipts.events.filter((event) => event.openingInclusion).map((event) => event.id),
     },
     hypothesis: accounts.length

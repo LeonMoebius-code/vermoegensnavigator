@@ -2,6 +2,7 @@ import {
   annualStockFunding,
   deriveStockAccounts,
   stockReceiptScope,
+  stockOpeningReceiptScope,
   validStockDay,
   type StockFundingCase,
   type StockFundingStrategy,
@@ -472,6 +473,7 @@ export type StockComparisonInput = {
   fundingCase?: StockFundingCase;
   caseRevision?: string;
   receiptIdentity?: string;
+  openingRevision?: string;
   valuationStart: string;
   payoutStart: string;
   birthMonth: string;
@@ -561,6 +563,19 @@ function curveOf(
   revision: string,
 ) {
   if (opening === null || input.budget === null) return null;
+  if (
+    funding?.claimIssues?.some(
+      (issue) =>
+        issue.reason === "B3_OPENING_INCLUSION_OPEN" &&
+        funding.booked.some(
+          (event) =>
+            event.id === issue.path &&
+            event.contractId === contract &&
+            event.month === timeline.valuationStart,
+        ),
+    )
+  )
+    return null;
   const mode = productMode(
     contract === "new" ? path.product : null,
     contract === "old" ? path.oldNetBps : path.newGrossBps,
@@ -586,7 +601,8 @@ function curveOf(
       event.contractId === contract &&
       event.month >= timeline.valuationStart &&
       event.month <= timeline.valuationEnd &&
-      !event.includedInOpening &&
+      (!event.includedInOpening || event.month > timeline.valuationStart) &&
+      event.scope === stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart) &&
       amount(event.cents) &&
       event.reference.trim() &&
       input.fundingCase!.ownPayments.filter((e) => e.reference === event.reference || e.id === event.id)
@@ -1197,6 +1213,13 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     allocation.some((e) => !e.month.startsWith(String(configured.year)))
   )
     reasons.push("Fördergrundlagen anderer Beitragsjahre noch offen.");
+  const scopeReceipt = input.fundingCase
+    ? stockReceiptScope(
+        input.caseId,
+        input.receiptIdentity ?? [input.provider, input.oldProduct],
+        input.valuationStart,
+      )
+    : undefined;
   const yearlyAccounts =
     input.fundingCase && routed
       ? deriveStockAccounts(
@@ -1208,15 +1231,9 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
           path.newRegimeConfirmed,
           allocation,
           path.regimeElectionDate,
+          scopeReceipt,
         )
       : [];
-  const scopeReceipt = input.fundingCase
-    ? stockReceiptScope(
-        input.caseId,
-        input.receiptIdentity ?? [input.provider, input.oldProduct],
-        input.valuationStart,
-      )
-    : undefined;
   let annual: ReturnType<typeof annualStockFunding> | null = null;
   if (timelineValid && (yearlyAccounts.length || input.fundingCase?.bookings.length)) {
     try {
@@ -1229,6 +1246,9 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
         revision,
         scopeReceipt,
         input.fundingCase?.accounts ?? [],
+        scopeReceipt
+          ? stockOpeningReceiptScope(scopeReceipt, input.valuationStart, input.openingRevision ?? "initial")
+          : undefined,
       );
     } catch {
       reasons.push("Förderkonto inkonsistent; andere Grundlagen bleiben erhalten.");
@@ -1260,6 +1280,20 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     reasons.push(
       "Förderfähige Einzahlungen vor Übertrag und deren Zuordnung im Wechseljahr gesondert nachweisen.",
     );
+  const staleExtraOpening = input.fundingCase?.ownPayments.some(
+    (e) =>
+      e.personId === input.caseId &&
+      e.contractId === "old" &&
+      e.month === input.valuationStart &&
+      e.includedInOpening &&
+      e.openingScope !==
+        stockOpeningReceiptScope(
+          scopeReceipt ?? "",
+          input.valuationStart,
+          input.openingRevision ?? "initial",
+        ),
+  );
+  if (staleExtraOpening) reasons.push("Anfangsbestandszuordnung einer tatsächlichen Eigenzahlung offen.");
   const actualOldAfterClosure =
     path.way === "3" &&
     path.transfer?.kind === "full" &&
@@ -1273,7 +1307,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   if (actualOldAfterClosure)
     reasons.push("Tatsächliche Altzahlung nach vollständigem Übertrag: Vertragsstatus und Zuordnung prüfen.");
   const old =
-    routed && timelineValid && !actualOldAfterClosure
+    routed && timelineValid && !actualOldAfterClosure && !staleExtraOpening
       ? curveOf(
           input,
           path,
@@ -1490,6 +1524,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
       e.reference.trim() &&
       validMonth(e.month) &&
       extras.filter((x) => x.id === e.id || x.reference === e.reference).length === 1 &&
+      e.scope === stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart) &&
       input.fundingCase!.accounts.some(
         (a) =>
           a.person.personId === e.personId &&

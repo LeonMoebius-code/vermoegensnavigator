@@ -3,6 +3,7 @@ import {
   emptyStockFundingCase,
   emptyStockFundingStrategy,
   stockReceiptScope,
+  stockOpeningReceiptScope,
   validStockDay,
   type StockFundingCase,
   type StockFundingStrategy,
@@ -209,6 +210,8 @@ export type StockDraft = {
   decision?: DecisionInput;
   fundingCase: StockFundingCase;
   caseRevision: string;
+  receiptRevision: string;
+  openingRevision: string;
   valueReference: string;
   guaranteeReference: string;
   value: string;
@@ -249,6 +252,8 @@ export type StockDraft = {
 export const emptyStockDraft = (): StockDraft => ({
   fundingCase: emptyStockFundingCase(),
   caseRevision: "initial",
+  receiptRevision: "initial",
+  openingRevision: "initial",
   valueReference: "",
   guaranteeReference: "",
   value: "",
@@ -700,7 +705,14 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
     decision: s.decision,
     fundingCase: s.fundingCase,
     caseRevision: s.caseRevision,
-    receiptIdentity: jsonHash([ux.provider, ux.product, ux.contractYear, ux.reported.contractStart ?? ""]),
+    receiptIdentity: jsonHash([
+      ux.provider,
+      ux.product,
+      ux.contractYear,
+      ux.reported.contractStart ?? "",
+      s.receiptRevision,
+    ]),
+    openingRevision: s.openingRevision,
     provider: ux.provider,
     oldProduct: ux.product,
     oldOpening:
@@ -864,7 +876,9 @@ export function RiesterStockPanel({
         onChange={(e) =>
           update({
             [key]: e.target.value,
-            ...(["value", "valuationStart", "valueReference"].includes(key) ? { valueConfirmed: false } : {}),
+            ...(["value", "valuationStart", "valueReference"].includes(key)
+              ? { valueConfirmed: false, openingRevision: crypto.randomUUID() }
+              : {}),
             ...(["oldGuarantee", "guaranteeMonth", "payout", "guaranteeReference"].includes(key)
               ? { guaranteeConfirmed: false }
               : {}),
@@ -1323,6 +1337,11 @@ export function RiesterStockPanel({
                 : [],
           }}
           receiptScope={stockReceiptScope(caseId, input.receiptIdentity, input.valuationStart)}
+          openingScope={stockOpeningReceiptScope(
+            stockReceiptScope(caseId, input.receiptIdentity, input.valuationStart),
+            input.valuationStart,
+            s.openingRevision,
+          )}
           change={(fundingCase) => update({ fundingCase: { ...fundingCase, revision: crypto.randomUUID() } })}
         />
       )}

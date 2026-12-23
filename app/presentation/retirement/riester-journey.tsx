@@ -74,8 +74,9 @@ export function RiesterJourney({ ux, draft: d, step, preview, change, update, na
       ...(selected.birthDate?{birthMonth:selected.birthDate.slice(0,7)}:{}),
       ...(selected.contractPayoutStart?{payout:selected.contractPayoutStart.slice(0,7)}:{}),
       ...(stockChanged?{caseRevision:crypto.randomUUID(),valueConfirmed:false,guaranteeConfirmed:false}:{}),
+      ...(selected.depotValueCents!==undefined&&selected.depotValueCents!==prior.depotValueCents?{openingRevision:crypto.randomUUID()}:{}),
       ...(selected.contractStart&&selected.contractStart!==prior.contractStart?{
-        fundingCase:{...previousStock.fundingCase,revision:crypto.randomUUID(),accounts:previousStock.fundingCase.accounts.map(account=>({
+        receiptRevision:crypto.randomUUID(),openingRevision:crypto.randomUUID(),fundingCase:{...previousStock.fundingCase,revision:crypto.randomUUID(),accounts:previousStock.fundingCase.accounts.map(account=>({
           ...account,confirmed:"",proof:undefined,historyComplete:false,
           contracts:account.contracts.map(c=>c.id==="old"?{...c,start:selected.contractStart??null}:c),
         }))},
@@ -156,7 +157,8 @@ export function RiesterJourney({ ux, draft: d, step, preview, change, update, na
                 const reported={...ux.reported};
                 if(value===undefined||value==="")delete reported[key];else reported[key]=value;
                 change({...ux,reported,stock:{...ux.stock,caseRevision:crypto.randomUUID(),valueConfirmed:false,guaranteeConfirmed:false,
-                  ...(key==="contractStart"?{fundingCase:{...ux.stock.fundingCase,revision:crypto.randomUUID(),accounts:ux.stock.fundingCase.accounts.map(account=>({...account,confirmed:"",proof:undefined,historyComplete:false,contracts:account.contracts.map(c=>c.id==="old"?{...c,start:value??null}:c)}))}}:{}),
+                  ...(key==="depotValueCents"?{openingRevision:crypto.randomUUID()}:{}),
+                  ...(key==="contractStart"?{receiptRevision:crypto.randomUUID(),openingRevision:crypto.randomUUID(),fundingCase:{...ux.stock.fundingCase,revision:crypto.randomUUID(),accounts:ux.stock.fundingCase.accounts.map(account=>({...account,confirmed:"",proof:undefined,historyComplete:false,contracts:account.contracts.map(c=>c.id==="old"?{...c,start:value??null}:c)}))}}:{}),
                   ...(key==="birthDate"?{birthMonth:(value??"").slice(0,7)}:{}),
                   ...(key==="contractPayoutStart"?{payout:(value??"").slice(0,7)}:{})}});
               }}/></div>)}

@@ -115,18 +115,45 @@ export function stockOldComponents(
   const directBonus = bonusMaximum(direct, earlierBonus);
   const partnerEligible = indirect !== null && own(indirect) >= 6000n;
   const partnerChildren = partnerEligible ? childMaxima(indirect!) : new Map<string, bigint>();
-  if (directChildren === null || directBonus === null || partnerChildren === null) return null;
+  const fourPercent = (BigInt(raw.priorYearIncomeCents) / 100n) * 4n;
+  const capped = fourPercent < 210000n ? fourPercent : 210000n;
+  const paid = own(direct);
+  if (directChildren === null || directBonus === null || partnerChildren === null) {
+    // All uncertain child and bonus maxima can only reduce the minimum.
+    // The independently proven base is therefore full at/above the largest
+    // possible minimum, and zero when no direct contribution was paid.
+    const upperRemainder = capped - 17500n - (partnerEligible ? 17500n : 0n);
+    const upperMinimum = upperRemainder < 6000n ? 6000n : (upperRemainder / 100n) * 100n;
+    if (paid !== 0n && paid < upperMinimum) return null;
+    const compute = (maximum: bigint) => (paid === 0n ? 0 : Number(maximum));
+    const partial = new Map<string, Components>();
+    partial.set(direct.personId, {
+      baseGrantCents: compute(17500n),
+      bonusCents: directBonus === null ? null : compute(directBonus),
+      childGrants: [...(directChildren ?? new Map<string, bigint>())].map(([childId, value]) => ({
+        childId,
+        grantCents: compute(value),
+      })),
+    });
+    if (indirect)
+      partial.set(indirect.personId, {
+        baseGrantCents: partnerEligible ? compute(17500n) : 0,
+        bonusCents: 0,
+        childGrants: [...(partnerChildren ?? new Map<string, bigint>())].map(([childId, value]) => ({
+          childId,
+          grantCents: partnerEligible ? compute(value) : 0,
+        })),
+      });
+    return partial;
+  }
   if ([...directChildren.keys()].some((id) => partnerChildren.has(id))) return null;
 
   const maxDirect = 17500n + directBonus + [...directChildren.values()].reduce((s, v) => s + v, 0n);
   const maxIndirect = partnerEligible
     ? 17500n + [...partnerChildren.values()].reduce((s, v) => s + v, 0n)
     : 0n;
-  const fourPercent = (BigInt(raw.priorYearIncomeCents) / 100n) * 4n;
-  const capped = fourPercent < 210000n ? fourPercent : 210000n;
   const remainder = capped - maxDirect - maxIndirect;
   const minimum = remainder < 6000n ? 6000n : (remainder / 100n) * 100n;
-  const paid = own(direct);
   const result = new Map<string, Components>();
   const compute = (maximum: bigint) => reduced(maximum, paid, minimum);
   result.set(direct.personId, {

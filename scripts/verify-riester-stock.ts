@@ -754,6 +754,16 @@ test("B3 step 1: regular old couple, sixty euros, two direct contracts and entry
     annualStockFunding([noSpouse], [], null, "2027-01", "2028-12", "r").results[0].totalCents,
     37500,
   );
+  const openChild = structuredClone(noSpouse);
+  openChild.person = {
+    ...openChild.person,
+    childScope: null,
+    bonus: { beforeAgeLimit: null, priorReceipt: null },
+  };
+  openChild.contracts[0].ownCents = 120000;
+  const independent = annualStockFunding([openChild], [], null, "2027-01", "2028-12", "r").results[0];
+  assert.equal(independent.totalCents, null);
+  assert.equal(independent.claims[0].amount?.cents, 17500);
   const unknown = structuredClone(noSpouse);
   unknown.person = {
     ...unknown.person,
@@ -1008,4 +1018,82 @@ test("B3 step 1: partial transfer with separately identified bounded correction,
     stockTransferCorrections(input, { ...transfer, corrections: [{ ...correction, scope: "stale" }] }).open,
     true,
   );
+});
+
+import { stockOpeningReceiptScope } from "../app/domain/retirement/riester-stock-funding";
+test("B3 step 1: original receipt remains independent of opening while stale inclusion never revives", () => {
+  const p = account("P", "direct", 2027, [contract("old", "2027-01-01", 180000, "2027-02-01")]);
+  const scope = stockReceiptScope("P", "contract", "2028-01");
+  assert.equal(scope, stockReceiptScope("P", "contract", "2028-02"));
+  const oldOpening = stockOpeningReceiptScope(scope, "2028-01", "r1");
+  const b: StockGrantBooking = {
+    id: "receipt",
+    personId: "P",
+    year: 2027,
+    component: "base",
+    childId: null,
+    claimContract: "old",
+    receiver: "old",
+    month: "2028-01",
+    cents: 54000,
+    reference: "actual-receipt",
+    includedInOpening: true,
+    scope,
+    openingScope: oldOpening,
+  };
+  const initial = annualStockFunding([p], [b], null, "2028-01", "2028-12", "r1", scope, [p], oldOpening);
+  assert.deepEqual(initial.register.opening?.includedBookingIds, ["receipt"]);
+  assert.equal(initial.payments.filter((x) => x.amountEvidence.class === "B").length, 0);
+  const moved = annualStockFunding(
+    [p],
+    [b],
+    null,
+    "2028-02",
+    "2028-12",
+    "r2",
+    scope,
+    [p],
+    stockOpeningReceiptScope(scope, "2028-02", "r2"),
+  );
+  assert.deepEqual(moved.register.opening?.includedBookingIds, []);
+  assert.equal(moved.register.booked[0].cents, 54000);
+  const returned = annualStockFunding(
+    [p],
+    [b],
+    null,
+    "2028-01",
+    "2028-12",
+    "r3",
+    scope,
+    [p],
+    stockOpeningReceiptScope(scope, "2028-01", "r3"),
+  );
+  assert.deepEqual(returned.register.opening?.includedBookingIds, []);
+  assert.equal(returned.register.booked[0].cents, 54000);
+  // A known receipt remains in the historical ledger, but cannot be added
+  // to a capital curve whose opening composition is open.
+  assert.equal(returned.payments.filter((x) => x.amountEvidence.class === "B").length, 1);
+  const input: StockComparisonInput = {
+    caseId: "P",
+    receiptIdentity: "contract",
+    openingRevision: "r3",
+    provider: "synthetic",
+    oldProduct: "synthetic",
+    oldOpening: { value: 8000000, evidence: B },
+    valuationStart: "2028-01",
+    payoutStart: "2042-01",
+    birthMonth: "1977-01",
+    budget: [],
+    person: null,
+    oldFunding: null,
+    grantMonth: null,
+    paths: paths.map((p) => ({ ...p, newStart: "2028-01" })),
+    fundingCase: { ...emptyStockFundingCase(), accounts: [p], bookings: [b] },
+    tax: { kind: "quick", effectiveBps: null },
+    insurance: { kind: "open" },
+  };
+  const result = compareStock(input).paths[0];
+  assert("oldBalance" in result);
+  assert.equal(result.oldBalance, null);
+  assert(returned.issues.some((x) => x.reason === "B3_OPENING_INCLUSION_OPEN"));
 });

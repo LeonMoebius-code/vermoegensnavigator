@@ -115,6 +115,7 @@ type Props = {
   oldStart: string;
   initialHistory: { complete: boolean; events: StockFundingAccount["regimeEvents"] };
   receiptScope: string;
+  openingScope: string;
   change: (value: StockFundingCase) => void;
 };
 
@@ -128,6 +129,7 @@ export function StockFundingPanel({
   oldStart,
   initialHistory,
   receiptScope,
+  openingScope,
   change,
 }: Props) {
   const { accounts, bookings, ownPayments } = value;
@@ -969,6 +971,8 @@ export function StockFundingPanel({
                 reference: payment.reference,
                 cents: parseEuroCents(payment.amount),
                 includedInOpening: payment.includedInOpening,
+                scope: receiptScope,
+                openingScope: payment.includedInOpening ? openingScope : undefined,
               };
               change({ ...value, ownPayments: [...ownPayments, entry] });
               setPayment({ ...payment, reference: "", amount: "" });
@@ -1166,6 +1170,7 @@ export function StockFundingPanel({
                 cents: cents === null ? null : booking.reverses ? -cents : cents,
                 reference,
                 includedInOpening: booking.includedInOpening,
+                openingScope: booking.includedInOpening ? openingScope : undefined,
                 scope: receiptScope,
                 reverses: booking.reverses || null,
                 ...(booking.receiver !== booking.claimContract
@@ -1190,7 +1195,11 @@ export function StockFundingPanel({
           {bookings.map((b, i) => (
             <p key={i}>
               {b.month} · {b.cents === null ? "Offen" : euro(b.cents)} · Empfänger {ownerLabel(b.receiver)}·{" "}
-              {b.scope === receiptScope ? "Quellenkontext gebunden" : "veraltet"} · {b.reference}
+              {b.scope === receiptScope ? "Quellenkontext gebunden" : "veraltet"} ·{" "}
+              {b.includedInOpening && b.openingScope !== openingScope
+                ? "Anfangsbestandsnachweis veraltet · "
+                : ""}
+              {b.reference}
               <button onClick={() => change({ ...value, bookings: bookings.filter((_, j) => j !== i) })}>
                 Buchung entfernen
               </button>
