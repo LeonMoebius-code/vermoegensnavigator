@@ -45,7 +45,16 @@ export function RiesterJourney({ ux, draft: d, step, preview, change, update, na
   const answer = <K extends AnswerKey>(key: K, value: RiesterJourneyDraft[K]) => {
     if (ux[key] === value) return;
     const contractChanged = key === "provider" || key === "product" || key === "contractYear";
-    change({ ...ux, [key]: value, ...(contractChanged ? { selected: [], variant: "" as const, payout: "" as const, reported: {}, stock: emptyStockDraft() } : {}) });
+    const stock=contractChanged?emptyStockDraft():{
+      ...ux.stock,caseRevision:crypto.randomUUID(),fundingCase:{...ux.stock.fundingCase,revision:crypto.randomUUID(),
+        accounts:ux.stock.fundingCase.accounts.map(account=>account.person.year===d.year?{
+          ...account,confirmed:"",proof:undefined,
+          ...(key==="partner"?{partnerConditions:false}:{}),
+          person:{...account.person,...(key==="children"||key==="partner"?{childScope:null}:{}),
+            ...(key==="partner"?{partnerPersonId:null}:{})},
+        }:account)},
+    };
+    change({ ...ux, [key]: value, stock, ...(contractChanged ? { selected: [], variant: "" as const, payout: "" as const, reported: {} } : {}) });
     update(invalidateRiesterAnswer(d, key));
   };
   const editContribution = (patch: Partial<OldDraft>) => update({ ...d, ...patch, contributionConfirmed: false, evidenceQuality: "unconfirmed", comparisonConfirmed: false,
@@ -64,7 +73,13 @@ export function RiesterJourney({ ux, draft: d, step, preview, change, update, na
     const stock={...previousStock,
       ...(selected.birthDate?{birthMonth:selected.birthDate.slice(0,7)}:{}),
       ...(selected.contractPayoutStart?{payout:selected.contractPayoutStart.slice(0,7)}:{}),
-      ...(stockChanged?{valueConfirmed:false,guaranteeConfirmed:false}:{}),
+      ...(stockChanged?{caseRevision:crypto.randomUUID(),valueConfirmed:false,guaranteeConfirmed:false}:{}),
+      ...(selected.contractStart&&selected.contractStart!==prior.contractStart?{
+        fundingCase:{...previousStock.fundingCase,revision:crypto.randomUUID(),accounts:previousStock.fundingCase.accounts.map(account=>({
+          ...account,confirmed:"",proof:undefined,historyComplete:false,
+          contracts:account.contracts.map(c=>c.id==="old"?{...c,start:selected.contractStart??null}:c),
+        }))},
+      }:{}),
     };
     const next={...ux,provider,product,contractYear,reported:{...prior,...selected},stock,
       ...(changed?{selected:[],variant:"" as const,payout:"" as const}:{})};
@@ -140,7 +155,8 @@ export function RiesterJourney({ ux, draft: d, step, preview, change, update, na
                 if(value===ux.reported[key])return;
                 const reported={...ux.reported};
                 if(value===undefined||value==="")delete reported[key];else reported[key]=value;
-                change({...ux,reported,stock:{...ux.stock,valueConfirmed:false,guaranteeConfirmed:false,
+                change({...ux,reported,stock:{...ux.stock,caseRevision:crypto.randomUUID(),valueConfirmed:false,guaranteeConfirmed:false,
+                  ...(key==="contractStart"?{fundingCase:{...ux.stock.fundingCase,revision:crypto.randomUUID(),accounts:ux.stock.fundingCase.accounts.map(account=>({...account,confirmed:"",proof:undefined,historyComplete:false,contracts:account.contracts.map(c=>c.id==="old"?{...c,start:value??null}:c)}))}}:{}),
                   ...(key==="birthDate"?{birthMonth:(value??"").slice(0,7)}:{}),
                   ...(key==="contractPayoutStart"?{payout:(value??"").slice(0,7)}:{})}});
               }}/></div>)}

@@ -6,7 +6,7 @@ import { euro, invalidateGrantReview } from "./direct-grant-adapter";
 import { oldRiesterRuleContext } from "../../domain/retirement/old-riester-grant-rules";
 import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId, previewComparison, previewOldGrant,
   type Comparison, type NewScenario, type OldDraft, type OldField, type OldPreview, type NewPreview } from "./old-riester-adapter";
-import { RiesterStockPanel } from "./riester-stock-panel";
+import { RiesterStockPanel, invalidateStockFromB } from "./riester-stock-panel";
 import { emptyRiesterJourney, RiesterJourney } from "./riester-journey";
 import { RetirementProducts, type ProductFinderStep } from "./retirement-products";
 import { emptyProductCriteria, finderProducts, nextProductSelection, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
@@ -292,7 +292,10 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
     changeFinder({ ...current, selected, mode: "automatic" });
   };
   const updateB = (next: OldDraft) => {
-    if (next.year !== bDraft.year || next.contract !== bDraft.contract || next.regime !== bDraft.regime) setBJourney(ux => ({ ...ux, payout: "" }));
+    setBJourney(ux => ({
+      ...ux, ...(next.year !== bDraft.year || next.contract !== bDraft.contract || next.regime !== bDraft.regime ? { payout: "" as const } : {}),
+      stock: invalidateStockFromB(ux.stock, bDraft, next, premiumId),
+    }));
     setBDraft(next); setDirty(true); setBPreview(null);
   };
   const enterB = () => {

@@ -53,6 +53,8 @@ export interface SavingsInputs {
   readonly modelTaxYears?: readonly ModelTaxYear[];
   /** Identified contract cashflows, neither eligible contributions nor grants. */
   readonly contractEvents?: readonly Cashflow[];
+  /** Explicit scenario-only transfers/fees, never actual bookings or tax basis. */
+  readonly modeledContractEvents?: readonly Cashflow[];
 }
 
 function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspective: FundingPerspective, contractId: string | null) {
@@ -68,11 +70,12 @@ function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspect
       && event.month <= contributions.last, "REGULAR_PAYMENT_OUTSIDE_PLAN", event.id);
     ids.add(event.id);
   }
-  const external = inputs.contractEvents ?? [];
+  const modeled = inputs.modeledContractEvents ?? [];
+  const external = [...(inputs.contractEvents ?? []), ...modeled];
   for (const event of external) {
     requireAvd((event.kind==="transfer" || event.kind==="contract_fee") && Boolean(event.id) && !ids.has(event.id)
       && period.has(event.month) && Number.isSafeInteger(event.cents) && event.cents!==0
-      && (event.kind!=="contract_fee" || event.cents<0) && event.amountEvidence.class==="B"
+      && (event.kind!=="contract_fee" || event.cents<0) && (modeled.includes(event) ? event.amountEvidence.class==="S" : event.amountEvidence.class==="B")
       && Boolean(event.amountEvidence.version) && Boolean(event.contractId), "CONTRACT_EVENT_INVALID",event.id);
     ids.add(event.id);
   }
@@ -250,7 +253,7 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
       returnEvidence: curve.returnEvidence, scenarioVersion: curve.scenarioVersion, fundingPerspective: curve.perspective,
       price: curve.valueBasis === "real" ? price : null, openingCents: inputs.openingCents, paymentDependency: dependency,
       ownPaymentHash: jsonHash(ownScoped), ownPaymentEvents: ownScoped, grantEvents: grants, fundingIssues, productGuarantee,
-      comparableOwnPayments: !hasReinvestment && !inputs.contractEvents?.length, rows,
+      comparableOwnPayments: !hasReinvestment && !inputs.contractEvents?.length && !inputs.modeledContractEvents?.length, rows,
       complete: end.status === "computed", end, specifiedEnd };
     return { status: "computed", evidence: curve.returnEvidence, value: result } as const satisfies Outcome<typeof result>;
   } catch (error) {
