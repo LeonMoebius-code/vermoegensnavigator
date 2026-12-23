@@ -164,7 +164,7 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
       requireAvd(cost.mode === "K1", "UNSUPPORTED_M1_K2", "cost");
       costMode = cost.mode;
       costEvidence = cost.evidence;
-      scalar = singleRateRows(months, opening, model.annualBps, cost.ratio, byMonth, false);
+      scalar = singleRateRows(months, opening, model.annualBps, cost.ratio, byMonth, false, originPayments);
       productGuarantee = guaranteeFor(catalog, model.product);
     } else if (model.mode === "SCENARIO_PORTFOLIO") {
       const terms = model.product ? publicScenarioProduct(model.product) : null;

@@ -54,3 +54,32 @@ test("B3 OCR: conflict, cancel and renamed document do not overwrite the active 
   await expect(page.getByText(/PDF nicht übernommen/)).toBeVisible({timeout:90000});
   await expect(provider).toHaveValue("Synthetischer manueller Anbieter");
 });
+
+test("B3 I03/I09: changed raster values and both original formats work with prepared static assets offline",async({page,context})=>{
+  test.setTimeout(150000);
+  await page.goto("./");await page.locator(".sidebar nav").getByRole("button",{name:/Altersvorsorge/}).click();
+  await page.getByRole("button",{name:"B – Bestehende Riester-Rente prüfen"}).click();
+  await page.getByText("Vertragsdaten übernehmen · Union-Gesprächsauswertung (PDF)",{exact:true}).click();
+  await page.getByRole("button",{name:"OCR für Offline-Verarbeitung vorbereiten"}).click();
+  await expect(page.getByRole("button",{name:"Lokale OCR-Ressourcen bereit"})).toBeVisible({timeout:30000});
+  const storage=()=>page.evaluate(async()=>({local:{...localStorage},session:{...sessionStorage},db:(await indexedDB.databases()).map(x=>x.name).sort(),cache:await caches.keys()}));
+  const before=await storage();
+  const network:string[]=[];context.on("request",r=>{if(/^https?:/.test(r.url()))network.push(r.url());});
+  await context.setOffline(true);
+  try{
+    const input=page.getByLabel("PDF auswählen");
+    for(const [name,depot,guarantee,premium] of [
+      ["B3_Variante_SYNTHETISCH.pdf","32.781,29","28.450,10","175,25"],
+      ["B3_Union_Struktur_Kompakt_SYNTHETISCH.pdf","24.680,75","22.500,00","100,00"],
+      ["B3_Union_Struktur_Ausfuehrlich_SYNTHETISCH.pdf","24.680,75","22.500,00","100,00"]
+    ]){
+      await input.setInputFiles(resolve(dir,name));
+      await expect(page.getByRole("region",{name:"Erkannte Vertragsdaten"})).toBeVisible({timeout:90000});
+      await expect(page.getByTestId("b3-proposal-depotValueCents")).toHaveText(depot);
+      await expect(page.getByTestId("b3-proposal-reportedGuaranteeCapitalCents")).toHaveText(guarantee);
+      await expect(page.getByTestId("b3-proposal-premiumCents")).toHaveText(premium);
+      await page.getByRole("button",{name:"Verwerfen",exact:true}).click();
+    }
+    expect(await storage()).toEqual(before);expect(network).toEqual([]);
+  }finally{await context.setOffline(false);}
+});

@@ -87,10 +87,11 @@ export type PayoutRow = {
   paidCents: number;
   balanceCents: number;
   costCents?: number;
+  creditCents?: number;
 };
 
 export function attributePlan(result: { capitalCents: number; planStartCents: number; rows: readonly PayoutRow[] },
-  start: string, positions: PayoutPositions | null | undefined, selective?: UnionPayoutSplit | null) {
+  start: string, positions: PayoutPositions | null | undefined, selective?: UnionPayoutSplit | null, creditSlot?:number) {
   const available = payoutAttribution(result.capitalCents, positions)(result.capitalCents);
   const allocate = (amount: number, basis: PayoutPositions) => {
     const values = proportional(amount, basis.map(part => part.cents ?? 0));
@@ -98,7 +99,7 @@ export function attributePlan(result: { capitalCents: number; planStartCents: nu
   };
   const lump = selective?.paid ?? allocate(result.capitalCents - result.planStartCents, available);
   const remaining = selective
-    ? positions ? subtractPositions(available, lump) : selective.retained
+    ? positions ? available.length===lump.length&&available.every((p,i)=>p.kind===lump[i].kind) ? difference(available,lump) : subtractPositions(available,lump) : selective.retained
     : difference(available, lump);
   let balance = remaining;
   return {
@@ -106,15 +107,17 @@ export function attributePlan(result: { capitalCents: number; planStartCents: nu
     rows: result.rows.map(row => {
       const opening = balance;
       const charges = row.costCents ?? 0;
-      const change = row.balanceCents + row.paidCents + charges - row.openingCents;
+      const credit=row.creditCents??0;
+      requireAvd(credit===0||creditSlot!==undefined&&opening[creditSlot]?.kind==="funded","PAYOUT_CREDIT_ORIGIN_OPEN","credit");
+      const change = row.balanceCents + row.paidCents + charges - row.openingCents-credit;
       const spread = allocate(Math.abs(change), row.openingCents ? opening : selective ? remaining : available);
       const earnings = change < 0 ? spread.map(part => ({ ...part, cents: part.cents === null ? null : -part.cents })) : spread;
-      const grown = difference(opening, earnings.map(part => ({ ...part, cents: part.cents === null ? null : -part.cents })));
+      const grown = difference(opening, earnings.map(part => ({ ...part, cents: part.cents === null ? null : -part.cents }))).map((part,i)=>i===creditSlot?{...part,cents:(part.cents??0)+credit}:part);
       const costs = allocate(charges, grown);
       const afterCosts = difference(grown, costs);
       const paid = allocate(row.paidCents, afterCosts);
       balance = difference(afterCosts, paid);
-      return { month: row.month, opening, paid, costs, closing: balance, earnings };
+      return { month: row.month, opening, paid, costs, closing: balance, earnings, creditCents:credit };
     }),
   };
 }
@@ -134,7 +137,7 @@ export type SeparatePayoutCost = {
 
 export function calculateDynamicPayout(capitalCents: number, start: string, endExclusive: string,
   annualBps: number, lumpBps: number, costs: readonly SeparatePayoutCost[] = [],
-  options?: { interval: 12 | 36; selective?: UnionPayoutSplit }) {
+  options?: { interval: 12 | 36; selective?: UnionPayoutSplit; credits?:readonly {id:string;month:string;cents:number}[] }) {
   const count = payoutDuration(start, endExclusive);
   const split = options?.selective ?? payoutSplit(capitalCents, lumpBps, start);
   requireAvd(Number.isInteger(annualBps) && annualBps >= CUSTOMER_RETURN.minBps && annualBps <= CUSTOMER_RETURN.maxBps,
@@ -146,6 +149,11 @@ export function calculateDynamicPayout(capitalCents: number, start: string, endE
     monthIndex(cost.month);
     if (!cost.includedInReturn) costByMonth.set(cost.month, (costByMonth.get(cost.month) ?? 0n) + euros(cost.cents));
   }
+  const creditByMonth=new Map<string,bigint>(),creditIds=new Set<string>();
+  for(const credit of options?.credits??[]){
+    requireAvd(Boolean(credit.id)&&!creditIds.has(credit.id)&&validCents(credit.cents)&&credit.month>=start&&credit.month<endExclusive,"PAYOUT_CREDIT_INVALID","credit");
+    monthIndex(credit.month);creditIds.add(credit.id);creditByMonth.set(credit.month,(creditByMonth.get(credit.month)??0n)+euros(credit.cents));
+  }
   let balance = euros(split.planStartCents);
   let scheduledCents = 0;
   let totalCents = BigInt(split.lumpCents);
@@ -153,7 +161,8 @@ export function calculateDynamicPayout(capitalCents: number, start: string, endE
     const month = shiftMonth(start, i);
     const openingCents = outputCents(balance, month);
     if (i % (options?.interval ?? 12) === 0) scheduledCents = outputCents(balance / BigInt(count - i), month);
-    const grown = advanceSavingsMonth(balance, factor, 0n);
+    const credit=creditByMonth.get(month)??0n;
+    const grown = advanceSavingsMonth(balance, factor, credit);
     const charge = costByMonth.get(month) ?? 0n;
     const available = grown > charge ? grown - charge : 0n;
     const availableCents = outputCents(available, month);
@@ -163,7 +172,7 @@ export function calculateDynamicPayout(capitalCents: number, start: string, endE
     balance = last || remainder < 0n ? 0n : remainder;
     totalCents += BigInt(paidCents);
     return { month, openingCents, scheduledCents, paidCents, balanceCents: outputCents(balance, month),
-      costCents: outputCents(grown, month) - availableCents,
+      costCents: outputCents(grown, month) - availableCents, ...(credit?{creditCents:outputCents(credit,month)}:{}),
       finalExtraCents: last ? Math.max(0, paidCents - scheduledCents) : 0 };
   });
   return { ...split, rows, totalCents, rateCents: rows[0].scheduledCents };

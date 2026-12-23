@@ -57,7 +57,7 @@ function personYearBasis(person: PersonYearInput, normalizeOldRiester: boolean) 
     children: unorderedFundingFacts(person.children, child => child.id), allocations: unorderedFundingFacts(person.allocations) };
 }
 
-export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean | "n6" = false) {
+export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean | "n6" = false, statutorySelection = false) {
   const people = personYearList(copyAvd(input), "personenjahre");
   const byPersonYear = new Set<string>();
   const childOwners = new Map<string, Set<string>>();
@@ -97,10 +97,15 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean
     "ALLOCATION_TARGET_INVALID", p.personId);
     const own = p.contracts.reduce((total, c) => total + BigInt(c.ownCents), 0n);
     requireAvd(own <= BigInt(Number.MAX_SAFE_INTEGER), "CONTRIBUTION_OVERFLOW", p.personId);
-    const basis = validRules && (isNew ? context?.value === "direct_new" : context?.value === "direct_old") && context && p.contractScope && p.contracts.length > 0
+    const directBasis = validRules && (isNew ? context?.value === "direct_new" : context?.value === "direct_old") && context && p.contractScope && p.contracts.length > 0
       ? combine(rules.id, [context.evidence, p.contractScope, ...identity.contracts.map(c => c.eligibility)]) : null;
     const partner = people.find(entry => entry.personId === p.partnerPersonId && entry.year === p.year && entry.personId !== p.personId);
-    const old = !isNew && basis && p.contracts.length === 1 ? calculateOldRiesterGrant(p.oldRiester) : null;
+    const partnerOwn=partner?.contracts.reduce((total,c)=>total+c.ownCents,0)??0;
+    const indirectNew=statutorySelection&&validRules&&isNew&&context?.value==="indirect"&&p.contracts.length===1&&p.contractScope
+      &&partner?.situation?.value==="direct_new"&&partner.ruleVersion===p.ruleVersion&&partner.contractScope&&partner.contracts.length>0;
+    const basis=directBasis||(indirectNew&&context&&p.contractScope&&partner?.situation&&partner.contractScope
+      ?combine(rules.id,[context.evidence,p.contractScope,partner.situation.evidence,partner.contractScope,...p.contracts.map(c=>c.eligibility),...partner.contracts.map(c=>c.eligibility)]):null);
+    const old = !isNew && basis && (p.contracts.length === 1 || statutorySelection) ? calculateOldRiesterGrant(p.oldRiester) : null;
     const oldAmounts = old?.status === "calculated" && old.contributionYear === p.year && old.ruleContext?.id === rules.id
       && p.oldRiester && typeof p.oldRiester === "object" && "eligibleOwnContributionCents" in p.oldRiester
       && p.oldRiester.eligibleOwnContributionCents === Number(own) ? old : null;
@@ -109,7 +114,9 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean
         && p.partnerReview.evidence.class === "B" && context.evidence.class === "B"
         && isNew && partner?.situation?.value === "direct_old" && partner.situation.evidence.class === "B"
         && oldRiesterRuleContext(partner.ruleVersion)?.contributionYear === p.year ? p.partnerReview.evidence : null;
-    const amounts = basis && isNew ? directGrantAmounts(Number(own), []) : oldAmounts;
+    const indirectOwn=indirectNew?partnerOwn:Number(own);
+    const directAmounts=basis&&isNew?directGrantAmounts(indirectOwn,[]):null;
+    const amounts=indirectNew&&directAmounts?{...directAmounts,baseGrantCents:Number(own)<12000?0:Math.min(17500,directAmounts.baseGrantCents??0)}:directAmounts??oldAmounts;
     const personIssues = !validRules ? "YEAR_RULE_OPEN" : context?.value === "indirect" ? "PARTNER_REVIEW_OPEN" : "ELIGIBILITY_OPEN";
     const limit = context?.value === "indirect" ? 1 : 2;
     const allDestinations = new Set(p.allocations.filter(a => a.cents > 0).map(a => a.contractId));
@@ -154,7 +161,7 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean
       } else {
         const evidence = basis && p.childScope && k.benefit?.value === "yes" && k.assignedPerson?.value === p.personId
           ? combine(rules.id, [basis, p.childScope, k.benefit.evidence, k.assignedPerson.evidence]) : null;
-        const childAmount = isNew ? Number(own) < 12000 ? 0 : Math.min(Number(own), 30000)
+        const childAmount = isNew ? Number(own) < 12000 || indirectOwn<12000 ? 0 : Math.min(indirectOwn, 30000)
           : oldAmounts?.childGrants.find(child => child.childId === k.id)?.grantCents ?? null;
         componentClaim("child", k.id, evidence ? childAmount : null, evidence, "CHILD_YEAR_OPEN", k.supersedesPerson);
       }
@@ -162,9 +169,9 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean
 
     const { beforeAgeLimit, priorReceipt } = p.bonus;
     const previousBonus = earlierBonus.has(p.personId);
-    if (oldAmounts || exclusion || beforeAgeLimit?.value === "no" && beforeAgeLimit.evidence.class === "B"
+    if (oldAmounts || exclusion || indirectNew || beforeAgeLimit?.value === "no" && beforeAgeLimit.evidence.class === "B"
       || priorReceipt?.value === "paid" && priorReceipt.evidence.class === "B") {
-      componentClaim("bonus", null, 0, exclusion ?? (oldAmounts ? basis : priorReceipt?.value === "paid" && priorReceipt.evidence.class === "B" ? priorReceipt.evidence : beforeAgeLimit!.evidence), "BONUS_OPEN");
+      componentClaim("bonus", null, 0, exclusion ?? (oldAmounts || indirectNew ? basis : priorReceipt?.value === "paid" && priorReceipt.evidence.class === "B" ? priorReceipt.evidence : beforeAgeLimit!.evidence), "BONUS_OPEN");
       if (priorReceipt?.value === "paid" && priorReceipt.evidence.class === "B") earlierBonus.add(p.personId);
     } else if (isNew && basis && own < 12000n) {
       componentClaim("bonus", null, 0, basis, "BONUS_OPEN");

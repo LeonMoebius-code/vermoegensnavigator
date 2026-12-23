@@ -25,7 +25,8 @@ export function parseGermanMoney(value: string) {
   return Number.isSafeInteger(cents) && cents >= 0 && cents <= 100_000_000_000 ? String(cents) : null;
 }
 export function parseGermanDate(value: string) {
-  const match = value.match(/\b(\d{2})\.(\d{2})\.(\d{4})\b/);
+  const matches = [...value.matchAll(/\b(\d{2})\.(\d{2})\.(\d{4})\b/g)];
+  const match=matches.length===1?matches[0]:null;
   if (!match) return null;
   const result = match[3]+"-"+match[2]+"-"+match[1];
   const date = new Date(result+"T00:00:00Z");
@@ -75,7 +76,7 @@ export function parseRiesterTsv(tsv: string): Proposals | null {
   const text = lines.map(lineText).join("\n");
   const heading = lines.slice(0,7).map(lineText).join(" ");
   const head = normal(heading);
-  if (unsuitable(heading) || !head.includes("unioninvestment") ||
+  if (unsuitable(text) || !head.includes("unioninvestment") ||
     !(head.includes("stammdatenfordercheck") || head.includes("riesterberatungsvorbereitung"))) return null;
   const indices = sections.map(section=>lines.findIndex(row=>normal(lineText(row))===normal(section.title)));
   if (indices.some((idx,i)=>idx<0 || i>0 && idx<=indices[i-1])) return null;

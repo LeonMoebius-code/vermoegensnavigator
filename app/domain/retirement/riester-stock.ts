@@ -1,3 +1,5 @@
+import { annualStockFunding, type StockFundingAccount, type StockGrantBooking } from "./riester-stock-funding";
+import { assessStockWay, decideStock, decisionScope, type DecisionInput, type R } from "./riester-stock-decision";
 import { jsonHash } from "../case/recovery-hash";
 import { requireAvd } from "./avd-data";
 import { calculatePersonalFunding, type PersonYearInput } from "./premium-entitlement";
@@ -6,7 +8,7 @@ import { type Cashflow, type Evidence } from "./premium-contract";
 import { calculateCurve, calculateStressPair, type CurveMode, type CurveRequest, type SavingsInputs } from "./premium-series";
 import { monthIndex, shiftMonth, type Timeline } from "./premium-calendar";
 import { publishedProductCatalog } from "./published-product-catalog";
-import { attributePlan, calculateDynamicPayout, calculateModelAnnuity, type PlanPayout, type PayoutPositions } from "./product-payout";
+import { attributePlan, calculateDynamicPayout, calculateModelAnnuity, splitUnionPayout, type UnionPayoutSplit, type SeparatePayoutCost, type PlanPayout, type PayoutPositions } from "./product-payout";
 import { calculateNeutralPayout } from "./neutral-payout";
 import { netPayoutYear, taxPayoutEvents, allocateCharge, type Insurance, type PayoutEvent, type TaxMethod } from "./payout-net";
 import { isAmount, type HoldingPeriod } from "./payout-tax";
@@ -19,16 +21,17 @@ export type Knowledge<T>={value:T;evidence:Evidence}|null;
 const sum=(values:readonly number[])=>values.reduce((a,b)=>a+b,0);
 const amount=(n:number|null):n is number=>isAmount(n);
 export const modelEvidence = (revision:string): Evidence & {class:"S"}=>({class:"S",source:"B3-model",version:revision});
+const validDay=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;
 type DatedContract={id:string; start:string|null; eligible:boolean|null; ownCents:number|null; requestedOn:string|null};
 export type RegimeEvent={date:string;type:"new-contract"|"irrevocable-election"; confirmed:boolean};
 export function regimeForPersonYear(year:number,historyComplete:boolean,events:readonly RegimeEvent[]) {
   if(year<2027)return "old" as const;
-  if(events.some(e=>e.confirmed&&/^\d{4}-\d{2}-\d{2}$/.test(e.date)&&Number.isFinite(Date.parse(e.date))&&e.date>="2027-01-01"&&e.date<=year+"-12-31"))return "new" as const;
-  return historyComplete&&!events.some(e=>!e.confirmed&&e.date<=year+"-12-31")?"old" as const:null;
+  if(events.some(e=>e.confirmed&&validDay(e.date)&&e.date>="2027-01-01"&&e.date<=year+"-12-31"))return "new" as const;
+  return historyComplete&&!events.some(e=>!validDay(e.date)||!e.confirmed&&e.date<=year+"-12-31")?"old" as const:null;
 }
 /** §82(5) and §§87/89 are separate checks. An absent/ambiguous request is not a zero amount. */
 export function selectFundingContracts(contracts:readonly DatedContract[], role:"direct"|"indirect") {
-  if(new Set(contracts.map(c=>c.id)).size!==contracts.length||contracts.some(c=>!c.start||c.eligible===null||c.ownCents===null))return null;
+  if(new Set(contracts.map(c=>c.id)).size!==contracts.length||contracts.some(c=>!c.start||!validDay(c.start)||c.eligible===null||!amount(c.ownCents)||c.requestedOn!==null&&(!validDay(c.requestedOn)||c.requestedOn<c.start)))return null;
   const newContracts=contracts.filter(c=>c.start!>="2027-01-01").sort((a,b)=>a.start!.localeCompare(b.start!));
   if(newContracts.length>2 && newContracts[1].start===newContracts[2].start)return null;
   const excluded=new Set(newContracts.slice(2).map(c=>c.id));
@@ -93,19 +96,19 @@ export function transferAmounts(transfer:Transfer|null) {
   return {out:transfer.valueCents,in:net>=0?net:null};
 }
 type PayoutChoice={form:"open"|"plan"|"annuity"; endExclusive:string; annualBps:number|null; factorCents:number|null;
-  lumpBps?:number|null; reportedRateCents?:number|null};
+  lumpBps?:number|null; selectiveLump?:boolean; fundedLumpBps?:number|null; unfundedLumpBps?:number|null; reportedRateCents?:number|null};
 export type TrancheTaxInput={fundedCents:number|null;unfundedCents:number|null;contributionCents:number|null;holding:HoldingPeriod|null;
-  capitalCents:number;scope:string;confirmed:boolean};
+  capitalCents:number;scope:string;confirmed:boolean;trancheCents?:number;reference?:string};
 export type StockPathInputs={
-  way:StockWay;product:ScenarioProductId|null;oldShareBps:number;oldNetBps:number|null;newGrossBps:number|null; newStart:string;
+  way:StockWay;product:ScenarioProductId|null; fundingAccounts?:StockFundingAccount[]; grantBookings?:StockGrantBooking[];oldShareBps:number;oldNetBps:number|null;newGrossBps:number|null; newStart:string;
   transfer:Transfer|null; exclusion:"open"|"none"|"housing"|"divorce"|"death"; exclusionConfirmed:boolean;
   fees:Fee[];oldCostsKnown:boolean; newCostsKnown:boolean;paidUpTermsKnown:boolean;regime:"old"|"new"|null;
   newRegimeConfirmed:boolean; oldPayout:PayoutChoice; newPayout:PayoutChoice;
   oldGuarantee:Knowledge<number>; oldGuaranteeMonth:string|null; oldGuaranteeAfterPaidUp:Knowledge<number>;newGuaranteeProof?:Knowledge<number>;newGuaranteeMonth?:string|null;
-  hardLifetime:boolean;bankAvailable:boolean|null;oldPayoutConfirmed:boolean;oldProfile?:StressProfile|null;newProfile?:StressProfile|null;oldTax?:TrancheTaxInput|null;newTax?:TrancheTaxInput|null;
+  hardLifetime:boolean;bankAvailable:boolean|null;oldPayoutConfirmed:boolean;oldProfile?:StressProfile|null;newProfile?:StressProfile|null;oldTax?:TrancheTaxInput|null;newTax?:TrancheTaxInput|null;transferTax?:TrancheTaxInput|null;
 };
 export type StockComparisonInput={
-  caseId:string;provider:string;oldProduct:string;oldOpening:Knowledge<number>;
+  caseId:string;provider:string;oldProduct:string;oldOpening:Knowledge<number>; decision?:DecisionInput;
   valuationStart:string;payoutStart:string;birthMonth:string; budget:readonly DatedBudget[]|null;
   person:PersonYearInput|null;oldFunding:PersonYearInput|null;grantMonth:string|null;
   paths:readonly StockPathInputs[]; tax:TaxMethod; insurance:Insurance;stress?:{month:string;lossBps:number}|null;
@@ -140,9 +143,16 @@ function curveOf(input:StockComparisonInput,path:StockPathInputs,contract:"old"|
   const mode=productMode(contract==="new"?path.product:null,contract==="old"?path.oldNetBps:path.newGrossBps);
   if(!mode)return null;
   const own:Cashflow[]=allocation.flatMap(e=>e[contract]>0?[{id:e.id+":"+contract,kind:"regular" as const,month:e.month,
-    cents:e[contract],contractId:contract,amountEvidence:modelEvidence(revision)}]:[]);
+    cents:e[contract],contractId:contract,amountEvidence:{...modelEvidence(revision),source:"B3-modeled-own"}}]:[]);
+  const modeledTaxYears=contract==="new"&&path.way!=="3"&&funding? [...new Set(own.map(e=>Number(e.month.slice(0,4))))].flatMap(year=>{
+    const claims=funding.claims.filter(c=>c.key.personId===input.caseId&&c.key.year===year&&c.key.component==="base");
+    const ownCents=sum(own.filter(e=>e.month.startsWith(String(year))).map(e=>e.cents));
+    const direct=path.fundingAccounts?.length?path.fundingAccounts.some(a=>a.person.personId===input.caseId&&a.person.year===year&&a.role==="direct"):input.person?.situation?.value==="direct_new";
+    const allOwn=sum(allocation.filter(e=>e.month.startsWith(String(year))).map(e=>e.old+e.new));
+    return direct&&claims.length===1&&claims[0].regimeVersion.startsWith("estg-")&&claims[0].amount&&claims[0].parts.length===1&&claims[0].parts[0].contractId==="new"&&allOwn===ownCents?[{year,own:ownCents,status:"direct" as const,eligibleModel:true}]:[];
+  }):undefined;
   const savings:SavingsInputs={caseId:input.caseId,timeline,openingCents:opening,openingVersion:revision,own,
-    contractEvents:events,profiles:[],funding};
+    contractEvents:events,profiles:[],funding,...(modeledTaxYears?{modelTaxYears:modeledTaxYears}:{})};
   const request:CurveRequest={id:path.way+":"+contract,scenarioVersion:revision,returnEvidence:modelEvidence(revision),
     perspective:funding?"BEDINGT_KOMBINIERT":"OHNE_ZULAGEN",contractId:contract,valueBasis:"nominal",model:mode};
   const answer=calculateCurve(savings,request,null,publishedProductCatalog);
@@ -168,57 +178,107 @@ export function commonPayoutNet(tranches:readonly {id:string;events:readonly Pay
   const years=[...new Set(events.map(e=>e.month.slice(0,4)))];
   return years.map(year=>({year,...netPayoutYear(events.filter(e=>e.month.startsWith(year)),{tax,insurance,loss:"open"})}));
 }
-function modelPayout(capital:number|null,start:string,choice:PayoutChoice,product:ScenarioProductId|null){
-  if(capital===null||choice.form==="open"||choice.lumpBps===null)return null;
+function modelPayout(capital:number|null,start:string,choice:PayoutChoice,product:ScenarioProductId|null,positions?:PayoutPositions,costs:SeparatePayoutCost[]=[],credits:{id:string;month:string;cents:number}[]=[]){
+  if(capital===null||choice.form==="open"||choice.lumpBps===null||choice.selectiveLump===true&&(choice.fundedLumpBps==null||choice.unfundedLumpBps==null||!product||product.startsWith("ruv-")||choice.form!=="plan")||choice.fundedLumpBps!==null&&choice.fundedLumpBps!==undefined&&choice.unfundedLumpBps==null||choice.unfundedLumpBps!==null&&choice.unfundedLumpBps!==undefined&&choice.fundedLumpBps==null)return null;
   try {
     if(choice.form==="annuity") {
+      if(credits.length||costs.some(c=>!c.includedInReturn))return null;
       if(!product&&amount(choice.reportedRateCents??null))return {rate:choice.reportedRateCents!,plan:null,annuity:null};
       if(!product?.startsWith("ruv-")||choice.factorCents===null)return null;
       const annuity=calculateModelAnnuity(capital,start,choice.lumpBps??0,choice.factorCents);
       return {rate:annuity.rateCents,plan:null,annuity};
     }
     if(choice.annualBps===null||!choice.endExclusive)return null;
-    const plan:PlanPayout=product&&!product.startsWith("ruv-")?calculateDynamicPayout(capital,start,choice.endExclusive,choice.annualBps,choice.lumpBps??0,[],
-      {interval:product==="pro"||product==="garantie"?36:12}):calculateNeutralPayout(capital,start,choice.endExclusive,choice.annualBps,choice.lumpBps??0);
-    return {rate:plan.rows[0].paidCents,plan,annuity:null};
+    const selective=product&&!product.startsWith("ruv-")&&choice.fundedLumpBps!=null&&choice.unfundedLumpBps!=null
+      ?splitUnionPayout(capital,positions,choice.fundedLumpBps,choice.unfundedLumpBps,start):null;
+    if(!product&&(credits.length||costs.some(c=>!c.includedInReturn)))return null; // No certified old plan cost mechanism.
+    const plan:PlanPayout=product?calculateDynamicPayout(capital,start,choice.endExclusive,choice.annualBps,choice.lumpBps??0,costs,
+      {interval:product==="pro"||product==="garantie"?36:12,credits,...(selective?{selective}:{} )}):calculateNeutralPayout(capital,start,choice.endExclusive,choice.annualBps,choice.lumpBps??0);
+    return {rate:plan.rows[0].paidCents,plan,annuity:null,selective};
   } catch{return null;}
 }
 export function stockTaxScope(input:StockComparisonInput,path:StockPathInputs,contract:"old"|"new",capital:number) {
-  const {paths:_paths,tax:_tax,insurance:_insurance,...common}=input;
-  const {oldTax:_old,newTax:_new,...scenario}=path;
+  const {paths:_paths,tax:_tax,insurance:_insurance,decision:_decision,...common}=input;
+  const {oldTax:_old,newTax:_new,transferTax:_transfer,...scenario}=path;
   return jsonHash([common,scenario,contract,capital]);
+}
+/** The existing payout attribution allocates actual cash flows, including
+ * interest, costs and the final cent, before separate tax-basis consumption.
+ * Never manufacture a contribution basis from an allocated capital amount. */
+export function attributeStockTranches(capital:number,start:string,pay:NonNullable<ReturnType<typeof modelPayout>>,
+  tranches:readonly {id:string;funded:number;unfunded:number;unknown:number;contributionCents:number|null;holding:HoldingPeriod|null}[],age:number|null) {
+  requireAvd(new Set(tranches.map(t=>t.id)).size===tranches.length&&tranches.every(t=>[t.funded,t.unfunded,t.unknown].every(amount))
+    &&sum(tranches.map(t=>t.funded+t.unfunded+t.unknown))===capital,"B3_TRANCHE_SUM","tax");
+  const late=pay.plan?.rows.some(r=>"creditCents" in r&&Boolean(r.creditCents));
+  if(late)tranches=[...tranches,{id:"late-funded",funded:0,unfunded:0,unknown:0,contributionCents:null,holding:null}];
+  const positions:PayoutPositions=tranches.flatMap(t=>[{kind:"funded",cents:t.funded},{kind:"unfunded",cents:t.unfunded},{kind:"unknown",cents:t.unknown}]);
+  const result=tranches.map(t=>({id:t.id,events:[] as PayoutEvent[],basis:{contributionCents:t.contributionCents,holding:t.holding,annuityAge:age}}));
+  const emit=(month:string,kind:PayoutEvent["kind"],parts:PayoutPositions,values:PayoutPositions|null,remaining:PayoutPositions|null,method:PayoutEvent["method"])=>{
+    for(const [i,t] of result.entries()){
+      const j=i*3, fundedCents=parts[j].cents??0,unfundedCents=parts[j+1].cents??0,grossCents=fundedCents+unfundedCents+(parts[j+2].cents??0);
+      if(!grossCents)continue;
+      t.events.push({id:month+":"+kind,month,kind,grossCents,fundedCents,unfundedCents,
+        unfundedValueCents:values?.[j+1].cents??null,final:method==="difference"&&remaining!==null&&(remaining[j+1].cents??0)===0,method});
+    }
+  };
+  if(pay.plan){
+    let split:UnionPayoutSplit|null=null;
+    if("selective" in pay&&pay.selective){
+      const selected=pay.selective;
+      const paid=positions.map((p,i)=>{
+        const slots=positions.map((x,j)=>({x,j})).filter(x=>x.x.kind===p.kind);
+        const allocated=allocateCharge(selected.paid.find(x=>x.kind===p.kind)?.cents??0,slots.map(x=>x.x.cents??0));
+        return {...p,cents:allocated[slots.findIndex(x=>x.j===i)]};
+      });
+      split={...selected,paid,retained:positions.map((p,i)=>({...p,cents:(p.cents??0)-(paid[i].cents??0)}))};
+    }
+    const attrs=attributePlan(pay.plan,start,positions,split,late?(tranches.length-1)*3:undefined);
+    if(pay.plan.lumpCents)emit(start,"lump",attrs.lump.positions,positions,positions.map((p,i)=>({...p,cents:(p.cents??0)-(attrs.lump.positions[i].cents??0)})),"difference");
+    for(const a of attrs.rows){
+      const available=a.opening.map((p,i)=>({...p,cents:(p.cents??0)+(a.earnings[i].cents??0)-(a.costs[i].cents??0)}));
+      emit(a.month,"regular",a.paid,available,a.closing,"difference");
+    }
+  }else{
+    const split=(cents:number,basis:PayoutPositions)=>basis.map((p,i)=>({...p,cents:allocateCharge(cents,basis.map(p=>p.cents??0))[i]}));
+    const lump=split(pay.annuity?.lumpCents??0,positions);
+    const rest=positions.map((p,i)=>({...p,cents:(p.cents??0)-(lump[i].cents??0)}));
+    if(pay.annuity?.lumpCents)emit(start,"lump",lump,positions,rest,"difference");
+    const monthly=split(pay.rate,rest);
+    for(let i=0;i<12;i++)emit(shiftMonth(start,i),"regular",monthly,null,null,"annuity");
+  }
+  return result;
+}
+function stockTranches(input:StockComparisonInput,path:StockPathInputs,contract:"old"|"new",capital:number) {
+  const mixed=contract==="new"&&path.way==="3";
+  const proofs=mixed?[{id:"transfer",proof:path.transferTax},{id:"new-own",proof:path.newTax}]:
+    [{id:contract,proof:contract==="old"?path.oldTax:path.newTax}];
+  const scope=stockTaxScope(input,path,contract,capital);
+  const known=proofs.flatMap(({id,proof})=>{
+    if(!proof?.confirmed||proof.capitalCents!==capital||proof.scope!==scope||mixed&&!proof.reference?.trim())return [];
+    const size=mixed?proof.trancheCents:capital;
+    if(!amount(size??null)||size!>capital||!amount(proof.fundedCents??0)||!amount(proof.unfundedCents??0)
+       ||(proof.fundedCents??0)+(proof.unfundedCents??0)>size!)return [];
+    const holding=id==="transfer"&&path.transfer?.month&&proof.holding?.taxStart.slice(0,7)!==path.transfer.month?null:proof.holding;
+    return [{id:contract+":"+id,funded:proof.fundedCents??0,unfunded:proof.unfundedCents??0,unknown:size!-(proof.fundedCents??0)-(proof.unfundedCents??0),
+      contributionCents:amount(proof.contributionCents)?proof.contributionCents:null,holding}];
+  });
+  const total=sum(known.map(t=>t.funded+t.unfunded+t.unknown));
+  const tranches=total>capital?[]:known;
+  const residual=total>capital?capital:capital-total;
+  if(residual||!tranches.length)tranches.push({id:contract+":unassigned",funded:0,unfunded:0,unknown:residual,contributionCents:null,holding:null});
+  return tranches;
 }
 function modelTranche(input:StockComparisonInput,path:StockPathInputs,contract:"old"|"new",capital:number|null,pay:ReturnType<typeof modelPayout>) {
   if(capital===null||!pay)return null;
-  const proof=contract==="old"?path.oldTax:path.newTax;
-  const mixedTransfer=contract==="new"&&path.way==="3";
-  const valid=!mixedTransfer&&proof?.confirmed&&proof.capitalCents===capital&&proof.scope===stockTaxScope(input,path,contract,capital)
-    &&(proof.fundedCents===null||amount(proof.fundedCents))&&(proof.unfundedCents===null||amount(proof.unfundedCents))
-    &&(proof.fundedCents??0)+(proof.unfundedCents??0)<=capital;
-  const funded=valid?proof!.fundedCents??0:0,unfunded=valid?proof!.unfundedCents??0:0;
-  const positions:PayoutPositions=[{kind:"funded",cents:funded},{kind:"unfunded",cents:unfunded},{kind:"unknown",cents:capital-funded-unfunded}];
-  const get=(parts:PayoutPositions,kind:"funded"|"unfunded")=>parts.find(p=>p.kind===kind)?.cents??0;
-  const event=(month:string,kind:PayoutEvent["kind"],grossCents:number,paid:PayoutPositions,unfundedValueCents:number|null,final:boolean,method:PayoutEvent["method"]):PayoutEvent=>({
-    id:month+":"+kind,month,kind,grossCents,fundedCents:get(paid,"funded"),unfundedCents:get(paid,"unfunded"),unfundedValueCents,final,method,
-  });
-  const events:PayoutEvent[]=[];
-  if(pay.plan){
-    const attrs=attributePlan(pay.plan,input.payoutStart,positions);
-    if(pay.plan.lumpCents)events.push(event(input.payoutStart,"lump",pay.plan.lumpCents,attrs.lump.positions,unfunded,false,"difference"));
-    for(const [i,row] of pay.plan.rows.entries()){
-      const a=attrs.rows[i];
-      events.push(event(row.month,"regular",row.paidCents,a.paid,get(a.opening,"unfunded")+get(a.earnings,"unfunded")-get(a.costs,"unfunded"),i===pay.plan.rows.length-1,"difference"));
-    }
-  }else{
-    // One model year, not a fictional death age or lifetime total.
-    const choice=contract==="old"?path.oldPayout:path.newPayout;
-    const annuity=pay.annuity&&choice.factorCents!==null?calculateModelAnnuity(capital,input.payoutStart,choice.lumpBps??0,choice.factorCents,positions):null;
-    const share=annuity?.monthly??positions.map((p,i)=>({...p,cents:allocateCharge(pay.rate,positions.map(p=>p.cents??0))[i]}));
-    if(annuity?.lumpCents)events.push(event(input.payoutStart,"lump",annuity.lumpCents,annuity.lump,unfunded,false,"difference"));
-    for(let i=0;i<12;i++)events.push(event(shiftMonth(input.payoutStart,i),"regular",pay.rate,share,null,false,"annuity"));
-  }
   const age=input.birthMonth?Math.floor((monthIndex(input.payoutStart)-monthIndex(input.birthMonth))/12):null;
-  return {id:contract,events,basis:{contributionCents:valid?proof!.contributionCents:null,holding:valid?proof!.holding:null,annuityAge:age}};
+  return attributeStockTranches(capital,input.payoutStart,pay,stockTranches(input,path,contract,capital),age);
+}
+export function stockPlanCreditScope(input:StockComparisonInput,path:StockPathInputs){
+  return jsonHash([input.caseId,input.payoutStart,path.way,path.product,path.newStart,path.transfer,path.newPayout]);
+}
+export function stockDecisionScope(input:StockComparisonInput,path:StockPathInputs) {
+  const {paths:_paths,decision,...common}=input;
+  return decision?decisionScope([common,publishedProductCatalog.catalog.current],path,decision):"";
 }
 function computeWay(input:StockComparisonInput,path:StockPathInputs,revision:string) {
   const reasons:string[]=[];
@@ -246,11 +306,13 @@ function computeWay(input:StockComparisonInput,path:StockPathInputs,revision:str
   if(path.product?.startsWith("ruv-")&&added&&termMonths!==null&&termMonths<24)excluded.push("Zwei Jahre bis Auszahlbeginn nicht erfüllt.");
   if(added&&termMonths===null)reasons.push("Vertragsbeginn und Laufzeit offen.");
   if(added&&path.newStart&&path.newStart<input.valuationStart)reasons.push("Neuabschluss vor Modellstichtag: Bestand und Zahlungszuordnung gesondert prüfen.");
-  if(added&&termMonths!==null&&termMonths<=0)excluded.push("Neuabschluss nicht vor Auszahlbeginn.");
+  if(added&&termMonths!==null&&termMonths<0)excluded.push("Neuabschluss nicht vor Auszahlbeginn.");
   if(added&&!path.newStart)reasons.push("Zahlungszuordnung zum Neuvertragsbeginn offen.");
+  if(path.way==="3"&&path.transfer?.month&&path.transfer.month>input.payoutStart)excluded.push("Übertrag nach Auszahlbeginn nicht im untersuchten Wechselweg.");
   if(path.way==="3"&&path.transfer?.month&&path.newStart&&path.transfer.month<path.newStart)excluded.push("Zielvertrag besteht im Übertragungsmonat noch nicht.");
   if(added&&!input.birthMonth)reasons.push("Alter und zulässiger Auszahlbeginn noch offen.");
   if(added&&input.birthMonth){
+    if(path.product?.startsWith("ruv-")&&path.newStart){const startAge=monthIndex(path.newStart)-monthIndex(input.birthMonth);if(startAge<16*12||startAge>=69*12)excluded.push("R+V Eintrittsalter 16 bis 68 nicht erfüllt.");}
     const age=monthIndex(input.payoutStart)-monthIndex(input.birthMonth);
     if(age>70*12)excluded.push("Auszahlbeginn nach 70. Lebensjahr.");
     else if(age<65*12)reasons.push("Ausnahme für früheren Auszahlbeginn prüfen.");
@@ -268,8 +330,9 @@ function computeWay(input:StockComparisonInput,path:StockPathInputs,revision:str
   if(fees.open)reasons.push("Gebührengegenstand oder Kostenabgrenzung offen.");
   const event=(id:string,kind:"transfer"|"contract_fee",month:string,cents:number,contract:"old"|"new"):Cashflow=>({
     id,kind,month,cents,contractId:contract,amountEvidence:{class:"B",source:"synthetischer Vertragsbeleg",version:revision}});
-  const contractEvents=fees.fees.map(f=>event("fee:"+jsonHash(f),"contract_fee",f.month,-f.cents!,f.contract));
-  if(path.way==="3"&&transfer&&transfer.in!==null&&transfer.out!==null&&path.transfer){
+  const contractEvents=fees.fees.filter(f=>f.month<input.payoutStart).map(f=>event("fee:"+jsonHash(f),"contract_fee",f.month,-f.cents!,f.contract));
+  const atPayout=path.way==="3"&&path.transfer?.month===input.payoutStart;
+  if(path.way==="3"&&!atPayout&&transfer&&transfer.in!==null&&transfer.out!==null&&path.transfer){
     if(transfer.out)contractEvents.push(event("transfer:out","transfer",path.transfer.month,-transfer.out,"old"));
     if(transfer.in)contractEvents.push(event("transfer:in","transfer",path.transfer.month,transfer.in,"new"));
   }
@@ -284,10 +347,19 @@ function computeWay(input:StockComparisonInput,path:StockPathInputs,revision:str
   const configured=person?{...person,contracts:contractIds.map(id=>({id,ownCents:0,eligibility:evidence})),contractScope:evidence}:null;
   const latestClaimPayment=configured?allocation.filter(e=>e.month.startsWith(String(configured.year))).at(-1)?.month:null;
   const grantMonth=input.grantMonth&&(!latestClaimPayment||input.grantMonth>=latestClaimPayment)?input.grantMonth:null;
-  if(!configured)reasons.push("Förderbetrag nicht bekannt; Kapitalmodell ohne unbestätigte Zulagen.");
-  if(configured&&!grantMonth)reasons.push("Gutschriftstermin offen oder vor letztem Eigenbeitrag; keine modellierte Gutschrift.");
-  if(configured&&allocation.some(e=>!e.month.startsWith(String(configured.year))))reasons.push("Fördergrundlagen anderer Beitragsjahre noch offen.");
-  const funding=makeFunding(configured,allocation,grantMonth,revision);
+  if(!configured&&!path.fundingAccounts?.length)reasons.push("Förderbetrag nicht bekannt; Kapitalmodell ohne unbestätigte Zulagen.");
+  if(configured&&!path.fundingAccounts?.length&&!grantMonth)reasons.push("Gutschriftstermin offen oder vor letztem Eigenbeitrag; keine modellierte Gutschrift.");
+  if(configured&&!path.fundingAccounts?.length&&allocation.some(e=>!e.month.startsWith(String(configured.year))))reasons.push("Fördergrundlagen anderer Beitragsjahre noch offen.");
+  const yearlyAccounts=path.fundingAccounts?.map(a=>({...a,creditMonth:a.creditMonth&&a.person.personId===input.caseId&&allocation.some(e=>e.month.startsWith(String(a.person.year))&&e.month>a.creditMonth!)?null:a.creditMonth,contracts:a.contracts.map(c=>{
+    if(c.id!=="old"&&c.id!=="new")return c;
+    const applicable=a.person.personId===input.caseId&&(c.id==="old"||added);
+    const modeled=sum(allocation.filter(e=>e.month.startsWith(String(a.person.year))).map(e=>e[c.id as "old"|"new"]));
+    return {...c,ownCents:applicable&&amount(c.ownCents)?c.ownCents+modeled:null};
+  })}));
+  const annual=yearlyAccounts?.length?annualStockFunding(yearlyAccounts,path.grantBookings??[],path.way==="3"?path.transfer:null,input.valuationStart,horizonEnd,revision):null;
+  const funding=annual??makeFunding(configured,allocation,grantMonth,revision);
+  if(annual&&annual.issues.length)reasons.push("Mehrvertragsförderung oder Abgleich der tatsächlichen Buchungen teilweise offen.");
+  if(annual&&allocation.some(e=>!yearlyAccounts!.some(a=>a.person.personId===input.caseId&&e.month.startsWith(String(a.person.year)))))reasons.push("Weitere Beitragsjahre ohne bestätigte Fördergrundlagen.");
   if(funding.claims.some(c=>c.amount===null)||funding.register?.claimIssues?.length)reasons.push("Förderumfang oder einzelne Zuordnung noch offen; berechenbare Teilbeträge separat.");
   if(path.way==="3"&&configured&&allocation.some(e=>e.old>0))reasons.push("Förderfähige Einzahlungen vor Übertrag und deren Zuordnung im Wechseljahr gesondert nachweisen.");
   const old=curveOf(input,path,"old",input.oldOpening?.value??null,timeline,allocation,contractEvents,funding.register,revision);
@@ -295,50 +367,88 @@ function computeWay(input:StockComparisonInput,path:StockPathInputs,revision:str
   // A full transfer can close the old contract only if its actual modeled
   // residual is reconciled; do not silently discard a different market value.
   const balance=(curve:typeof old)=>curve?.specifiedEnd.status==="computed"?curve.specifiedEnd.cents:null;
-  const oldBalance=path.way==="3"&&transfer?.out==null?null:balance(old),newBalance=added?balance(newer):0;
+  let oldBalance=path.way==="3"&&transfer?.out==null?null:balance(old),newBalance=added?balance(newer):0;
+  if(atPayout){
+    const effective=path.oldGuarantee?.evidence.class==="B"&&path.oldGuaranteeMonth===input.payoutStart&&oldBalance!==null
+      ?Math.max(oldBalance,path.oldGuarantee.value):oldBalance;
+    // Transfer at payout requires the actual agreed closing statement; not a
+    // previously guaranteed amount substituted for the transfer value.
+    if(path.transfer?.accepted===true&&effective!==null&&transfer?.out===effective&&transfer.in!==null&&newBalance!==null){
+      oldBalance=0;newBalance+=transfer.in;
+    }else{oldBalance=null;newBalance=null;reasons.push("Abrechnung und Annahme des Übertrags am tatsächlichen Auszahlbeginn offen.");}
+  }
   if(path.way==="3"&&oldBalance!==null&&oldBalance!==0)reasons.push("Alt-Abschlusswert und tatsächlicher Übertrag sind nicht abgestimmt; Gesamtwert des vollständigen Übertrags offen.");
-  if(path.way==="3")reasons.push("Steuerliche Herkunft des übertragenen Kapitals und späterer Beiträge separat je Tranche nachweisen.");
+  if(path.way==="3"&&(!path.transferTax||!path.newTax))reasons.push("Steuerliche Herkunft des übertragenen Kapitals und späterer Beiträge separat je Tranche nachweisen.");
   const oldGuarantee=path.way==="3"?null:path.way==="4A"?path.oldGuaranteeAfterPaidUp:path.oldGuarantee;
   const validOldGuarantee=oldGuarantee?.evidence.class==="B"&&path.oldGuaranteeMonth===input.payoutStart?oldGuarantee.value:null;
   const oldStart=oldBalance===null?null:Math.max(oldBalance,validOldGuarantee??0);
-  const knownGrants=sum(funding.claims.filter(c=>c.amount!==null).map(c=>c.amount!.cents));
-  const newGrantBefore=sum(funding.later.filter(e=>e.contractId==="new"&&e.month<input.payoutStart).map(e=>e.cents));
+  const mainClaims=funding.claims.filter(c=>c.key.personId===input.caseId||!annual);
+  const knownGrants=sum(mainClaims.filter(c=>c.amount!==null).map(c=>c.amount!.cents));
+  const newGrantBefore=sum((annual?.payments??funding.later).filter(e=>e.contractId==="new"&&e.month<input.payoutStart).map(e=>e.cents));
   const modeledNewGuarantee=path.product==="garantie"&&termMonths!==null&&termMonths>=60&&newBalance!==null
-    &&path.way!=="3"&&funding.register&&funding.claims.every(c=>c.amount!==null)&&!funding.register.claimIssues?.length
-    &&allocation.every(e=>configured&&e.month.startsWith(String(configured.year)))&&funding.later.length
+    &&(path.way!=="3"||transfer?.in!=null&&path.transfer?.accepted===true)&&funding.register&&funding.claims.every(c=>c.amount!==null)&&!funding.register.claimIssues?.length
+    &&allocation.every(e=>annual?yearlyAccounts!.some(a=>a.person.personId===input.caseId&&e.month.startsWith(String(a.person.year))):configured&&e.month.startsWith(String(configured.year)))
     ?(transfer?.in??0)+sum(allocation.map(e=>e.new))+newGrantBefore:null;
-  const validNewGuarantee=path.product==="garantie"&&termMonths!==null&&termMonths>=60&&path.newGuaranteeMonth===input.payoutStart&&path.newGuaranteeProof?.evidence.class==="B"?path.newGuaranteeProof.value:null;
+  const validNewGuarantee=(path.product==="garantie"&&termMonths!==null&&termMonths>=60||path.product==="ruv-garantie-80"&&termMonths!==null&&termMonths>=24)&&path.newGuaranteeMonth===input.payoutStart&&path.newGuaranteeProof?.evidence.class==="B"?path.newGuaranteeProof.value:null;
   const newGuarantee=validNewGuarantee??modeledNewGuarantee;
-  if(path.product==="garantie"&&newGuarantee===null)reasons.push("Wirksame Garantiebasis zum konkreten Auszahltermin offen.");
+  if((path.product==="garantie"||path.product==="ruv-garantie-80")&&newGuarantee===null)reasons.push("Wirksame Garantiebasis zum konkreten Auszahltermin offen.");
   const newStart=newBalance===null?null:Math.max(newBalance,newGuarantee??0);
-  const oldPay=path.oldPayoutConfirmed?modelPayout(oldStart,input.payoutStart,path.oldPayout,null):null;
-  const newPay=added?modelPayout(newStart,input.payoutStart,path.newPayout,path.product):null;
+  const payoutFees=(contract:"old"|"new"):SeparatePayoutCost[]=>fees.fees.filter(f=>f.contract===contract&&f.month>=input.payoutStart)
+    .map(f=>({documented:true,includedInReturn:false,cents:f.cents!,month:f.month}));
+  const newPositions=newStart===null?undefined:stockTranches(input,path,"new",newStart).reduce<PayoutPositions>((p,t)=>[
+    {kind:"funded",cents:(p[0].cents??0)+t.funded},{kind:"unfunded",cents:(p[1].cents??0)+t.unfunded},{kind:"unknown",cents:(p[2].cents??0)+t.unknown}],[
+    {kind:"funded",cents:0},{kind:"unfunded",cents:0},{kind:"unknown",cents:0}] as PayoutPositions);
+  const oldPay=path.oldPayoutConfirmed?modelPayout(oldStart,input.payoutStart,path.oldPayout,null,undefined,payoutFees("old")):null;
+  const planCredits=annual?.later.filter(e=>e.amountEvidence.class==="B"&&e.contractId==="new"&&path.grantBookings?.some(b=>b.id===e.id&&b.planCreditScope===stockPlanCreditScope(input,path))
+    &&e.month>=input.payoutStart&&e.month<path.newPayout.endExclusive).map(e=>({id:e.id,month:e.month,cents:e.cents}))??[];
+  const newPay=added?modelPayout(newStart,input.payoutStart,path.newPayout,path.product,newPositions,payoutFees("new"),planCredits):null;
   const oldTranche=path.way==="3"?null:modelTranche(input,path,"old",oldStart,oldPay);
   const newTranche=added?modelTranche(input,path,"new",newStart,newPay):null;
   const completePayout=(path.way==="3"||oldTranche!==null)&&(!added||newTranche!==null);
-  const tranches=[oldTranche,newTranche].filter((value):value is NonNullable<typeof value>=>value!==null);
+  const tranches=[...(oldTranche??[]),...(newTranche??[])];
   const net=completePayout&&tranches.length?commonPayoutNet(tranches,input.tax,input.insurance):null;
   if(path.way!=="3"&&!path.oldPayoutConfirmed)reasons.push("Individuelle Alt-Auszahlrechte und Restverrentung offen.");
   if(added&&!newPay)reasons.push("Neue Auszahlform oder Leistungsgrundlage offen.");
-  // A public model never constitutes full positive bank/individual evidence.
-  const U=excluded.length?"ausgeschlossen" as const:"bedingt_zu_pruefen" as const;
-  if(!excluded.length)reasons.push("Vollständiger individueller Durchführbarkeitsnachweis steht aus.");
+  const criterion=input.decision?.criterion;
+  const criterionProof=input.decision?.ways[path.way]?.criterion;
+  const allFeeRecords=new Map<string,Fee>();
+  for(const f of path.fees)if(f.object&&amount(f.cents)&&f.included!==null)allFeeRecords.set(jsonHash([f.object,f.month]),f);
+  const knownFees=[...allFeeRecords.values()];
+  const actualCostsComparable=!fees.open&&(path.way==="3"||path.oldCostsKnown)&&(!added||path.newCostsKnown)
+    &&knownFees.some(f=>f.month<input.payoutStart)&&knownFees.some(f=>f.month>=input.payoutStart)
+    &&criterionProof?.value===sum(knownFees.map(f=>f.cents!));
+  const guaranteeComparable=(path.way==="3"||validOldGuarantee!==null)&&(!added||validNewGuarantee!==null)
+    &&criterionProof?.value===(path.way==="3"?0:validOldGuarantee??0)+(validNewGuarantee??0);
+  const criterionComparable=criterion==="cost"?actualCostsComparable:criterion==="guarantee"?guaranteeComparable:criterion==="lifetime"
+    ?path.oldPayoutConfirmed&&!added&&path.oldPayout.form==="annuity"&&amount(path.oldPayout.reportedRateCents??null)&&criterionProof?.value===path.oldPayout.reportedRateCents
+    :criterion==="risk"?Boolean(criterionProof):false;
+  const scope=stockDecisionScope(input,path);
+  // Economic amounts and actual feasibility are independent. Missing K2,
+  // tax or rate information cannot by itself invalidate a feasible contract.
+  const necessaryOpen=reasons.filter(reason=>/Förderregime|Förderwechsel|Jahresbezug|Freistellung|Vertriebsweg|Zielprodukt|Vertragsbeginn|Neuabschluss vor Modell|Zahlungszuordnung|Alter und|Ausnahme für|Übertragungswert, Kosten|Alt-Auszahlrechte|Abrechnung und Annahme/.test(reason));
+  const assessment=assessStockWay(path.way,scope,input.decision,excluded,necessaryOpen);
+  const U=assessment.U;
   const total=oldBalance!==null&&newBalance!==null&&(path.way!=="3"||oldBalance===0)?oldBalance+newBalance:null;
   const later=funding.later.filter(e=>e.month>=input.payoutStart);
-  return {way:path.way,U,reasons:[...excluded,...reasons],R:total===null?"nicht_berechenbar" as const:"bedingt_berechnet" as const,
+  return {way:path.way,U,scope,criterionComparable,checks:assessment.checks,reasons:[...new Set([...assessment.reasons,...reasons])],R:(total===null?"nicht_berechenbar":funding.register?.claimIssues?.length?"bedingt_berechnet":"aktuell_berechnet") as R,
+    results:{capital:(total===null?"nicht_berechenbar":"aktuell_berechnet") as R,
+      grant:(funding.claims.length&&funding.claims.every(c=>c.amount!==null)&&!funding.register?.claimIssues?.length?"aktuell_berechnet":funding.claims.some(c=>c.amount!==null)?"bedingt_berechnet":"nicht_berechenbar") as R,
+      transfer:(path.way!=="3"||transfer?.in!=null&&transfer?.out!=null?"aktuell_berechnet":"nicht_berechenbar") as R,
+      guarantee:(validOldGuarantee!==null||newGuarantee!==null?"aktuell_berechnet":"nicht_berechenbar") as R,
+      payout:(completePayout?"aktuell_berechnet":"nicht_berechenbar") as R,
+      net:(net?.every(y=>y.rows.every(r=>r.netCents!==null))?"aktuell_berechnet":"nicht_berechenbar") as R},
     oldBalance,newBalance,total,oldStart,newStart,oldGuarantee:validOldGuarantee,newGuarantee,transfer,allocation,
-    ownOld:sum(allocation.map(e=>e.old)),ownNew:sum(allocation.map(e=>e.new)),knownGrants: funding.claims.some(c=>c.amount!==null)?knownGrants:null,
-    grantClaims:funding.claims,grantSchedule:funding.later,laterGrants:later,oldPay,newPay,net,oldCurve:old,newCurve:newer,revision};
+    ownOld:sum(allocation.map(e=>e.old)),ownNew:sum(allocation.map(e=>e.new)),knownGrants: mainClaims.some(c=>c.amount!==null)?knownGrants:null, planCredits,annualFunding:annual?{selection:annual.selection,results:annual.results,issues:annual.issues,scope:annual.scope,payments:annual.payments}:null,
+    grantClaims:funding.claims,grantSchedule:annual?[...annual.payments,...annual.later]:funding.later,laterGrants:later,oldPay,newPay,net,oldCurve:old,newCurve:newer,revision};
 }
 export function compareStock(input:StockComparisonInput) {
   requireAvd(input.paths.length===5&&stockWays.every(way=>input.paths.filter(p=>p.way===way).length===1),"B3_PATH_SET","paths");
   const revision=jsonHash(input);
   const output=input.paths.map(path=>{
     try{return computeWay(input,path,revision);}
-    catch{return {way:path.way,U:"bedingt_zu_pruefen" as const,R:"nicht_berechenbar" as const,reasons:["Datums- oder Fallgrundlagen noch nicht konsistent."],revision};}
+    catch{return {way:path.way,U:"bedingt_zu_pruefen" as const,R:"nicht_berechenbar" as const,scope:stockDecisionScope(input,path),reasons:["Datums- oder Fallgrundlagen noch nicht konsistent."],revision};}
   });
-  return {revision,caseId:input.caseId,scope:stockWays,D:"keine_belastbare_priorisierung" as const,
-    reason:"Individuelle Vollweg-, Garantie-, Kosten- und Auszahlbelege sowie Kundenprioritäten sind separat zu prüfen.",paths:output};
+  return {revision,caseId:input.caseId,...decideStock(output,input.decision),paths:output};
 }
 export function availableOldNewPerson(input:{personId:string;year:number;regime:"old"|"new";evidence:PersonYearInput["contractScope"] & {};children:PersonYearInput["children"];childScope:PersonYearInput["childScope"];oldRiester:unknown}):PersonYearInput{
   return {personId:input.personId,year:input.year,ruleVersion:input.regime==="new"?(input.year===2027?"estg-2027-v1":"estg-2028-v1")

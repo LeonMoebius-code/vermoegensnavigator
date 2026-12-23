@@ -28,6 +28,7 @@ export function RiesterPdfImport({context,existing,apply}:{context:string;existi
   const [checked,setChecked]=useState<Field[]>([]);
   const [status,setStatus]=useState("");
   const [working,setWorking]=useState(false);
+  const [resources,setResources]=useState<"open"|"loading"|"ready"|"failed">("open");
   const [bound,setBound]=useState("");
   const [confirmed,setConfirmed]=useState(false);
   const [invalid,setInvalid]=useState<Field[]>([]);
@@ -60,6 +61,8 @@ export function RiesterPdfImport({context,existing,apply}:{context:string;existi
     <summary>Vertragsdaten übernehmen · Union-Gesprächsauswertung (PDF)</summary>
     <p>Nur synthetische Testunterlagen verwenden. Keine echten Kunden- oder Bankdaten. Die Erkennung erfolgt lokal im Browser; Dokumente werden nicht gespeichert oder übertragen.</p>
     <p><a href="https://portal.union-investment.de/beratung/rechner/riesterkunden-leitfaden" target="_blank" rel="noopener noreferrer">Gesprächsauswertung bei Union erstellen</a></p>
+    <button type="button" disabled={resources==="loading"||resources==="ready"} onClick={async()=>{setResources("loading");try{const {prepareRiesterOcr}=await import("./riester-pdf-local");await prepareRiesterOcr();setResources("ready");}catch{setResources("failed");}}}>{resources==="ready"?"Lokale OCR-Ressourcen bereit":resources==="loading"?"Lokale Ressourcen werden geladen":"OCR für Offline-Verarbeitung vorbereiten"}</button>
+    {resources==="failed"&&<p role="status">Lokale OCR-Ressourcen fehlen. Manuelle Erfassung bleibt verfügbar.</p>}
     <label>PDF auswählen<input type="file" accept="application/pdf,.pdf" ref={input} onChange={event=>void choose(event.target.files?.[0])}/></label>
     {working&&<button type="button" className="secondary" onClick={()=>{clear();setStatus("Verarbeitung abgebrochen. Manuelle Erfassung bleibt möglich.");}}>Abbrechen</button>}
     {status&&<p role="status">{status}</p>}
