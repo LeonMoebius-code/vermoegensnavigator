@@ -39,7 +39,7 @@ export interface ProductVersion {
 export interface Cashflow {
   readonly id: string;
   readonly month: string;
-  readonly kind: "regular" | "special" | "grant" | "tax_reinvestment";
+  readonly kind: "regular" | "special" | "grant" | "tax_reinvestment" | "transfer" | "contract_fee";
   readonly cents: number;
   readonly contractId: string | null;
   readonly amountEvidence: Evidence;

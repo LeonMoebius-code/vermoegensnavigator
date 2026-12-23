@@ -16,6 +16,17 @@ node "${project_root}/scripts/release-artifact.mjs" clean
   --outfile="${output_dir}/app.js"
 
 cp "${project_root}/app/globals.css" "${output_dir}/styles.css"
+mkdir -p "${output_dir}/ocr"
+cp "${project_root}/node_modules/pdfjs-dist/build/pdf.worker.min.mjs" "${output_dir}/ocr/"
+cp "${project_root}/node_modules/tesseract.js/dist/worker.min.js" "${output_dir}/ocr/"
+cp "${project_root}/node_modules/tesseract.js-core/tesseract-core-lstm.js" "${output_dir}/ocr/"
+cp "${project_root}/node_modules/tesseract.js-core/tesseract-core-lstm.wasm" "${output_dir}/ocr/"
+cp "${project_root}/node_modules/@tesseract.js-data/deu/4.0.0_best_int/deu.traineddata.gz" "${output_dir}/ocr/"
+cp "${project_root}/node_modules/pdfjs-dist/LICENSE" "${output_dir}/ocr/pdfjs-LICENSE.txt"
+cp "${project_root}/node_modules/tesseract.js-core/LICENSE" "${output_dir}/ocr/tesseract-LICENSE.txt"
+cp "${project_root}/node_modules/tesseract.js/LICENSE.md" "${output_dir}/ocr/tesseract-worker-LICENSE.txt"
+cp "${project_root}/scripts/ocr-assets-notice.txt" "${output_dir}/ocr/NOTICE.txt"
+
 build_hash="$(node "${project_root}/scripts/release-artifact.mjs" build-hash)"
 sed "s/__BUILD_HASH__/${build_hash}/g" \
   "${project_root}/github-pages/index.html" \

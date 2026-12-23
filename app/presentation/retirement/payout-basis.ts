@@ -66,6 +66,15 @@ export function payoutCostForPlan(proof: NonNullable<PayoutProofs["cost"]> | nul
   return proof && proof.cost.month >= start && proof.cost.month < endExclusive ? proof : null;
 }
 
+/** An effective guarantee is a separate capital adjustment, never a contribution. */
+export function effectiveGuaranteeCapital(capital: number | null, guarantee: number | null, confirmed: boolean) {
+  if(capital===null) return { capital:null, addition:null, conflict:false };
+  if(guarantee===null) return { capital, addition:0, conflict:false };
+  if(confirmed && capital<guarantee) return {capital:null,addition:null,conflict:true};
+  const addition=Math.max(0,guarantee-capital);
+  return {capital:capital+addition,addition,conflict:false};
+}
+
 export type PayoutProofScope = {
   readonly binding: string;
   readonly contractId: string | null;

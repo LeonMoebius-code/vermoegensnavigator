@@ -1,0 +1,9 @@
+VermögensNavigator: local PDF/OCR runtime assets
+pdfjs-dist 4.10.38: Mozilla PDF.js, Apache-2.0, package LICENSE.
+tesseract.js 6.0.1: Tesseract.js, Apache-2.0, package LICENSE.
+tesseract.js-core: pinned via package-lock.json; Apache-2.0, package LICENSE.
+@tesseract.js-data/deu 1.0.0: package metadata MIT; bundled German 4.0.0_best_int
+data are derived from Tesseract traineddata (Apache-2.0; upstream
+https://github.com/tesseract-ocr/tessdata_best).
+The build copies only specific worker, engine, language and license files.
+No document, OCR result or user identifier is a runtime asset.

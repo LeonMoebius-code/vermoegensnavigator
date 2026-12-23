@@ -51,6 +51,8 @@ export interface SavingsInputs {
   readonly funding: FundingRegister | null;
   readonly profiles: readonly AllocationProfile[];
   readonly modelTaxYears?: readonly ModelTaxYear[];
+  /** Identified contract cashflows, neither eligible contributions nor grants. */
+  readonly contractEvents?: readonly Cashflow[];
 }
 
 function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspective: FundingPerspective, contractId: string | null) {
@@ -66,6 +68,14 @@ function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspect
       && event.month <= contributions.last, "REGULAR_PAYMENT_OUTSIDE_PLAN", event.id);
     ids.add(event.id);
   }
+  const external = inputs.contractEvents ?? [];
+  for (const event of external) {
+    requireAvd((event.kind==="transfer" || event.kind==="contract_fee") && Boolean(event.id) && !ids.has(event.id)
+      && period.has(event.month) && Number.isSafeInteger(event.cents) && event.cents!==0
+      && (event.kind!=="contract_fee" || event.cents<0) && event.amountEvidence.class==="B"
+      && Boolean(event.amountEvidence.version) && Boolean(event.contractId), "CONTRACT_EVENT_INVALID",event.id);
+    ids.add(event.id);
+  }
   let funding = null;
   if (perspective !== "OHNE_ZULAGEN" && inputs.funding) funding = deriveFunding(inputs.funding, {
     from: timeline.valuationStart, through: timeline.valuationEnd, lastFundingYear: timeline.finalFundingYear, contractId,
@@ -77,7 +87,7 @@ function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspect
   requireAvd(!side?.payments.some(payment => ids.has(payment.id)), "PAYMENT_IDENTITY_CLASH", "funding");
   const ownScoped = own.filter(payment => !contractId || payment.contractId === null || payment.contractId === contractId);
   const hasReinvestment = ownScoped.some(payment => payment.kind === "tax_reinvestment");
-  const all = [...ownScoped, ...grants];
+  const all = [...ownScoped, ...grants, ...external.filter(payment=>!contractId||payment.contractId===contractId)];
   const byMonth = new Map<string, Cashflow[]>();
   for (const event of all) {
     const group = byMonth.get(event.month);
@@ -85,7 +95,7 @@ function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspect
     else byMonth.set(event.month, [event]);
   }
   return { byMonth, ownScoped, grants, fundingIssues, hasReinvestment,
-    dependency: jsonHash({ perspective, eventIds: all.map(item => item.id), own: ownScoped, funding: side ?? null }) };
+    dependency: jsonHash({ perspective, eventIds: all.map(item => item.id), own: ownScoped, external: external.filter(payment=>!contractId||payment.contractId===contractId), funding: side ?? null }) };
 }
 
 function singleRateRows(months: readonly string[], opening: bigint, annualBps: number,
@@ -186,7 +196,7 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
       for (const event of cashflows) {
         const amount = deflate(euros(event.cents), month);
         if (event.kind === "grant") grantCumulative += amount;
-        else ownCumulative += amount;
+        else if(event.kind!=="transfer" && event.kind!=="contract_fee") ownCumulative += amount;
       }
       const allocation = portfolio?.[index].outcome;
       const numeric = allocation ?? scalar?.[index].outcome;
@@ -240,7 +250,7 @@ export function calculateCurve(inputs: SavingsInputs, curve: CurveRequest, price
       returnEvidence: curve.returnEvidence, scenarioVersion: curve.scenarioVersion, fundingPerspective: curve.perspective,
       price: curve.valueBasis === "real" ? price : null, openingCents: inputs.openingCents, paymentDependency: dependency,
       ownPaymentHash: jsonHash(ownScoped), ownPaymentEvents: ownScoped, grantEvents: grants, fundingIssues, productGuarantee,
-      comparableOwnPayments: !hasReinvestment, rows,
+      comparableOwnPayments: !hasReinvestment && !inputs.contractEvents?.length, rows,
       complete: end.status === "computed", end, specifiedEnd };
     return { status: "computed", evidence: curve.returnEvidence, value: result } as const satisfies Outcome<typeof result>;
   } catch (error) {

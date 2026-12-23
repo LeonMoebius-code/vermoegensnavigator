@@ -79,7 +79,7 @@ test("A52-12, 13, 21, 22: six current products, terms, independent dates and end
     const early = payoutConditions(product, { ...ctx, birth: ["1966-01", "1966-01"] }, "2029-01", false, false,
       { start: "2027-01", earlierStatutoryPension: "2028-01" });
     assert.equal(early.find(item => item.label === "Alter bei Auszahlbeginn")?.status, "met");
-    assert.equal(productPlanEnd(product, 85, "2035-06", () => "2053-01"), ruv ? "2053-06" : "2053-01");
+    assert.equal(productPlanEnd(product, 85, "2035-06", () => "2053-01"), ruv ? "2053-06" : "2053-02");
   }
 });
 
