@@ -75,7 +75,8 @@ export function payoutConditions(product: Product, context: FinderContext, payou
 
 export function productPlanEnd(product: Product | undefined, age: number, payout: string, endAtAge: (age: number) => string) {
   const end = endAtAge(age);
-  if (!product || product.provider === "Union Investment") return end;
+  if (!product) return end;
+  if (product.provider === "Union Investment") return shiftMonth(end, 1);
   const months = monthIndex(end) - monthIndex(payout);
   return shiftMonth(payout, Math.ceil(months / 12) * 12);
 }

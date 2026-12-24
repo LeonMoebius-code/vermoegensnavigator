@@ -8990,3 +8990,10 @@ body[data-print-mode="customer"] .internal-only {
 @container retirement-journey (max-width:430px) {
   .avd-net-overview { grid-template-columns:minmax(0,1fr); }
 }
+
+.b3-field-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px; }
+.b3-field-grid label,.b3-way-grid .retirement-form>label {display:flex;flex-direction:column;gap:6px;min-width:0;}
+.b3-way-grid .retirement-checkbox {flex-direction:row!important;align-items:flex-start;}
+.b3-way-grid article {min-width:0;}
+.b3-import-field {border-bottom:1px solid #d5dfe6;padding-bottom:8px;}
+@media (max-width:680px){.b3-field-grid{grid-template-columns:minmax(0,1fr);}}

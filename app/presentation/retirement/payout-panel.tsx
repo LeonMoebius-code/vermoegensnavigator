@@ -20,7 +20,7 @@ import { AnnuityProofForm, HybridDetails, ProductPayoutDetails, SeparateCostDeta
 import { DEFAULT_PRODUCT_PAYOUT, matchesProductPlan, modeledHybridPools, parsePayoutReturn, payoutConditions, payoutProducts, productPlanEnd, type ProductPayoutSettings } from "./payout-advice";
 import type { ProductId } from "./product-finder-data";
 import type { FinderContext } from "./product-finder-timing";
-import { activeAnnuityProof, annuityProofScope, boundPayoutCost, confirmPayoutProof, currentPayoutProofs, payoutCalendar, payoutCostForPlan, payoutPrice, payoutSources, projectPayoutBasis,
+import { effectiveGuaranteeCapital, activeAnnuityProof, annuityProofScope, boundPayoutCost, confirmPayoutProof, currentPayoutProofs, payoutCalendar, payoutCostForPlan, payoutPrice, payoutSources, projectPayoutBasis,
   recordPayoutProof, type PayoutProof, type PayoutProofs, type PayoutSource } from "./payout-basis";
 import { PayoutNetPanel, type NetPersonal } from "./payout-net-panel";
 import type { StressSettings } from "./stress-development";
@@ -229,8 +229,17 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
     taxYears, stressSettings, existingContract, now, modelSource]);
   const model = projection?.status === "computed" ? projection : null;
   const incompatiblePath = Boolean(product && model?.provenance.product && product.id !== model.provenance.product);
-  const capital = source === "confirmed" ? confirmed?.cents ?? null : incompatiblePath ? null : model?.nominalCents ?? null;
-  const taxCapital = source === "confirmed" ? confirmed?.taxCapital : model?.provenance.taxCapital;
+  const rawCapital = source === "confirmed" ? confirmed?.cents ?? null : incompatiblePath ? null : model?.nominalCents ?? null;
+  const guaranteed = product?.id === "garantie" && plan.evidence.regime !== "old" ? minimum?.cents ?? null : null;
+  const guaranteeResult = effectiveGuaranteeCapital(rawCapital, guaranteed, source==="confirmed");
+  const capital = guaranteeResult.capital;
+  const rawTaxCapital = source === "confirmed" ? confirmed?.taxCapital : model?.provenance.taxCapital;
+  const taxCapital = guaranteeResult.addition && rawCapital!==null
+    ? rawTaxCapital ? (rawTaxCapital.some(part=>part.kind==="unknown")
+      ? rawTaxCapital.map(part=>part.kind==="unknown"?{...part,cents:(part.cents??0)+guaranteeResult.addition!}:part)
+      : [...rawTaxCapital,{kind:"unknown" as const,cents:guaranteeResult.addition}])
+      : [{kind:"unknown" as const,cents:capital}]
+    : rawTaxCapital;
   const parsed = useMemo(() => {
     try {
       const lumpBps = union ? 0 : Math.round(Number(settings.lump.replace(",", ".")) * 100);
@@ -483,6 +492,8 @@ export function PayoutPanel({ headingRef, plan, basis, timing, setPayout, settin
                   : "Mit belegter oder modellierter Förderung"}{model.provenance.fundingOpen ? " · Förderstand teilweise offen" : ""}</small>}
             </dd></div>
             <div><dt>Belegte Mindestleistung</dt><dd>{proofValue("minimum", minimum)}</dd></div>
+            {guaranteeResult.addition!==null && guaranteeResult.addition>0 && <div><dt>Rechnerische Garantieauffüllung</dt><dd>{chartMoney(guaranteeResult.addition)} · keine neue Beitragsgrundlage</dd></div>}
+            {guaranteeResult.conflict && <div role="alert">Bestätigtes Startkapital widerspricht der belegten Mindestleistung. Auszahlbasis offen.</div>}
             <div><dt>Bestätigtes Startkapital</dt><dd>{proofValue("confirmed", confirmed)}</dd></div>
           </dl>
           {(computed?.result || computed?.rate || capitalOnly) && <p className="avd-note">{union ? "Die Entnahme folgt den zugeordneten Kapitalanteilen. Monatszahlungen und Anlageerträge folgen anteilig dem verbleibenden Bestand."

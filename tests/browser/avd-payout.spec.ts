@@ -1168,21 +1168,21 @@ test("HU02: Union recalculates at the model interval and preserves the neutral p
   await product(page).selectOption("basis");
   await expect(endAge(page)).toHaveValue("85");
   await expect(endAge(page)).not.toBeEditable();
-  await expect(rate(page)).toHaveText(money(1157.41));
+  await expect(rate(page)).toHaveText(money(1152.07));
   const monthly = page.getByRole("figure", { name: "Monatliche Bruttoauszahlung" });
   await monthly.getByText("Wertetabelle · Monatliche Bruttoauszahlung").click();
-  await expect(monthly.getByRole("row", { name: /^01\/2036 / }).getByRole("cell")).toHaveText(money(1193.24));
+  await expect(monthly.getByRole("row", { name: /^01\/2036 / }).getByRole("cell")).toHaveText(money(1187.74));
   await monthly.getByText("Wertetabelle · Monatliche Bruttoauszahlung").click();
   await captureNet(page, info, "HU02-Desktop-Basis.png");
 
   for (const id of ["pro", "garantie"]) {
     await product(page).selectOption(id);
     await endAge(page).fill("85");
-    await expect(rate(page)).toHaveText(money(1157.41));
+    await expect(rate(page)).toHaveText(money(1152.07));
     await expect(page.getByText(/alle 36 Monate neu berechnet/)).toBeVisible();
     await monthly.getByText("Wertetabelle · Monatliche Bruttoauszahlung").click();
-    await expect(monthly.getByRole("row", { name: /^01\/2036 / }).getByRole("cell")).toHaveText(money(1157.41));
-    await expect(monthly.getByRole("row", { name: /^01\/2038 / }).getByRole("cell")).toHaveText(money(1275.92));
+    await expect(monthly.getByRole("row", { name: /^01\/2036 / }).getByRole("cell")).toHaveText(money(1152.07));
+    await expect(monthly.getByRole("row", { name: /^01\/2038 / }).getByRole("cell")).toHaveText(money(1269.98));
     await monthly.getByText("Wertetabelle · Monatliche Bruttoauszahlung").click();
     await endAge(page).fill("84");
     await expect(rate(page)).toHaveCount(0);
@@ -1191,7 +1191,7 @@ test("HU02: Union recalculates at the model interval and preserves the neutral p
   }
   await retirementButton(page, "Kaufkraft").click();
   await endAge(page).fill("85");
-  await expect(rate(page)).toHaveText(money(1157.41 / 1.02 ** (97 / 12)));
+  await expect(rate(page)).toHaveText(money(1152.07 / 1.02 ** (97 / 12)));
   await product(page).selectOption("neutral");
   await expect(monthly).toBeVisible(); // Neutral plan now prioritizes monthly payments, too.
   await expect(lump(page)).toHaveValue("0");
@@ -1227,7 +1227,7 @@ test("HU02: separate payments use confirmed origins and only a bound closing pro
   await expect(page.getByText(/Die kombinierte Entnahme ist eine Modellannahme/)).toBeVisible();
   await expect(lumpValue(page)).toHaveText(money(110000));
   await expect(amount(page)).toHaveText(money(140000));
-  await expect(rate(page)).toHaveText(money(648.15));
+  await expect(rate(page)).toHaveText(money(645.16));
   await expect(page.getByTestId("payout-total")).toHaveText(money(250000));
   expect(await page.locator(".avd-payout").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await captureNet(page, info, "HU02-Notebook-Kombination.png");
@@ -1249,8 +1249,8 @@ test("HU02: separate payments use confirmed origins and only a bound closing pro
   await retirementButton(page, "Endabrechnung belegen").click();
   await expect(special).toHaveText(money(93750) + " netto");
   await openPayoutDetails(page, "Jahresrechnung 2035 · nominal");
-  await expect(yearlyTaxable(page)).toHaveText(money(72777.80));
-  await expect(annualTax(page)).toHaveText(money(18194.45));
+  await expect(yearlyTaxable(page)).toHaveText(money(72741.92));
+  await expect(annualTax(page)).toHaveText(money(18185.48));
   await captureNet(page, info, "HU02-Notebook-Netto.png");
 
   await fundedLump(page).fill("20");
@@ -1345,7 +1345,7 @@ test("HU02 HOLD-01: an estimated origin cannot borrow a confirmed contribution b
   const monthlyContribution = page.getByText("Zusätzliche KV/PV je Zahlungsmonat", { exact: true }).locator("..").locator("dd");
   await expect(lumpValue(page)).toHaveText(money(80000));
   await expect(amount(page)).toHaveText(money(170000));
-  await expect(rate(page)).toHaveText(money(787.04));
+  await expect(rate(page)).toHaveText(money(783.41));
   await expect(yearlyTaxable(page)).toHaveText("Offen");
   await expect(difference).toHaveText("Offen");
   await expect(annualTax(page)).toHaveText("Offen");
@@ -1358,7 +1358,7 @@ test("HU02 HOLD-01: an estimated origin cannot borrow a confirmed contribution b
   await expect(contributions).toHaveValue("40000");
   await expect(page.getByText(/Endabrechnung laut Beleg/)).toBeVisible();
   await expect(difference).toHaveText(money(10000));
-  await expect(yearlyTaxable(page)).toHaveText(money(44444.48));
+  await expect(yearlyTaxable(page)).toHaveText(money(44400.92));
   await expect(special).toHaveText(money(71195) + " netto");
   await origin.selectOption("mix");
   await expect(share).toHaveValue("100");

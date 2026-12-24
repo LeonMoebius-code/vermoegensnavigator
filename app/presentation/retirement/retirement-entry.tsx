@@ -6,6 +6,7 @@ import { euro, invalidateGrantReview } from "./direct-grant-adapter";
 import { oldRiesterRuleContext } from "../../domain/retirement/old-riester-grant-rules";
 import { changeOldMode, changeOldYear, emptyOldDraft, oldContribution, oldRuleId, previewComparison, previewOldGrant,
   type Comparison, type NewScenario, type OldDraft, type OldField, type OldPreview, type NewPreview } from "./old-riester-adapter";
+import { RiesterStockPanel, invalidateStockFromB } from "./riester-stock-panel";
 import { emptyRiesterJourney, RiesterJourney } from "./riester-journey";
 import { RetirementProducts, type ProductFinderStep } from "./retirement-products";
 import { emptyProductCriteria, finderProducts, nextProductSelection, type FinderContext, type ProductCriteria, type ProductId } from "./product-finder-data";
@@ -64,7 +65,7 @@ const steps = [
   { id: "a5", label: "A5 Auszahlung", title: "Ihr Auszahlplan" },
 ] as const;
 type AStep = typeof steps[number]["id"];
-type Step = AStep | "choice" | "b1" | "b2";
+type Step = AStep | "choice" | "b1" | "b2" | "b3";
 
 
 /** The entire draft lives here; unmount discards it. */
@@ -291,7 +292,10 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
     changeFinder({ ...current, selected, mode: "automatic" });
   };
   const updateB = (next: OldDraft) => {
-    if (next.year !== bDraft.year || next.contract !== bDraft.contract || next.regime !== bDraft.regime) setBJourney(ux => ({ ...ux, payout: "" }));
+    setBJourney(ux => ({
+      ...ux, ...(next.year !== bDraft.year || next.contract !== bDraft.contract || next.regime !== bDraft.regime ? { payout: "" as const } : {}),
+      stock: invalidateStockFromB(ux.stock, bDraft, next, premiumId),
+    }));
     setBDraft(next); setDirty(true); setBPreview(null);
   };
   const enterB = () => {
@@ -471,7 +475,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
       </div>
     </div> : null}
     {step !== "a4" && step !== "a5" && <header className="retirement-journey-header">
-      <h1 ref={title} tabIndex={-1}>{guided?.title ?? (step === "choice" ? "Altersvorsorge" : step === "b1" ? "B1 – Bestandsaufnahme" : "B2 – Fördervergleich")}</h1>
+      <h1 ref={title} tabIndex={-1}>{guided?.title ?? (step === "choice" ? "Altersvorsorge" : step === "b1" ? "B1 – Bestandsaufnahme" : step==="b3"?"B3 – Riester-Bestandsvertragsanalyse":"B2 – Fördervergleich")}</h1>
       <p className="retirement-session-note">Flüchtige Vorschau · Nur synthetische Daten verwenden · Eingaben werden nicht gespeichert</p>
     </header>}
     {step === "choice" ? <>
@@ -489,7 +493,7 @@ export const RetirementEntry = forwardRef<RetirementNavigation, {
       </div>
       <details className="retirement-help"><summary>Was ist ein Altersvorsorgedepot?</summary><RetirementInformation /></details>
       <p className="retirement-session-note-detail">Beim Neuladen oder Verlassen verfällt der Entwurf. Es gibt keine automatische Wiederherstellung.</p>
-    </> : step === "b1" || step === "b2" ? <>
+    </> : step==="b3"? <RiesterStockPanel ux={bJourney} draft={bDraft} caseId={premiumId} change={next=>{setBJourney(next);setDirty(true);}} back={()=>setStep("b2")}/> : step === "b1" || step === "b2" ? <>
       <p className="retirement-notice">{modelNotice} {bonusNotice}</p>
       <RiesterJourney ux={bJourney} draft={bDraft} step={step} preview={bPreview}
         change={(next, dirty = true) => { setBJourney(next); if (dirty) setDirty(true); }}

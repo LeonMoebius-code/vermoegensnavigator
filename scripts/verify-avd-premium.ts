@@ -1,3 +1,4 @@
+import "./verify-riester-stock";
 import "./verify-avd-model-tax-origin";
 import "./verify-avd-payout-tax";
 import "./verify-avd-product-payout";

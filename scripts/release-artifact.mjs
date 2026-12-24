@@ -9,7 +9,9 @@ export const site = resolve(root, '.pages-dist');
 export const sealPath = resolve(root, 'outputs/r1-build-manifest.json');
 export const files = ['.nojekyll', '404.html', 'app.js', 'branding/private-banking-logo-cropped.png',
   'branding/private-banking-logo.png', 'branding/volksbank-pur-logo.png', 'build-info.json',
-  'favicon.svg', 'index.html', 'og.png', 'styles.css'].sort();
+  'favicon.svg', 'index.html', 'og.png', 'styles.css',
+  'ocr/pdf.worker.min.mjs', 'ocr/worker.min.js', 'ocr/tesseract-core-lstm.js', 'ocr/tesseract-core-lstm.wasm', 'ocr/deu.traineddata.gz',
+  'ocr/pdfjs-LICENSE.txt', 'ocr/tesseract-LICENSE.txt', 'ocr/tesseract-worker-LICENSE.txt', 'ocr/NOTICE.txt'].sort();
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export const json = path => JSON.parse(readFileSync(path, 'utf8'));
 export function writeJson(path, value) {
@@ -19,7 +21,7 @@ export function writeJson(path, value) {
 export function requireThat(condition, message) { if (!condition) throw new Error(message); }
 export function buildHash(directory) {
   // Hash only file contents, with unambiguous fixed-size digest boundaries.
-  return sha256(['app.js', 'styles.css'].map(name => sha256(readFileSync(resolve(directory, name)))).join('')).slice(0, 12);
+  return sha256(['app.js', 'styles.css', ...files.filter(name=>name.startsWith('ocr/'))].map(name => sha256(readFileSync(resolve(directory, name)))).join('')).slice(0, 12);
 }
 export function cleanOutput(projectRoot = root) {
   const buildRoot = resolve(projectRoot);
@@ -41,7 +43,7 @@ export function validate(directory, expectedSha) {
       const stat = lstatSync(resolve(directory, name));
       requireThat(!stat.isSymbolicLink(), `Symlink forbidden: ${name}`);
       if (stat.isDirectory()) {
-        requireThat(name === 'branding', `Unexpected directory: ${name}`);
+        requireThat((name === 'branding' || name === 'ocr'), `Unexpected directory: ${name}`);
         walk(name);
       } else {
         requireThat(stat.isFile() && stat.nlink === 1 && files.includes(name), `Unexpected file/link: ${name}`);

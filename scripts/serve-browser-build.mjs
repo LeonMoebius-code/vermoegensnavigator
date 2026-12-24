@@ -6,7 +6,7 @@ import { resolve, sep, extname } from "node:path";
 const root = resolve(".pages-dist");
 const prefix = "/vermoegensnavigator/";
 await stat(resolve(root, "index.html"));
-const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".wasm":"application/wasm",
   ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png" };
 const server = createServer(async (request, response) => {
   try {

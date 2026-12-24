@@ -21,7 +21,7 @@ export function modelOriginPayments(own: readonly Cashflow[], years: readonly Mo
   const result = new Map<string, OriginParts>();
   const byYear = new Map<number, Cashflow[]>();
   for (const event of own) {
-    if (event.amountEvidence.class !== "S" || event.amountEvidence.source !== "A2-savings-plan"
+    if (event.amountEvidence.class !== "S" || !["A2-savings-plan","B3-modeled-own"].includes(event.amountEvidence.source)
       || event.kind === "tax_reinvestment" || event.cents < 0) continue;
     const year = Number(event.month.slice(0,4));
     const entries = byYear.get(year) ?? [];

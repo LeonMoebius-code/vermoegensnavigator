@@ -334,6 +334,21 @@ export function netPayoutYear(events: readonly TaxableEvent[], options: NetOptio
   const individualSurcharge = tax.kind === "tariff" ? tax.additionalSurchargeCents : null;
   const manualSurcharges = isAmount(individualSurcharge)
     ? allocateCharge(individualSurcharge, ordered.map(row => row.grossCents)) : null;
+  // One insurance context per person/year. The same monthly headroom must
+  // not be applied separately to simultaneous regular payments.
+  const monthlyContributions = new Map<number, number | null>();
+  if (insurance.kind === "voluntary") {
+    const months = new Map<string, number[]>();
+    regular.forEach((event,i)=>months.set(event.month,[...(months.get(event.month)??[]),i]));
+    for (const indices of months.values()) {
+      // Preserve the single-event calculation and round eligible components
+      // before pooling when more than one payment shares the same month.
+      const gross = indices.reduce((total,i)=>total+regular[i].grossCents,0);
+      const contribution = voluntaryContribution(gross,insurance);
+      const allocated = contribution===null ? null : allocateCharge(contribution,indices.map(i=>regular[i].grossCents));
+      indices.forEach((index,i)=>monthlyContributions.set(index,allocated?.[i]??null));
+    }
+  }
   const rows = ordered.map((event, i) => {
     const additionalTax = i < regular.length ? regularTax[i] ?? null : charges[i - regular.length]?.taxCents ?? null;
     const surcharge = individualSurcharge === null && tax.kind === "tariff" && tax.additionalSurchargeCents !== undefined ? null
@@ -342,7 +357,7 @@ export function netPayoutYear(events: readonly TaxableEvent[], options: NetOptio
     if (insurance.kind === "private" || insurance.kind === "kvdr") contribution = 0;
     if (insurance.kind === "voluntary") {
       const special = specialContributions?.[event.id];
-      contribution = event.kind === "regular" ? voluntaryContribution(event.grossCents, insurance)
+      contribution = event.kind === "regular" ? monthlyContributions.get(i) ?? null
         : isAmount(special) ? special : null;
     }
     const afterIncomeTax = additionalTax === null ? null : event.grossCents - additionalTax;

@@ -86,6 +86,18 @@ export interface ReversalAssignment {
   readonly effectiveMonth: string;
   readonly evidence: Evidence & { readonly class: "B" };
 }
+/** B3 only: a receipt is evidence of settlement of the named original
+ * contractual share, even when the cash was paid to a different contract.
+ * No promotion of the current hypothetical claim or mutation of the booking. */
+export interface StockReceiptCoverage {
+  readonly bookingId: string;
+  readonly bookingVersion: string;
+  readonly sourceClaimVersion: string;
+  readonly targetClaimVersion: string;
+  readonly sourceContract: string;
+  readonly partId: string;
+  readonly allocationVersion: string;
+}
 export interface FundingRegister {
   readonly registerVersion: string;
   readonly claims: readonly Claim[];
@@ -105,6 +117,7 @@ export interface FundingRegister {
   readonly opening: { readonly id: string; readonly includedBookingIds: readonly string[]; readonly composition: "known" | "open" } | null;
   readonly disjointSettlements: readonly { readonly oldBookingId: string; readonly childYearKey: string; readonly evidence: Evidence & { readonly class: "B" }; readonly month: string }[];
   readonly bookingAssignments?: readonly BookingAssignment[];
+  readonly stockReceiptCoverage?: readonly StockReceiptCoverage[];
   readonly reversalAssignments?: readonly ReversalAssignment[];
 }
 
@@ -258,6 +271,10 @@ export function deriveFunding(input: FundingRegister, window: {
     const key = jsonHash([assignment.bookingId, target]);
     assignmentCandidates.set(key, [...(assignmentCandidates.get(key) ?? []), assignment]);
   }
+  const stockCoverage = new Map<string, StockReceiptCoverage[]>();
+  for (const proof of distinctRegister(register.stockReceiptCoverage ?? [], x => jsonHash(x), "B3 receipt coverage"))
+    stockCoverage.set(proof.bookingId, [...(stockCoverage.get(proof.bookingId) ?? []), proof]);
+  const stockMatched = new Set<string>();
   const currentPartByBooking = new Map<string, ClaimPart>();
   const assignmentsByClaim = new Map<string, BookingAssignment[]>();
   const unmatchedContracts = new Map<string, Set<string | null>>();
@@ -274,9 +291,17 @@ export function deriveFunding(input: FundingRegister, window: {
       && proof.effectiveMonth >= event.month && claim.parts.find(part => part.id === proof.partId
         && part.contractId === event.contractId && part.allocationId === proof.allocationId
         && part.allocationVersion === proof.allocationVersion && part.evidence.class === "B");
-    const current = source.regimeVersion === claim.regimeVersion && (proof ? linked : direct);
+    const [stock, ...otherStock] = stockCoverage.get(event.id) ?? [];
+    const stockPart = source.regimeVersion === "B3-historical-receipt" && original && stock &&
+      otherStock.length === 0 && !proof && stock.bookingVersion === event.bookingVersion &&
+      stock.sourceClaimVersion === event.claimVersion && stock.targetClaimVersion === claimVersion(claim) &&
+      original.id === jsonHash(["B3-receipt-part", event.claim, stock.sourceContract, event.contractId, event.id]) &&
+      claim.parts.find(part => part.id === stock.partId && part.contractId === stock.sourceContract &&
+        part.allocationVersion === stock.allocationVersion);
+    const current = stockPart || (source.regimeVersion === claim.regimeVersion && (proof ? linked : direct));
     if (current) {
       currentPartByBooking.set(event.id, current);
+      if (stockPart) stockMatched.add(event.id);
       if (proof) assignmentsByClaim.set(event.claim, [...(assignmentsByClaim.get(event.claim) ?? []), proof]);
     } else if (BigInt(event.cents) !== (attachedReversals.get(event.id) ?? 0n)) {
       const contracts = unmatchedContracts.get(event.claim) ?? new Set<string | null>();
@@ -351,8 +376,12 @@ export function deriveFunding(input: FundingRegister, window: {
     const claim = activeClaims.get(event.claim);
     if (!claim || claimVersion(claim) !== event.claimVersion) continue;
     const child = childYearKey(claim.key), part = claim.parts.find(item => item.id === event.partId);
-    if (child && blockedChild.has(child) || claim.key.component === "bonus" && drawnBonus.has(claim.key.personId)) continue;
     const group = byClaim.get(event.claim) ?? [];
+    const stockRemainder = group.some(item => stockMatched.has(item.id)) &&
+      group.filter(item => item.cents > 0).every(item => stockMatched.has(item.id));
+    if (child && blockedChild.has(child) || claim.key.component === "bonus" && drawnBonus.has(claim.key.personId) &&
+      (!stockRemainder || positives.some(item => claims.get(item.claimVersion)!.key.component === "bonus" &&
+        claims.get(item.claimVersion)!.key.personId === claim.key.personId && item.claim !== event.claim))) continue;
     const unresolved = pendingReversals.get(event.claim);
     if (unresolved && unresolved.some(debit => !debit.contractId || debit.contractId === event.contractId)) continue;
     const assignments = assignmentsByClaim.get(event.claim) ?? [];
@@ -368,8 +397,13 @@ export function deriveFunding(input: FundingRegister, window: {
     const knownPositive = group.filter(item => item.cents > 0);
     const key = partKey(event.claim, event.partId, event.contractId);
     const unmatched = unmatchedContracts.get(event.claim);
-    if (unmatched?.has(null) || unmatched?.has(event.contractId)
-      || knownPositive.some(item => currentPartByBooking.get(item.id)?.id === event.partId)) continue;
+    if (unmatched?.has(null) || unmatched?.has(event.contractId)) continue;
+    const matched = knownPositive.filter(item => currentPartByBooking.get(item.id)?.id === event.partId);
+    if (matched.length && !stockRemainder) continue;
+    const stockPaid = matched.reduce((sum, item) => sum + BigInt(item.cents) - (attachedReversals.get(item.id) ?? 0n), 0n);
+    // A residual scenario must follow every already recorded receipt/correction.
+    if (stockRemainder && (group.some(item => item.month > event.month || item.cents < 0 && item.month === event.month) ||
+      !part || !Number.isSafeInteger(event.cents) || stockPaid + BigInt(event.cents) > BigInt(part.cents))) continue;
     if (!selected || event.hypothesisVersion !== selected.version || event.scheduleRevision !== selected.scheduleRevision
       || claim.key.year < selected.firstYear || claim.key.year > selected.lastYear
       || lastFundingYear !== null && claim.key.year > lastFundingYear || !claim.amount || !claim.eligibility
@@ -381,7 +415,7 @@ export function deriveFunding(input: FundingRegister, window: {
       continue;
     }
     monthIndex(event.month);
-    const already = knownPositive.reduce((sum, item) => sum + BigInt(item.cents), 0n);
+    const already = knownPositive.reduce((sum, item) => sum + BigInt(item.cents) - (stockRemainder ? attachedReversals.get(item.id) ?? 0n : 0n), 0n);
     const total = (plannedByClaim.get(event.claim) ?? 0n) + BigInt(event.cents);
     if (total + already > BigInt(claim.amount.cents)) {
       issues("HYPOTHESIS_EXCEEDS_REMAINDER", event.id);
