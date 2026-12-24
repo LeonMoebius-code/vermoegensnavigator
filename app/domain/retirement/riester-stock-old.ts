@@ -26,13 +26,20 @@ function reduced(maximum: bigint, paid: bigint, minimum: bigint): number | null 
   return x === null || y === null || x !== y ? null : Number(x);
 }
 
-function childMaxima(person: PersonYearInput): Map<string, bigint> | null {
-  if (!person.childScope) return null;
+function childMaxima(person: PersonYearInput, disputed: ReadonlySet<string>) {
   const source = person.oldRiester as Partial<OldRiesterGrantInput> | null;
   const maxima = new Map<string, bigint>();
+  let incomplete = !person.childScope;
   for (const child of person.children) {
+    if (disputed.has(child.id)) {
+      incomplete = true;
+      continue;
+    }
     if (child.benefit?.value === "no") continue;
-    if (child.benefit?.value !== "yes" || !child.assignedPerson) return null;
+    if (child.benefit?.value !== "yes" || !child.assignedPerson || !person.childScope) {
+      incomplete = true;
+      continue;
+    }
     if (child.assignedPerson.value !== person.personId) continue;
     const matches = source?.children?.filter((c) => c.id === child.id) ?? [];
     const detail = matches.length === 1 ? matches[0] : null;
@@ -44,11 +51,13 @@ function childMaxima(person: PersonYearInput): Map<string, bigint> | null {
       !Number.isInteger(detail.birthYear) ||
       detail.birthYear < 1900 ||
       detail.birthYear > person.year
-    )
-      return null;
+    ) {
+      incomplete = true;
+      continue;
+    }
     maxima.set(child.id, detail.birthYear < 2008 ? 18500n : 30000n);
   }
-  return maxima;
+  return { maxima, incomplete };
 }
 
 function bonusMaximum(person: PersonYearInput, earlierBonus: ReadonlySet<string>): bigint | null {
@@ -84,6 +93,7 @@ export function stockOldComponents(
   direct: PersonYearInput,
   indirect: PersonYearInput | null,
   earlierBonus: ReadonlySet<string>,
+  disputed: ReadonlySet<string> = new Set(),
 ): Map<string, Components> | null {
   const raw = direct.oldRiester as Partial<OldRiesterGrantInput> | null;
   if (
@@ -111,18 +121,28 @@ export function stockOldComponents(
   )
     return null;
 
-  const directChildren = childMaxima(direct);
+  const directChildBasis = childMaxima(direct, disputed);
+  const directChildren = directChildBasis.maxima;
   const directBonus = bonusMaximum(direct, earlierBonus);
   const partnerEligible = indirect !== null && own(indirect) >= 6000n;
-  const partnerChildren = partnerEligible ? childMaxima(indirect!) : new Map<string, bigint>();
+  const partnerChildBasis = partnerEligible
+    ? childMaxima(indirect!, disputed)
+    : { maxima: new Map<string, bigint>(), incomplete: false };
+  const partnerChildren = partnerChildBasis.maxima;
   const fourPercent = (BigInt(raw.priorYearIncomeCents) / 100n) * 4n;
   const capped = fourPercent < 210000n ? fourPercent : 210000n;
   const paid = own(direct);
-  if (directChildren === null || directBonus === null || partnerChildren === null) {
-    // All uncertain child and bonus maxima can only reduce the minimum.
-    // The independently proven base is therefore full at/above the largest
-    // possible minimum, and zero when no direct contribution was paid.
-    const upperRemainder = capped - 17500n - (partnerEligible ? 17500n : 0n);
+  if ([...directChildren.keys()].some((id) => partnerChildren.has(id))) return null;
+  if (directChildBasis.incomplete || directBonus === null || partnerChildBasis.incomplete) {
+    // Unknown child/bonus maxima can only reduce the minimum. The upper
+    // minimum uses the known maxima (not any disputed or unproved grant).
+    // Only the independently certain full or zero component survives.
+    const knownDirect =
+      17500n + (directBonus ?? 0n) + [...directChildren.values()].reduce((s, v) => s + v, 0n);
+    const knownPartner = partnerEligible
+      ? 17500n + [...partnerChildren.values()].reduce((s, v) => s + v, 0n)
+      : 0n;
+    const upperRemainder = capped - knownDirect - knownPartner;
     const upperMinimum = upperRemainder < 6000n ? 6000n : (upperRemainder / 100n) * 100n;
     if (paid !== 0n && paid < upperMinimum) return null;
     const compute = (maximum: bigint) => (paid === 0n ? 0 : Number(maximum));
@@ -130,24 +150,19 @@ export function stockOldComponents(
     partial.set(direct.personId, {
       baseGrantCents: compute(17500n),
       bonusCents: directBonus === null ? null : compute(directBonus),
-      childGrants: [...(directChildren ?? new Map<string, bigint>())].map(([childId, value]) => ({
-        childId,
-        grantCents: compute(value),
-      })),
+      childGrants: [...directChildren].map(([childId, value]) => ({ childId, grantCents: compute(value) })),
     });
     if (indirect)
       partial.set(indirect.personId, {
         baseGrantCents: partnerEligible ? compute(17500n) : 0,
         bonusCents: 0,
-        childGrants: [...(partnerChildren ?? new Map<string, bigint>())].map(([childId, value]) => ({
+        childGrants: [...partnerChildren].map(([childId, value]) => ({
           childId,
           grantCents: partnerEligible ? compute(value) : 0,
         })),
       });
     return partial;
   }
-  if ([...directChildren.keys()].some((id) => partnerChildren.has(id))) return null;
-
   const maxDirect = 17500n + directBonus + [...directChildren.values()].reduce((s, v) => s + v, 0n);
   const maxIndirect = partnerEligible
     ? 17500n + [...partnerChildren.values()].reduce((s, v) => s + v, 0n)

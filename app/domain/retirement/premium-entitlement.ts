@@ -58,7 +58,7 @@ function personYearBasis(person: PersonYearInput, normalizeOldRiester: boolean) 
     children: unorderedFundingFacts(person.children, child => child.id), allocations: unorderedFundingFacts(person.allocations) };
 }
 
-export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean | "n6" = false, statutorySelection = false) {
+export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean | "n6" = false, statutorySelection = false, historicalChildConflicts: readonly string[] = []) {
   const people = personYearList(copyAvd(input), "personenjahre");
   const byPersonYear = new Set<string>();
   const childOwners = new Map<string, Set<string>>();
@@ -81,6 +81,7 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean
       owners.add(k.assignedPerson.value);
     }
   }
+  const historicalConflict = (id: string, year: number) => statutorySelection && historicalChildConflicts.includes(jsonHash([id, year]));
   const earlierBonus = new Set<string>();
   const bonusBeforeYear = new Map<number, ReadonlySet<string>>();
   return [...people].sort((a, b) => a.year - b.year).map(p => {
@@ -128,9 +129,17 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean
     const oldAmounts = old?.status === "calculated" && old.contributionYear === p.year && old.ruleContext?.id === rules.id
       && p.oldRiester && typeof p.oldRiester === "object" && "eligibleOwnContributionCents" in p.oldRiester
       && p.oldRiester.eligibleOwnContributionCents === Number(own) ? old : null;
-    const conflicts=(person:PersonYearInput)=>person.children.some(child=>(childOwners.get(jsonHash([child.id,person.year]))?.size??0)>1);
-    const extendedOld = !isNew && basis && statutorySelection && !conflicts(p) && !(partner&&(indirectOld||coupledOld)&&conflicts(partner))
-      ? (indirectOld ? stockOldComponents(partner!, p, priorYearsBonus) : stockOldComponents(p, coupledOld ? partner! : null, priorYearsBonus))?.get(p.personId) ?? null
+    const disputed = new Set([p,...(partner&&(indirectOld||coupledOld)?[partner]:[])].flatMap(person=>
+      person.children.filter(child=>(childOwners.get(jsonHash([child.id,person.year]))?.size??0)>1 ||
+        historicalConflict(child.id,person.year)).map(child=>child.id)));
+    // A linked but unqualified indirect partner cannot be silently assumed
+    // irrelevant to the direct person's old minimum contribution.
+    const partnerConflict = !isNew && statutorySelection && context?.value === "direct_old" &&
+      Boolean(p.partnerPersonId && (!partner || !reciprocal || !partner.situation ||
+        (partner.situation.value === "indirect" && !coupledOld)));
+    const extendedOld = !isNew && basis && statutorySelection && !partnerConflict
+      ? (indirectOld ? stockOldComponents(partner!, p, priorYearsBonus, disputed)
+        : stockOldComponents(p, coupledOld ? partner! : null, priorYearsBonus, disputed))?.get(p.personId) ?? null
       : null;
     const exclusion = validRules && context?.value === "ineligible" ? context.evidence
       : validRules && context?.value === "indirect" && p.partnerReview?.value === "old_direct_new_indirect_excluded"
@@ -181,9 +190,9 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean
       && !exclusion) issues.push(open("CHILD_YEAR_OPEN", p.personId));
     for (const k of p.children) {
       const owners = childOwners.get(jsonHash([k.id, p.year]));
-      if (k.assignedPerson && k.assignedPerson.value !== p.personId && (statutorySelection || k.assignedPerson.evidence.class === "B")
+      if (!historicalConflict(k.id,p.year) && k.assignedPerson && k.assignedPerson.value !== p.personId && (statutorySelection || k.assignedPerson.evidence.class === "B")
         && (!owners || owners.size <= 1)) continue;
-      if (owners && owners.size > 1) {
+      if (owners && owners.size > 1 || historicalConflict(k.id,p.year)) {
         componentClaim("child", k.id, null, null, "CHILD_ASSIGNMENT_CONFLICT", k.supersedesPerson);
       } else if (exclusion || k.benefit?.value === "no" && (statutorySelection || k.benefit.evidence.class === "B")) {
         componentClaim("child", k.id, 0, exclusion ?? k.benefit!.evidence, "CHILD_YEAR_OPEN");

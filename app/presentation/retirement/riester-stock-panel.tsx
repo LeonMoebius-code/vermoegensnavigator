@@ -5,6 +5,8 @@ import {
   stockReceiptScope,
   stockOpeningReceiptScope,
   validStockDay,
+  replaceStockAccounts,
+  stockRegimeHistory,
   type StockFundingCase,
   type StockFundingStrategy,
 } from "../../domain/retirement/riester-stock-funding";
@@ -19,6 +21,10 @@ import {
   stockPlanCreditScope,
   stockRoutingScope,
   stockTransferScope,
+  stockTransferOwnershipScope,
+  stockTransferCostsScope,
+  stockFeeScope,
+  stockContractProofVersion,
   type StockTransferCorrection,
   regimeForPersonYear,
   type StockPathInputs,
@@ -72,12 +78,24 @@ type FeeDraft = {
   amount: string;
   included: string;
   contract: "old" | "new";
+  phase?: "saving" | "payout";
+  reference?: string;
+  scope?: string;
+  completePhase?: boolean;
 };
 type PathDraft = {
   fundingStrategy: StockFundingStrategy;
   revision: string;
   planCreditReference: string;
   transferReference: string;
+  transferOwnerConfirmed?: boolean;
+  transferCostsConfirmed?: boolean;
+  transferCostsReference?: string;
+  oldResidualAnnuity?: "open" | "retained" | "waived";
+  oldCostsReference?: string;
+  newCostsReference?: string;
+  actualTargetId?: string;
+  targetReference?: string;
   transferKind: "full" | "partial" | "open";
   transferCorrections: StockTransferCorrection[];
   correctionDate: string;
@@ -424,19 +442,12 @@ export function invalidateStockFromB(
   caseId: string,
 ): StockDraft {
   if (jsonHash(previous) === jsonHash(next)) return stock;
-  const childrenChanged =
-    jsonHash([
-      previous.children,
-      previous.childrenStatus,
-      previous.newScenario.children,
-      previous.newScenario.childrenStatus,
-    ]) !==
-    jsonHash([
-      next.children,
-      next.childrenStatus,
-      next.newScenario.children,
-      next.newScenario.childrenStatus,
-    ]);
+  const oldChildrenChanged =
+    jsonHash([previous.children, previous.childrenStatus]) !== jsonHash([next.children, next.childrenStatus]);
+  const newChildrenChanged =
+    jsonHash([previous.newScenario.children, previous.newScenario.childrenStatus]) !==
+    jsonHash([next.newScenario.children, next.newScenario.childrenStatus]);
+  const childrenChanged = oldChildrenChanged || newChildrenChanged;
   const partnerChanged = previous.partner !== next.partner;
   const bonusChanged = previous.bonus !== next.bonus;
   const incomeChanged =
@@ -444,14 +455,79 @@ export function invalidateStockFromB(
     previous.incomeYear !== next.incomeYear ||
     previous.incomeBasis !== next.incomeBasis;
   const context = personContext(next, caseId);
+  const scopeChanged =
+    previous.year !== next.year ||
+    previous.entitlement !== next.entitlement ||
+    previous.contract !== next.contract ||
+    previous.regime !== next.regime ||
+    previous.evidenceQuality !== next.evidenceQuality ||
+    previous.comparisonConfirmed !== next.comparisonConfirmed ||
+    jsonHash([
+      previous.newScenario.entitlement,
+      previous.newScenario.contract,
+      previous.newScenario.regime,
+      previous.newScenario.contributionConfirmed,
+      previous.newScenario.transitionConfirmed,
+    ]) !==
+      jsonHash([
+        next.newScenario.entitlement,
+        next.newScenario.contract,
+        next.newScenario.regime,
+        next.newScenario.contributionConfirmed,
+        next.newScenario.transitionConfirmed,
+      ]) ||
+    jsonHash([
+      previous.mode,
+      previous.annual,
+      previous.monthly,
+      previous.months,
+      previous.startMonth,
+      previous.hasOneOff,
+      previous.oneOff,
+      previous.quality,
+      previous.contributionConfirmed,
+    ]) !==
+      jsonHash([
+        next.mode,
+        next.annual,
+        next.monthly,
+        next.months,
+        next.startMonth,
+        next.hasOneOff,
+        next.oneOff,
+        next.quality,
+        next.contributionConfirmed,
+      ]);
   const accounts = stock.fundingCase.accounts.map((account) => {
-    if (
-      account.person.personId !== caseId ||
-      (account.person.year !== previous.year && account.person.year !== next.year)
-    )
+    const owner = account.person.personId === caseId;
+    const coupled = account.person.partnerPersonId === caseId && account.role === "indirect";
+    if ((!owner && !coupled) || (account.person.year !== previous.year && account.person.year !== next.year))
       return account;
-    const source = context.old ?? context.newer;
     const person = account.person;
+    // A year-specific B2 source is optional. Its absence is not evidence that
+    // the person has no children. Keep unresolved identities, not stale grants.
+    const newSource =
+      newChildrenChanged && (!oldChildrenChanged || next.newScenario.childrenStatus !== "unconfirmed");
+    const currentSource = newSource ? next.newScenario : next;
+    const oldSource = newSource ? previous.newScenario : previous;
+    const source = account.person.year === next.year ? (newSource ? context.newer : context.old) : null;
+    const explicitRemoval =
+      owner &&
+      account.person.year === next.year &&
+      (currentSource.childrenStatus === "none_confirmed" ||
+        (oldSource.children.length > 0 &&
+          currentSource.children.length === 0 &&
+          currentSource.childrenStatus === "list_confirmed" &&
+          previous.year === next.year));
+    const enteredIds = currentSource.children
+      .filter((c) => c.contributionYear === next.year)
+      .map((c) => c.id);
+    const unknownChildren = enteredIds.length
+      ? enteredIds.map((id) => ({ id, benefit: null, assignedPerson: null, supersedesPerson: null }))
+      : person.children.map((c) => ({ ...c, benefit: null, assignedPerson: null }));
+    const changedChildren = childrenChanged && owner && account.person.year === next.year;
+    const dependent = partnerChanged || childrenChanged || scopeChanged || incomeChanged || bonusChanged;
+    if (!dependent) return account;
     return {
       ...account,
       confirmed: "",
@@ -459,11 +535,16 @@ export function invalidateStockFromB(
       partnerConditions: partnerChanged ? false : account.partnerConditions,
       person: {
         ...person,
-        ...(childrenChanged ? { children: source?.children ?? [], childScope: null } : {}),
+        ...(changedChildren
+          ? {
+              children: explicitRemoval ? [] : (source?.children ?? unknownChildren),
+              childScope: source?.childScope ?? null,
+            }
+          : {}),
         ...(partnerChanged ? { partnerPersonId: null } : {}),
-        ...(bonusChanged ? { bonus: { beforeAgeLimit: null, priorReceipt: null } } : {}),
-        ...(incomeChanged || childrenChanged || partnerChanged || bonusChanged
-          ? { oldRiester: source?.oldRiester ?? null }
+        ...(bonusChanged && owner ? { bonus: { beforeAgeLimit: null, priorReceipt: null } } : {}),
+        ...(owner && (incomeChanged || changedChildren || partnerChanged || bonusChanged)
+          ? { oldRiester: context.old?.oldRiester ?? null }
           : {}),
       },
     };
@@ -471,7 +552,7 @@ export function invalidateStockFromB(
   return {
     ...stock,
     caseRevision: crypto.randomUUID(),
-    fundingCase: { ...stock.fundingCase, revision: crypto.randomUUID(), accounts },
+    fundingCase: { ...replaceStockAccounts(stock.fundingCase, accounts), revision: crypto.randomUUID() },
     paths: Object.fromEntries(
       stockWays.map((way) => [
         way,
@@ -497,6 +578,13 @@ function endFor(s: StockDraft, path: PathDraft, product: StockPathInputs["produc
 }
 function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockDraft): StockComparisonInput {
   const budget = budgetFor(d, s);
+  const receiptIdentity = jsonHash([
+    ux.provider,
+    ux.product,
+    ux.contractYear,
+    ux.reported.contractStart ?? "",
+    s.receiptRevision,
+  ]);
   const { old, newer } = personContext(d, caseId);
   const evidence = (source: string): Evidence => ({
     class: "B",
@@ -522,28 +610,24 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
     const history = s.fundingCase.accounts.filter(
       (a) => a.person.personId === caseId && a.person.year <= d.year,
     );
-    const actual = main
-      ? regimeForPersonYear(
-          d.year,
-          main.historyComplete,
-          history.flatMap((a) => [
-            ...a.regimeEvents,
-            ...a.contracts
-              .filter((c) => c.kind !== "ordinary")
-              .map((c) => ({
-                date: c.start ?? "",
-                type: "new-contract" as const,
-                confirmed: c.kind === "altzertg",
-              })),
-          ]),
-        )
-      : regimeForPersonYear(
-          d.year,
-          s.historyComplete,
-          s.regimeDate && (s.regimeType === "new-contract" || s.regimeType === "irrevocable-election")
-            ? [{ date: s.regimeDate, type: s.regimeType, confirmed: s.regimeEventConfirmed }]
-            : [],
-        );
+    const archive = s.fundingCase.regimeHistory ?? [];
+    const actual =
+      main || archive.some((h) => h.personId === caseId)
+        ? stockRegimeHistory(
+            history,
+            caseId,
+            d.year,
+            archive,
+            main?.historyComplete ?? false,
+            stockReceiptScope(caseId, receiptIdentity, s.valuationStart),
+          )
+        : regimeForPersonYear(
+            d.year,
+            s.historyComplete,
+            s.regimeDate && (s.regimeType === "new-contract" || s.regimeType === "irrevocable-election")
+              ? [{ date: s.regimeDate, type: s.regimeType, confirmed: s.regimeEventConfirmed }]
+              : [],
+          );
     const laterNew = way !== "1" && way !== "2" && p.newStart && Number(p.newStart.slice(0, 4)) > d.year;
     const regime =
       way === "1"
@@ -602,10 +686,12 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
             reference: t.reference,
           }
         : null;
-    return {
+    const result: StockPathInputs = {
       way,
       product,
       fundingStrategy: p.fundingStrategy,
+      actualTargetId: p.actualTargetId,
+      targetReference: p.targetReference,
       revision: p.revision,
       oldShareBps: percent(p.share) ?? -1,
       oldNetBps: rate(p.oldReturn),
@@ -648,10 +734,14 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
             cents: parseEuroCents(f.amount),
             included: verdict(f.included),
             contract: f.contract,
+            phase: f.phase,
+            reference: f.reference,
+            scope: f.scope,
+            completePhase: f.completePhase,
           }) satisfies Fee,
       ),
-      oldCostsKnown: p.oldCostsKnown,
-      newCostsKnown: p.newCostsKnown,
+      oldCostsKnown: p.oldCostsKnown && Boolean(p.oldCostsReference?.trim()),
+      newCostsKnown: p.newCostsKnown && Boolean(p.newCostsReference?.trim()),
       paidUpTermsKnown: p.paidUp && Boolean(p.paidUpReference.trim()),
       regime,
       regimeElectionDate: p.regimeElectionDate,
@@ -693,25 +783,59 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
       hardLifetime: p.hardLifetime,
       bankAvailable: p.bankReference.trim() ? verdict(p.bank) : null,
       oldPayoutConfirmed: p.oldPayoutConfirmed && Boolean(p.oldPayoutReference.trim()),
+      oldResidualAnnuity: p.oldResidualAnnuity ?? "open",
       oldTax: taxProof(p.oldTax, "old"),
       newTax: taxProof(p.newTax, "new"),
       transferTax: taxProof(p.transferTax, "transfer"),
       oldProfile: stressProfile(null, p.oldEquity),
       newProfile: product ? stressProfile(product, p.newEquity) : null,
-    } satisfies StockPathInputs;
+    };
+    if (result.transfer && p.transferCostsConfirmed && p.transferCostsReference?.trim()) {
+      result.transfer.costProof = { reference: p.transferCostsReference, scope: "" };
+      result.transfer.costProof.scope = stockTransferCostsScope(
+        { caseId, receiptIdentity },
+        result,
+        result.transfer,
+      );
+    }
+    if (result.transfer && p.transferOwnerConfirmed && result.transfer.reference?.trim())
+      result.transfer.ownership = {
+        personId: caseId,
+        reference: result.transfer.reference,
+        scope: stockTransferOwnershipScope({ caseId, receiptIdentity }, result, result.transfer),
+      };
+    const commonProof = {
+      caseId,
+      receiptIdentity,
+      provider: ux.provider,
+      oldProduct: ux.product,
+      payoutStart: s.payout,
+    };
+    const pathEvidence = (
+      kind: Parameters<typeof stockContractProofVersion>[2],
+      reference: string,
+    ): Evidence => ({
+      class: "B",
+      source: reference,
+      version: stockContractProofVersion(commonProof, result, kind, reference),
+    });
+    if (result.bankAvailable !== null) result.bankEvidence = pathEvidence("bank", p.bankReference);
+    if (result.exclusionConfirmed) result.exclusionEvidence = pathEvidence("exclusion", p.exclusionReference);
+    if (result.oldPayoutConfirmed) result.oldPayoutEvidence = pathEvidence("oldPayout", p.oldPayoutReference);
+    if (result.paidUpTermsKnown) result.paidUpEvidence = pathEvidence("paidUp", p.paidUpReference);
+    if (result.newGuaranteeProof)
+      result.newGuaranteeProof = {
+        ...result.newGuaranteeProof,
+        evidence: pathEvidence("newGuarantee", p.newGuaranteeReference),
+      };
+    return result;
   });
   return {
     caseId,
     decision: s.decision,
     fundingCase: s.fundingCase,
     caseRevision: s.caseRevision,
-    receiptIdentity: jsonHash([
-      ux.provider,
-      ux.product,
-      ux.contractYear,
-      ux.reported.contractStart ?? "",
-      s.receiptRevision,
-    ]),
+    receiptIdentity,
     openingRevision: s.openingRevision,
     provider: ux.provider,
     oldProduct: ux.product,
@@ -832,6 +956,27 @@ export function RiesterStockPanel({
     if (
       Object.keys(patch).some((k) =>
         [
+          "product",
+          "newStart",
+          "actualTargetId",
+          "targetReference",
+          "transferSource",
+          "transferTarget",
+        ].includes(k),
+      )
+    ) {
+      patch = {
+        ...patch,
+        fees: s.paths[way].fees.map((f) => ({ ...f, scope: undefined })),
+        oldCostsKnown: false,
+        newCostsKnown: false,
+        transferOwnerConfirmed: false,
+        transferCostsConfirmed: false,
+      };
+    }
+    if (
+      Object.keys(patch).some((k) =>
+        [
           "transferMonth",
           "transferValue",
           "sourceFee",
@@ -848,6 +993,8 @@ export function RiesterStockPanel({
     ) {
       patch = {
         ...patch,
+        transferOwnerConfirmed: false,
+        transferCostsConfirmed: false,
         transferCorrections: s.paths[way].transferCorrections.map((c) => ({ ...c, scope: "stale" })),
       };
     }
@@ -896,6 +1043,11 @@ export function RiesterStockPanel({
                         paidUp: false,
                         newGuaranteeConfirmed: false,
                         acceptance: "",
+                        transferOwnerConfirmed: false,
+                        transferCostsConfirmed: false,
+                        oldCostsKnown: false,
+                        newCostsKnown: false,
+                        fees: s.paths[w].fees.map((f) => ({ ...f, scope: undefined })),
                         exclusionConfirmed: false,
                         bank: "",
                       },
@@ -938,7 +1090,15 @@ export function RiesterStockPanel({
                   regimeConfirmed: false,
                 }
               : {}),
-            ...(key === "oldForm" ? { oldPayoutConfirmed: false } : {}),
+            ...(key === "actualTargetId" || key === "product"
+              ? {
+                  targetReference: "",
+                  acceptance: "",
+                  newGuaranteeConfirmed: false,
+                  exclusionConfirmed: false,
+                }
+              : {}),
+            ...(key === "oldForm" || key === "oldResidualAnnuity" ? { oldPayoutConfirmed: false } : {}),
             ...(key === "exclusion" ? { exclusionConfirmed: false } : {}),
             ...(key === "transferKind" ? { acceptance: "" } : {}),
           })
@@ -1001,6 +1161,13 @@ export function RiesterStockPanel({
             ].includes(key)
               ? { newGuaranteeConfirmed: false }
               : {}),
+            ...(key === "targetReference"
+              ? { acceptance: "", newGuaranteeConfirmed: false, exclusionConfirmed: false }
+              : {}),
+            ...(key === "newStart" ? { targetReference: "" } : {}),
+            ...(key === "transferCostsReference" ? { transferCostsConfirmed: false } : {}),
+            ...(key === "oldCostsReference" ? { oldCostsKnown: false } : {}),
+            ...(key === "newCostsReference" ? { newCostsKnown: false } : {}),
             ...(key === "bankReference" ? { bank: "" } : {}),
             ...(key === "exclusionReference" ? { exclusionConfirmed: false } : {}),
             ...(key === "regimeElectionDate" ? { regimeConfirmed: false } : {}),
@@ -1215,7 +1382,7 @@ export function RiesterStockPanel({
                   checked={s.regimeEventConfirmed}
                   onChange={(e) => update({ regimeEventConfirmed: e.target.checked })}
                 />
-                Wirksamkeit des Ereignisses konkret belegt
+                Wirksamkeit des Ereignisses als Modellannahme geprüft (S)
               </label>
             )}
             <label className="retirement-checkbox">
@@ -1342,7 +1509,30 @@ export function RiesterStockPanel({
             input.valuationStart,
             s.openingRevision,
           )}
-          change={(fundingCase) => update({ fundingCase: { ...fundingCase, revision: crypto.randomUUID() } })}
+          change={(fundingCase) => {
+            const facts = (f: StockFundingCase) =>
+              f.accounts.flatMap((a) => a.contracts.map((c) => [a.person.personId, c.id, c.start, c.kind]));
+            const changed = jsonHash(facts(fundingCase)) !== jsonHash(facts(s.fundingCase));
+            update({
+              fundingCase: { ...fundingCase, revision: crypto.randomUUID() },
+              ...(changed
+                ? {
+                    paths: Object.fromEntries(
+                      stockWays.map((w) => [
+                        w,
+                        {
+                          ...s.paths[w],
+                          targetReference: "",
+                          transferOwnerConfirmed: false,
+                          newGuaranteeConfirmed: false,
+                          fees: s.paths[w].fees.map((f) => ({ ...f, scope: undefined })),
+                        },
+                      ]),
+                    ) as StockDraft["paths"],
+                  }
+                : {}),
+            });
+          }}
         />
       )}
       <StockDecisionContext value={s.decision} change={(decision) => update({ decision })} />
@@ -1443,12 +1633,12 @@ export function RiesterStockPanel({
                   <dd data-testid={"b3-total-" + w}>{currency(data?.total)}</dd>
                 </div>
                 <div>
-                  <dt>Eigenbeiträge Alt / Neu (Modellbudget)</dt>
+                  <dt>Eigenbeiträge Alt / Neu (Budget und zugeordnete Zusatz-Eigenzahlungen)</dt>
                   <dd>{input.budget ? currency(data?.ownOld) + " / " + currency(data?.ownNew) : "Offen"}</dd>
                 </div>
                 {s.fundingCase.ownPayments.length > 0 && (
                   <div>
-                    <dt>Zusätzliche tatsächliche Eigenzahlungen / Gesamteigenaufwand</dt>
+                    <dt>Zusatz-Eigenzahlungen / Gesamteigenaufwand</dt>
                     <dd>
                       {currency(data?.extraOwn)} / {currency(data?.totalOwn)}
                     </dd>
@@ -1586,6 +1776,18 @@ export function RiesterStockPanel({
                         ...products.map((product) => [product.id, product.name] as const),
                       ])}
                       {pathField(w, "newStart", "Beginn Neuvertrag", "month")}
+                      {option(w, "actualTargetId", "Tatsächlicher Zielvertrag (falls vorhanden)", [
+                        ["", "Nur Modellvertrag"],
+                        ...Array.from(
+                          new Set(
+                            s.fundingCase.accounts
+                              .filter((a) => a.person.personId === caseId)
+                              .flatMap((a) => a.contracts.filter((c) => c.id !== "old").map((c) => c.id)),
+                          ),
+                        ).map((id) => [id, id] as const),
+                      ])}
+                      {p.actualTargetId &&
+                        pathField(w, "targetReference", "Synthetische Belegkennung Zielvertragsidentität")}
                       {pathField(w, "newReturn", "Brutto-Modellrendite Neuvertrag in % (K1-Kosten separat)")}
                       {(p.product === "garantie" || p.product === "ruv-garantie-80") && (
                         <>
@@ -1640,6 +1842,22 @@ export function RiesterStockPanel({
                       {check(w, "transferNet", "Übertragungswert bereits nach beiden Wechselkosten")}
                       {pathField(w, "sourceFee", "Separat belegte Abgebergebühr in Euro")}
                       {pathField(w, "destinationFee", "Separat belegte Empfängergebühr in Euro")}
+                      {pathField(
+                        w,
+                        "transferCostsReference",
+                        "Synthetische Belegkennung beide Wechselgebühren",
+                      )}
+                      {check(
+                        w,
+                        "transferCostsConfirmed",
+                        "Vollständige Abgeber- und Empfängergebühren einschließlich Nullbetrag geprüft",
+                      )}
+                      <p>
+                        Wechselgebühren:{" "}
+                        {data?.transferCostsVerified
+                          ? "B – vollständig belegt"
+                          : "O – tatsächliche Kostenbasis offen"}
+                      </p>
                       {pathField(w, "transferDate", "Belegtes Übertragungsdatum", "date")}
                       {pathField(w, "transferSource", "Synthetische Referenz Abgebervertrag")}
                       {pathField(w, "transferTarget", "Synthetische Referenz Zielvertrag")}
@@ -1650,6 +1868,17 @@ export function RiesterStockPanel({
                       ])}
                       {pathField(w, "transferReference", "Eigenständiger synthetischer Übertragungsbeleg")}
                       {option(w, "acceptance", "Konkrete Annahme durch Zielanbieter", yn)}
+                      {check(
+                        w,
+                        "transferOwnerConfirmed",
+                        "Abgeber old und Zielvertrag gehören nach diesem konkreten Übertragsbeleg demselben Vertragsinhaber",
+                      )}
+                      <p>
+                        Übertragsidentität:{" "}
+                        {data?.transferOwnershipVerified
+                          ? "B – Vertragsinhaber und Zuordnung bestätigt"
+                          : "Offen – keine tatsächliche Korrekturfreigabe"}
+                      </p>
                       {option(w, "exclusion", "Bestandssachverhalt zum konkreten Union-Transfer", [
                         ["open", "Unbekannt"],
                         ["none", "Keiner der drei"],
@@ -1676,7 +1905,9 @@ export function RiesterStockPanel({
                               !p.correctionReference.trim() ||
                               parseEuroCents(p.correctionOut) === null ||
                               parseEuroCents(p.correctionIn) === null ||
-                              input.paths.find((x) => x.way === w)?.transfer?.accepted !== true
+                              input.paths.find((x) => x.way === w)?.transfer?.accepted !== true ||
+                              !data?.transferOwnershipVerified ||
+                              !data?.transferCostsVerified
                             }
                             onClick={() => {
                               const transfer = input.paths.find((x) => x.way === w)!.transfer!;
@@ -1719,6 +1950,11 @@ export function RiesterStockPanel({
                         </details>
                       )}
                       <p>
+                        Altgarantie laut individuellem Beleg:{" "}
+                        {currency(input.paths.find((x) => x.way === w)?.oldGuarantee?.value)}. Keine Übernahme
+                        als Übertragungswert.
+                      </p>
+                      <p>
                         Abgang: {currency(data?.transfer?.out)} · Zugang: {currency(data?.transfer?.in)}. Kein
                         neuer Eigenbeitrag.
                       </p>
@@ -1727,9 +1963,9 @@ export function RiesterStockPanel({
                   <details className="retirement-help">
                     <summary>Gesondert belegte Kostenereignisse</summary>
                     <p>
-                      Gleicher Gebührengegenstand und Monat nur einmal. Bereits in Rendite/K1 enthaltene
-                      Kosten nicht erneut abziehen. Individuelle vollständige K2-Kostenmechanik ohne
-                      freigegebenen Nachweis offen.
+                      Gleicher Gebührengegenstand und Monat nur einmal. Wechselgebühren werden im Übertrag
+                      geprüft. Bereits dort oder in Rendite/K1 enthaltene Kosten nicht erneut abziehen.
+                      Individuelle vollständige K2-Kostenmechanik ohne freigegebenen Nachweis offen.
                     </p>
                     {p.fees.map((fee, i) => (
                       <div key={fee.id} className="b3-field-grid">
@@ -1745,7 +1981,9 @@ export function RiesterStockPanel({
                               value={fee[key]}
                               onChange={(e) =>
                                 pathUpdate(w, {
-                                  fees: p.fees.map((f, n) => (n === i ? { ...f, [key]: e.target.value } : f)),
+                                  fees: p.fees.map((f, n) =>
+                                    n === i ? { ...f, [key]: e.target.value, scope: undefined } : f,
+                                  ),
                                 })
                               }
                             />
@@ -1758,7 +1996,7 @@ export function RiesterStockPanel({
                             onChange={(e) =>
                               pathUpdate(w, {
                                 fees: p.fees.map((f, n) =>
-                                  n === i ? { ...f, included: e.target.value } : f,
+                                  n === i ? { ...f, included: e.target.value, scope: undefined } : f,
                                 ),
                               })
                             }
@@ -1777,7 +2015,9 @@ export function RiesterStockPanel({
                             onChange={(e) =>
                               pathUpdate(w, {
                                 fees: p.fees.map((f, n) =>
-                                  n === i ? { ...f, contract: e.target.value as "old" | "new" } : f,
+                                  n === i
+                                    ? { ...f, contract: e.target.value as "old" | "new", scope: undefined }
+                                    : f,
                                 ),
                               })
                             }
@@ -1786,11 +2026,90 @@ export function RiesterStockPanel({
                             {added && <option value="new">Neu</option>}
                           </select>
                         </label>
+                        <label>
+                          Kostenphase
+                          <select
+                            value={fee.phase ?? ""}
+                            onChange={(e) =>
+                              pathUpdate(w, {
+                                fees: p.fees.map((f, n) =>
+                                  n === i
+                                    ? { ...f, phase: e.target.value as FeeDraft["phase"], scope: undefined }
+                                    : f,
+                                ),
+                              })
+                            }
+                          >
+                            <option value="">Offen</option>
+                            <option value="saving">Ansparphase</option>
+                            <option value="payout">Auszahlphase</option>
+                          </select>
+                        </label>
+                        <label>
+                          Konkrete Kostenbelegkennung
+                          <input
+                            value={fee.reference ?? ""}
+                            onChange={(e) =>
+                              pathUpdate(w, {
+                                fees: p.fees.map((f, n) =>
+                                  n === i ? { ...f, reference: e.target.value, scope: undefined } : f,
+                                ),
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="retirement-checkbox">
+                          <input
+                            type="checkbox"
+                            checked={fee.completePhase === true}
+                            onChange={(e) =>
+                              pathUpdate(w, {
+                                fees: p.fees.map((f, n) =>
+                                  n === i ? { ...f, completePhase: e.target.checked, scope: undefined } : f,
+                                ),
+                              })
+                            }
+                          />
+                          Vollständiger Beleg dieser Kostenphase (auch bei 0 €)
+                        </label>
+                        <button
+                          disabled={
+                            !fee.reference?.trim() ||
+                            !fee.phase ||
+                            !fee.object ||
+                            !fee.month ||
+                            parseEuroCents(fee.amount) === null ||
+                            !fee.included
+                          }
+                          onClick={() => {
+                            const path = input.paths.find((x) => x.way === w)!;
+                            const fact = path.fees.find((f) => f.id === fee.id)!;
+                            pathUpdate(w, {
+                              fees: p.fees.map((f, n) =>
+                                n === i ? { ...f, scope: stockFeeScope(input, path, fact) } : f,
+                              ),
+                            });
+                          }}
+                        >
+                          Kostenbeleg an Vertrag und Phase binden
+                        </button>
+                        <p>
+                          {data?.feeEvidence?.known.some((f) => f.id === fee.id)
+                            ? "B – Kostenbeleg gültig"
+                            : data?.feeEvidence?.validIds.includes(fee.id)
+                              ? "B – gleicher Gebührengegenstand einmal berücksichtigt"
+                              : "O – Kostenbeleg offen oder widersprüchlich"}
+                        </p>
                         <button onClick={() => pathUpdate(w, { fees: p.fees.filter((_, n) => n !== i) })}>
                           Kostenereignis entfernen
                         </button>
                       </div>
                     ))}
+                    <p>
+                      Separat belegte, nicht enthaltene Kosten:{" "}
+                      {data?.feeEvidence?.known.length ? currency(data.feeEvidence.additional) : "Offen"}.{" "}
+                      {data?.feeEvidence?.open ? "Weitere Kosten offen." : ""}
+                    </p>
                     <button
                       onClick={() =>
                         pathUpdate(w, {
@@ -1882,6 +2201,15 @@ export function RiesterStockPanel({
                         {data.allocation.map((e) => (
                           <li key={e.id}>
                             {e.month} · Alt {currency(e.old)} · Neu {currency(e.new)}
+                            {e.extra ? " · Zusatzannahme (S)" : ""}
+                          </li>
+                        ))}
+                        {data.actualOwnRecords.map((e) => (
+                          <li key={e.id}>
+                            {e.month} ·{" "}
+                            {e.role === "old" ? "Alt" : e.role === "new" ? "Neu" : "Anderer belegter Vertrag"}{" "}
+                            · {currency(e.signedCents)} · {e.reverses ? "Rückbuchung" : "Eigenzahlung (B)"}
+                            {e.includedInOpening ? " · im Anfangsbestand enthalten" : ""} · {e.reference}
                           </li>
                         ))}
                       </ul>
@@ -1954,7 +2282,23 @@ export function RiesterStockPanel({
                       {p.oldForm === "annuity" && pathField(w, "oldRate", "Belegte Alt-Monatsrente in Euro")}
                       {p.oldForm === "plan" &&
                         pathField(w, "oldLump", "Teilkapital im Altmodell in % (max. 30)")}{" "}
+                      {p.oldForm === "plan" &&
+                        option(w, "oldResidualAnnuity", "Restverrentung des individuellen Altplans", [
+                          ["open", "Offen"],
+                          ["retained", "Restverrentung belegt"],
+                          ["waived", "Individuelle Abwahl belegt"],
+                        ])}
                       {pathField(w, "oldPayoutReference", "Synthetische Belegkennung Alt-Auszahlrecht")}
+                      {p.oldForm === "plan" && (
+                        <p>
+                          Restverrentung:{" "}
+                          {data?.oldResidualAnnuity === "retained"
+                            ? "B – vorgesehen"
+                            : data?.oldResidualAnnuity === "waived"
+                              ? "B – individuell abgewählt"
+                              : "O – nicht individuell belegt"}
+                        </p>
+                      )}
                       {check(
                         w,
                         "oldPayoutConfirmed",
@@ -1993,8 +2337,14 @@ export function RiesterStockPanel({
                       {added && taxDetails(w, "new", data?.newStart)}
                       {pathField(w, "bankReference", "Belegkennung konkreter Vertriebsweg")}
                       {option(w, "bank", "Konkreter Vertriebsweg verfügbar", yn)}
+                      {pathField(w, "oldCostsReference", "Synthetische Belegkennung Altvertragskosten")}
                       {check(w, "oldCostsKnown", "Altvertragskosten gesondert geprüft")}
-                      {added && check(w, "newCostsKnown", "Neuvertragskosten gesondert geprüft")}
+                      {added && (
+                        <>
+                          {pathField(w, "newCostsReference", "Synthetische Belegkennung Neuvertragskosten")}
+                          {check(w, "newCostsKnown", "Neuvertragskosten gesondert geprüft")}
+                        </>
+                      )}
                     </>
                   )}
                 </div>

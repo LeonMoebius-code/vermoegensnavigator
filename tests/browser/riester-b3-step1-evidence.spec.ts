@@ -164,18 +164,46 @@ test("independent productive transfer evidence, concrete exclusions, six product
   }
   await way.getByLabel("Bestandssachverhalt zum konkreten Union-Transfer").selectOption("open");
   await expect(way.getByText("Für diesen Weg ausgeschlossen")).toHaveCount(0);
+  await page.getByText("Weitere Sparjahre und Garantie", { exact: true }).click();
+  await page.getByLabel("Altgarantie in Euro").fill("100000");
+  await page.getByLabel("Garantietermin", { exact: true }).fill("2042-01");
+  await page.getByLabel("Synthetische Belegkennung Altgarantie").fill("alt-100k");
+  await page.getByLabel("Individuelle Altgarantie zum konkreten Termin synthetisch belegt").check();
   await way.getByLabel("Tatsächlicher Übertragungswert in Euro").fill("80000");
+  await expect(
+    way.getByText(
+      "Altgarantie laut individuellem Beleg: 100.000,00 €. Keine Übernahme als Übertragungswert.",
+    ),
+  ).toBeVisible();
   await way.getByLabel("Separat belegte Abgebergebühr in Euro").fill("100");
   await way.getByLabel("Separat belegte Empfängergebühr in Euro").fill("0");
   await expect(
     way.getByText("Abgang: 80.000,00 € · Zugang: 79.900,00 €. Kein neuer Eigenbeitrag."),
   ).toBeVisible();
+  await way.getByLabel("Übertragungswert bereits nach beiden Wechselkosten").check();
+  await expect(
+    way.getByText("Abgang: 80.100,00 € · Zugang: 80.000,00 €. Kein neuer Eigenbeitrag."),
+  ).toBeVisible();
+  await way.getByLabel("Übertragungswert bereits nach beiden Wechselkosten").uncheck();
   await way.getByLabel("Belegtes Übertragungsdatum").fill("2027-01-03");
   await way.getByLabel("Synthetische Referenz Abgebervertrag").fill("old");
   await way.getByLabel("Synthetische Referenz Zielvertrag").fill("target");
   await way.getByLabel("Übertragungsumfang").selectOption("partial");
   await way.getByLabel("Eigenständiger synthetischer Übertragungsbeleg").fill("transfer");
   await way.getByLabel("Konkrete Annahme durch Zielanbieter").selectOption("yes");
+  await way.getByLabel("Synthetische Belegkennung beide Wechselgebühren").fill("transfer-costs");
+  await way
+    .getByLabel("Vollständige Abgeber- und Empfängergebühren einschließlich Nullbetrag geprüft")
+    .check();
+  await expect(way.getByText("Wechselgebühren: B – vollständig belegt")).toBeVisible();
+  await way
+    .getByLabel(
+      "Abgeber old und Zielvertrag gehören nach diesem konkreten Übertragsbeleg demselben Vertragsinhaber",
+    )
+    .check();
+  await expect(
+    way.getByText("Übertragsidentität: B – Vertragsinhaber und Zuordnung bestätigt"),
+  ).toBeVisible();
   await way.getByText("Belegte Übertragskorrektur", { exact: true }).click();
   await way.getByLabel("Tatsächliches Korrekturdatum").fill("2027-02-01");
   await way.getByLabel("Eigenständiger synthetischer Korrekturbeleg").fill("correction");
@@ -186,4 +214,11 @@ test("independent productive transfer evidence, concrete exclusions, six product
   await way.getByLabel("Belegtes Übertragungsdatum").fill("2027-01-04");
   await way.getByLabel("Belegtes Übertragungsdatum").fill("2027-01-03");
   await expect(way.getByText("Abgleich der Übertragskorrektur offen.")).toBeVisible();
+  await way.getByLabel("Lebenslange Leistung im Zielvertrag ist zwingend").check();
+  await expect(way.getByText("Für diesen Weg ausgeschlossen")).toBeVisible();
+  await way.getByLabel("AVD-Zielprodukt").selectOption("ruv-standard");
+  await expect(way.getByText("Für diesen Weg ausgeschlossen")).toHaveCount(0);
+  await way.getByLabel("Belegkennung konkreter Vertriebsweg").fill("bank-negative");
+  await way.getByLabel("Konkreter Vertriebsweg verfügbar").selectOption("no");
+  await expect(way.getByText("Für diesen Weg ausgeschlossen")).toBeVisible();
 });

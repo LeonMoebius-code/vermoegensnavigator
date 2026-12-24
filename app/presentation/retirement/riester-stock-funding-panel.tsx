@@ -4,6 +4,15 @@ import { availableOldNewPerson } from "../../domain/retirement/riester-stock";
 import type { PersonYearInput } from "../../domain/retirement/premium-entitlement";
 import {
   stockAccountScope,
+  bindStockRegimeHistory,
+  stockBookingOwnershipScope,
+  stockOwnOwnershipScope,
+  stockOwnYear,
+  correctStockRegimeHistory,
+  currentStockRegimeProofs,
+  replaceStockAccounts,
+  resolveStockChildConflict,
+  openStockChildConflicts,
   type FundingContract,
   type StockFundingAccount,
   type StockFundingCase,
@@ -151,13 +160,24 @@ export function StockFundingPanel({
   });
   const [payment, setPayment] = useState({
     personId: caseId,
+    kind: "actual" as "actual" | "model",
+    eligible: "yes",
+    reverses: "",
     contractId: "old",
     month: "",
     amount: "",
     reference: "",
     includedInOpening: false,
   });
-  const setAccounts = (next: StockFundingAccount[]) => change({ ...value, accounts: next });
+  const [historyCorrection, setHistoryCorrection] = useState({
+    id: "",
+    date: "",
+    reference: "",
+    ineffective: false,
+  });
+  const [childResolution, setChildResolution] = useState({ key: "", owner: "", reference: "" });
+  const [historyMessage, setHistoryMessage] = useState("");
+  const setAccounts = (next: StockFundingAccount[]) => change(replaceStockAccounts(value, next));
   const put = (index: number, patch: Partial<StockFundingAccount>, bind = false) =>
     setAccounts(
       accounts.map((account, i) =>
@@ -231,6 +251,177 @@ export function StockFundingPanel({
         erfasst. Modellierte Neuverträge und alternative Anträge stehen im jeweiligen Weg. Nur geprüfte
         Beitragsjahre 2026–2028.
       </p>
+      {(value.regimeHistory?.length ?? 0) > 0 && (
+        <details className="retirement-help">
+          <summary>Historisch gebundene Regimeereignisse und Korrekturen</summary>
+          <ul>
+            {value.regimeHistory!.map((h) => (
+              <li key={h.id}>
+                {h.personId === caseId ? "Vertragsinhaber" : "Partner"} · {h.event.date} · {h.reference} ·{" "}
+                {currentStockRegimeProofs(value.regimeHistory!).some((x) => x.id === h.id)
+                  ? h.effective
+                    ? "Wirksam (B)"
+                    : "Nachweis unwirksam (B)"
+                  : "Historisch / korrigiert"}
+              </li>
+            ))}
+          </ul>
+          <div className="b3-field-grid">
+            <label>
+              Historischen Wechsel korrigieren
+              <select
+                value={historyCorrection.id}
+                onChange={(e) => setHistoryCorrection({ ...historyCorrection, id: e.target.value })}
+              >
+                {selects([
+                  ["", "Auswählen"],
+                  ...currentStockRegimeProofs(value.regimeHistory!).map(
+                    (h) => [h.id, h.event.date + " · " + h.reference] as const,
+                  ),
+                ])}
+              </select>
+            </label>
+            <label>
+              Belegtes korrigiertes Wirksamkeitsdatum
+              <input
+                type="date"
+                value={historyCorrection.date}
+                onChange={(e) => setHistoryCorrection({ ...historyCorrection, date: e.target.value })}
+              />
+            </label>
+            <label className="retirement-checkbox">
+              <input
+                type="checkbox"
+                checked={historyCorrection.ineffective}
+                onChange={(e) =>
+                  setHistoryCorrection({ ...historyCorrection, ineffective: e.target.checked })
+                }
+              />
+              Ursprüngliches Ereignis nachweislich unwirksam
+            </label>
+            <label>
+              Eigenständiger synthetischer Korrekturbeleg Regime
+              <input
+                value={historyCorrection.reference}
+                onChange={(e) => setHistoryCorrection({ ...historyCorrection, reference: e.target.value })}
+              />
+            </label>
+            <button
+              disabled={
+                !historyCorrection.id ||
+                !historyCorrection.reference.trim() ||
+                (!historyCorrection.ineffective && !historyCorrection.date)
+              }
+              onClick={() => {
+                const next = correctStockRegimeHistory(
+                  value,
+                  historyCorrection.id,
+                  historyCorrection.reference,
+                  historyCorrection.ineffective ? null : historyCorrection.date,
+                );
+                if (next === value) {
+                  setHistoryMessage("Regimekorrektur nicht gültig.");
+                  return;
+                }
+                const prior = value.regimeHistory!.find((h) => h.id === historyCorrection.id)!;
+                // Do not change unrelated accounts. Bring the editable counterpart of
+                // this exact event into agreement; contract data remain individually reviewed.
+                const revised = next.accounts.map((a) =>
+                  a.person.personId !== prior.personId
+                    ? a
+                    : {
+                        ...a,
+                        confirmed: "",
+                        proof: undefined,
+                        regimeEvents: a.regimeEvents.flatMap((e) =>
+                          (e.id ?? jsonHash([e.type, e.date])) !== prior.eventId
+                            ? [e]
+                            : historyCorrection.ineffective
+                              ? []
+                              : [{ ...e, date: historyCorrection.date, confirmed: true }],
+                        ),
+                      },
+                );
+                change(replaceStockAccounts(next, revised));
+                setHistoryCorrection({ id: "", reference: "", date: "", ineffective: false });
+                setHistoryMessage("Korrekturbeleg gebunden; betroffene Förderkonten erneut prüfen.");
+              }}
+            >
+              Historischen Regimebeleg korrigieren
+            </button>
+          </div>
+        </details>
+      )}
+      {(value.childConflicts?.length ?? 0) > 0 && (
+        <details className="retirement-help">
+          <summary>Historische Kinderzuordnungskonflikte</summary>
+          <ul>
+            {value.childConflicts!.map((c) => (
+              <li key={jsonHash([c.year, c.childId])}>
+                {c.year} · {c.childId} ·{" "}
+                {openStockChildConflicts(value).includes(jsonHash([c.childId, c.year]))
+                  ? "Zuordnungskonflikt offen"
+                  : "Korrektur gebunden"}
+              </li>
+            ))}
+          </ul>
+          <label>
+            Strittiges Kind und Jahr
+            <select
+              value={childResolution.key}
+              onChange={(e) => setChildResolution({ ...childResolution, key: e.target.value })}
+            >
+              {selects([
+                ["", "Auswählen"],
+                ...value.childConflicts!.map(
+                  (c) => [jsonHash([c.year, c.childId]), c.year + " · " + c.childId] as const,
+                ),
+              ])}
+            </select>
+          </label>
+          <label>
+            Belegte endgültige Zuordnung
+            <select
+              value={childResolution.owner}
+              onChange={(e) => setChildResolution({ ...childResolution, owner: e.target.value })}
+            >
+              {selects([["", "Auswählen"], ["none", "Kein Kindergeldanspruch"], ...personOptions])}
+            </select>
+          </label>
+          <label>
+            Eigenständiger synthetischer Korrekturbeleg Kind
+            <input
+              value={childResolution.reference}
+              onChange={(e) => setChildResolution({ ...childResolution, reference: e.target.value })}
+            />
+          </label>
+          <button
+            disabled={!childResolution.key || !childResolution.owner || !childResolution.reference.trim()}
+            onClick={() => {
+              const c = value.childConflicts!.find(
+                (x) => jsonHash([x.year, x.childId]) === childResolution.key,
+              )!;
+              const next = resolveStockChildConflict(
+                value,
+                c.year,
+                c.childId,
+                childResolution.reference,
+                childResolution.owner === "none" ? null : childResolution.owner,
+              );
+              if (next === value) {
+                setHistoryMessage("Zuordnung weiterhin widersprüchlich oder nicht nachgewiesen.");
+                return;
+              }
+              change(next);
+              setChildResolution({ key: "", owner: "", reference: "" });
+              setHistoryMessage("Kinderzuordnungskorrektur gebunden.");
+            }}
+          >
+            Kinderkonflikt mit Beleg auflösen
+          </button>
+        </details>
+      )}
+      {historyMessage && <p role="status">{historyMessage}</p>}
       {accounts.map((account, i) => {
         const p = account.person;
         const source = (p.oldRiester as OldRiesterGrantInput | null) ?? emptyOldSource(p);
@@ -439,7 +630,7 @@ export function StockFundingPanel({
                 put(i, {
                   regimeEvents: [
                     ...account.regimeEvents,
-                    { date: "", type: "irrevocable-election", confirmed: false },
+                    { id: crypto.randomUUID(), date: "", type: "irrevocable-election", confirmed: false },
                   ],
                 })
               }
@@ -873,15 +1064,22 @@ export function StockFundingPanel({
             </label>
             <button
               disabled={!account.confirmed.trim()}
-              onClick={() =>
-                put(
-                  i,
-                  {
-                    proof: { reference: account.confirmed, scope: stockAccountScope(account) },
-                  },
-                  true,
-                )
-              }
+              onClick={() => {
+                const bound = {
+                  ...account,
+                  proof: { reference: account.confirmed, scope: stockAccountScope(account) },
+                };
+                change(
+                  bindStockRegimeHistory(
+                    replaceStockAccounts(
+                      value,
+                      accounts.map((a, j) => (j === i ? bound : a)),
+                    ),
+                    bound,
+                    receiptScope,
+                  ),
+                );
+              }}
             >
               Konkreten synthetischen Kontobeleg an diesen Stand binden
             </button>
@@ -904,12 +1102,76 @@ export function StockFundingPanel({
 
       {accounts.length > 0 && (
         <>
-          <h4>Zusätzliche tatsächliche Eigenzahlungen außerhalb des gemeinsamen Budgets</h4>
+          <h4>Zusätzliche Eigenzahlungen außerhalb des gemeinsamen Budgets</h4>
           <div className="b3-field-grid">
+            <label>
+              Grundlage Zusatz-Eigenzahlung
+              <select
+                value={payment.kind}
+                onChange={(e) =>
+                  setPayment({
+                    ...payment,
+                    kind: e.target.value as "actual" | "model",
+                    personId: caseId,
+                    contractId: e.target.value === "model" ? "route" : "old",
+                    includedInOpening: false,
+                    reverses: "",
+                  })
+                }
+              >
+                <option value="actual">Tatsächlich belegt</option>
+                <option value="model">Modelliert außerhalb Budget</option>
+              </select>
+            </label>
+            <label>
+              Förderfähigkeit der Zusatz-Eigenzahlung
+              <select
+                value={payment.eligible}
+                onChange={(e) => setPayment({ ...payment, eligible: e.target.value })}
+              >
+                <option value="yes">Förderfähig</option>
+                <option value="no">Nicht förderfähig</option>
+                <option value="open">Offen</option>
+              </select>
+            </label>
+            {payment.kind === "actual" && (
+              <label>
+                Eigenzahlung korrigieren
+                <select
+                  value={payment.reverses}
+                  onChange={(e) => {
+                    const prior = ownPayments.find((x) => x.id === e.target.value);
+                    setPayment({
+                      ...payment,
+                      reverses: e.target.value,
+                      ...(prior
+                        ? {
+                            personId: prior.personId,
+                            contractId: prior.contractId,
+                            eligible:
+                              prior.eligible === false ? "no" : prior.eligible === null ? "open" : "yes",
+                            includedInOpening: false,
+                          }
+                        : {}),
+                    });
+                  }}
+                >
+                  <option value="">Neue Zahlung</option>
+                  {ownPayments
+                    .filter((e) => e.kind !== "model" && !e.reverses)
+                    .map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.reference}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
             <label>
               Person Eigenzahlung
               <select
                 value={payment.personId}
+                disabled={payment.kind === "model" || Boolean(payment.reverses)}
                 onChange={(e) => setPayment({ ...payment, personId: e.target.value, contractId: "" })}
               >
                 {selects(personOptions)}
@@ -919,9 +1181,14 @@ export function StockFundingPanel({
               Vertrag Eigenzahlung
               <select
                 value={payment.contractId}
+                disabled={payment.kind === "model" || Boolean(payment.reverses)}
                 onChange={(e) => setPayment({ ...payment, contractId: e.target.value })}
               >
-                {selects([["", "Auswählen"], ...contractsFor(payment.personId)])}
+                {selects([
+                  ["", "Auswählen"],
+                  ["route", "Wegbezogene Aufteilung (S)"],
+                  ...contractsFor(payment.personId),
+                ])}
               </select>
             </label>
             <label>
@@ -951,6 +1218,7 @@ export function StockFundingPanel({
             <input
               type="checkbox"
               checked={payment.includedInOpening}
+              disabled={payment.kind === "model" || Boolean(payment.reverses)}
               onChange={(e) => setPayment({ ...payment, includedInOpening: e.target.checked })}
             />
             Bereits im Anfangsbestand enthalten
@@ -965,6 +1233,12 @@ export function StockFundingPanel({
             onClick={() => {
               const entry: StockOwnPayment = {
                 id: jsonHash([payment.reference, payment.personId, payment.contractId, payment.month]),
+                kind: payment.kind,
+                eligible: payment.eligible === "yes" ? true : payment.eligible === "no" ? false : null,
+                reverses: payment.reverses || undefined,
+                contributionYear: payment.reverses
+                  ? stockOwnYear(ownPayments.find((e) => e.id === payment.reverses)!)
+                  : Number(payment.month.slice(0, 4)),
                 personId: payment.personId,
                 contractId: payment.contractId,
                 month: payment.month,
@@ -974,21 +1248,36 @@ export function StockFundingPanel({
                 scope: receiptScope,
                 openingScope: payment.includedInOpening ? openingScope : undefined,
               };
+              if (
+                entry.kind !== "model" &&
+                accounts.some(
+                  (a) =>
+                    a.person.personId === entry.personId &&
+                    a.person.year === stockOwnYear(entry) &&
+                    a.contracts.some(
+                      (c) => c.id === entry.contractId && !!c.start && c.start.slice(0, 7) <= entry.month,
+                    ),
+                )
+              )
+                entry.ownershipScope = stockOwnOwnershipScope(entry);
               change({ ...value, ownPayments: [...ownPayments, entry] });
-              setPayment({ ...payment, reference: "", amount: "" });
+              setPayment({ ...payment, reference: "", amount: "", reverses: "" });
             }}
           >
             Zusätzliche Eigenzahlung erfassen
           </button>
           {ownPayments.map((entry, i) => (
             <p key={i}>
-              {entry.month} · {ownerLabel(entry.contractId)} ·{" "}
-              {entry.cents === null ? "Offen" : euro(entry.cents)}
-              <button
-                onClick={() => change({ ...value, ownPayments: ownPayments.filter((_, j) => j !== i) })}
-              >
-                Eigenzahlung entfernen
-              </button>
+              {entry.month} · Beitragsjahr {stockOwnYear(entry)} ·{" "}
+              {entry.kind === "model" ? "S – Modell" : entry.reverses ? "B – Rückbuchung" : "B – Beleg"} ·{" "}
+              {ownerLabel(entry.contractId)} · {entry.cents === null ? "Offen" : euro(entry.cents)}
+              {entry.kind === "model" && (
+                <button
+                  onClick={() => change({ ...value, ownPayments: ownPayments.filter((_, j) => j !== i) })}
+                >
+                  Eigenzahlung entfernen
+                </button>
+              )}
             </p>
           ))}
 
@@ -1186,6 +1475,32 @@ export function StockFundingPanel({
                     }
                   : {}),
               };
+              if (
+                accounts.some(
+                  (a) =>
+                    a.person.personId === entry.personId &&
+                    a.person.year === entry.year &&
+                    a.contracts.some(
+                      (c) =>
+                        c.id === entry.claimContract &&
+                        c.kind !== "ordinary" &&
+                        !!c.start &&
+                        c.start.slice(0, 7) <= entry.month,
+                    ),
+                ) &&
+                accounts.some(
+                  (a) =>
+                    a.person.personId === entry.personId &&
+                    a.contracts.some(
+                      (c) =>
+                        c.id === entry.receiver &&
+                        c.kind !== "ordinary" &&
+                        !!c.start &&
+                        c.start.slice(0, 7) <= entry.month,
+                    ),
+                )
+              )
+                entry.ownershipScope = stockBookingOwnershipScope(entry);
               change({ ...value, bookings: [...bookings, entry] });
               setReference("");
             }}
@@ -1200,9 +1515,12 @@ export function StockFundingPanel({
                 ? "Anfangsbestandsnachweis veraltet · "
                 : ""}
               {b.reference}
-              <button onClick={() => change({ ...value, bookings: bookings.filter((_, j) => j !== i) })}>
-                Buchung entfernen
-              </button>
+              {(!b.ownershipScope ||
+                bookings.some((x, j) => j < i && (x.id === b.id || x.reference === b.reference))) && (
+                <button onClick={() => change({ ...value, bookings: bookings.filter((_, j) => j !== i) })}>
+                  Fehlerhaften Erfassungseintrag entfernen
+                </button>
+              )}
             </p>
           ))}
         </>

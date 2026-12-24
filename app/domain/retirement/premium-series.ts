@@ -73,7 +73,7 @@ function paymentBasis(inputs: SavingsInputs, months: readonly string[], perspect
   const modeled = inputs.modeledContractEvents ?? [];
   const external = [...(inputs.contractEvents ?? []), ...modeled];
   for (const event of external) {
-    requireAvd((event.kind==="transfer" || event.kind==="contract_fee") && Boolean(event.id) && !ids.has(event.id)
+    requireAvd((event.kind==="transfer" || event.kind==="contract_fee" || (event.kind==="own_correction" && event.cents<0 && !modeled.includes(event))) && Boolean(event.id) && !ids.has(event.id)
       && period.has(event.month) && Number.isSafeInteger(event.cents) && event.cents!==0
       && (event.kind!=="contract_fee" || event.cents<0) && (modeled.includes(event) ? event.amountEvidence.class==="S" : event.amountEvidence.class==="B")
       && Boolean(event.amountEvidence.version) && Boolean(event.contractId), "CONTRACT_EVENT_INVALID",event.id);

@@ -1,6 +1,9 @@
 import {
   annualStockFunding,
+  openStockChildConflicts,
   deriveStockAccounts,
+  stockOwnLedger,
+  stockOwnSigned,
   stockReceiptScope,
   stockOpeningReceiptScope,
   validStockDay,
@@ -60,6 +63,10 @@ export const stockWays = ["1", "2", "3", "4A", "4B"] as const;
 export type StockWay = (typeof stockWays)[number];
 export type Knowledge<T> = { value: T; evidence: Evidence } | null;
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
+const safeStockSum = (values: readonly number[]) => {
+  const n = values.reduce((a, b) => a + BigInt(b), 0n);
+  return n >= 0n && n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : null;
+};
 const amount = (n: number | null): n is number => isAmount(n);
 export const modelEvidence = (revision: string): Evidence & { class: "S" } => ({
   class: "S",
@@ -79,7 +86,12 @@ type DatedContract = {
   kind?: "altzertg" | "ordinary" | "open";
   continuation?: "regular" | "open";
 };
-export type RegimeEvent = { date: string; type: "new-contract" | "irrevocable-election"; confirmed: boolean };
+export type RegimeEvent = {
+  id?: string;
+  date: string;
+  type: "new-contract" | "irrevocable-election";
+  confirmed: boolean;
+};
 export function regimeForPersonYear(year: number, historyComplete: boolean, events: readonly RegimeEvent[]) {
   if (year < 2027) return "old" as const;
   if (
@@ -166,7 +178,13 @@ export function proportionalPersonFunding(person: PersonYearInput) {
   });
   return calculatePersonalFunding([{ ...person, allocations }], false, true)[0];
 }
-export type DatedBudget = { id: string; month: string; cents: number };
+export type DatedBudget = {
+  id: string;
+  month: string;
+  cents: number;
+  fundingEligible?: boolean | null;
+  extra?: boolean;
+};
 export function splitBudget(way: StockWay, budget: readonly DatedBudget[], oldShareBps: number) {
   requireAvd(Number.isInteger(oldShareBps) && oldShareBps >= 0 && oldShareBps <= 10000, "B3_SHARE", "budget");
   requireAvd(
@@ -196,6 +214,7 @@ export function stockRoutingScope(input: StockComparisonInput, path: StockPathIn
     input.valuationStart,
     input.payoutStart,
     input.budget,
+    input.fundingCase?.ownPayments,
     path.way,
     path.product,
     path.newStart,
@@ -222,8 +241,30 @@ export function routeStockBudget(input: StockComparisonInput, path: StockPathInp
     new Set(validRoutes.map((r) => r.from)).size !== validRoutes.length
   )
     return null;
-  const before = input.budget.filter((event) => added && event.month < path.newStart);
-  const after = input.budget.filter((event) => !added || event.month >= path.newStart);
+  const ledger = input.fundingCase
+    ? stockOwnLedger(
+        input.fundingCase,
+        stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart),
+      )
+    : null;
+  const models = ledger?.valid.filter((e) => e.kind === "model" && e.personId === input.caseId) ?? [];
+  if (
+    ledger?.invalid.some((e) => e.kind === "model" && e.personId === input.caseId) ||
+    models.some((e) => e.month < input.valuationStart || e.month >= input.payoutStart)
+  )
+    return null;
+  const all = [
+    ...input.budget,
+    ...models.map((e) => ({
+      id: e.id,
+      month: e.month,
+      cents: e.cents!,
+      fundingEligible: e.eligible,
+      extra: true,
+    })),
+  ];
+  const before = all.filter((event) => added && event.month < path.newStart);
+  const after = all.filter((event) => !added || event.month >= path.newStart);
   const ordered = [...validRoutes].sort((a, b) => b.from.localeCompare(a.from));
   const result = [
     ...before.map((event) => ({ ...event, old: event.cents, new: 0 })),
@@ -257,33 +298,84 @@ export type Fee = {
   cents: number | null;
   included: boolean | null;
   contract: "old" | "new";
+  phase?: "saving" | "payout";
+  reference?: string;
+  scope?: string;
+  completePhase?: boolean;
 };
-export function separateStockFees(fees: readonly Fee[]) {
+export function stockFeeScope(
+  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity" | "valuationStart" | "payoutStart">,
+  path: StockPathInputs,
+  fee: Fee,
+) {
+  const { scope: _scope, ...fact } = fee;
+  return jsonHash([
+    input.caseId,
+    input.receiptIdentity,
+    input.valuationStart,
+    input.payoutStart,
+    path.way,
+    path.product,
+    path.newStart,
+    path.actualTargetId,
+    path.targetReference,
+    path.transfer?.sourceContract,
+    path.transfer?.targetContract,
+    fact,
+  ]);
+}
+export function separateStockFees(
+  fees: readonly Fee[],
+  binding?: { input: StockComparisonInput; path: StockPathInputs },
+) {
   const unique = new Map<string, Fee>();
   let open = false;
   const conflicts = new Set<string>();
+  const groupIds = new Map<string, string[]>();
   for (const fee of fees) {
     if (
       !fee.object ||
-      !/^\d{4}-(0[1-9]|1[0-2])$/.test(fee.month) ||
+      !validMonth(fee.month) ||
       fee.included === null ||
-      !amount(fee.cents)
+      !amount(fee.cents) ||
+      (binding &&
+        (!fee.reference?.trim() ||
+          fee.scope !== stockFeeScope(binding.input, binding.path, fee) ||
+          fee.month < binding.input.valuationStart ||
+          fee.phase !== (fee.month < binding.input.payoutStart ? "saving" : "payout") ||
+          (fee.contract === "new" && (!binding.path.product || fee.month < binding.path.newStart)) ||
+          (fee.cents === 0 && !fee.completePhase) ||
+          (fee.reference === binding.path.transfer?.costProof?.reference &&
+            fee.month === binding.path.transfer.month &&
+            !fee.included)))
     ) {
       open = true;
       continue;
     }
-    const key = jsonHash([fee.object, fee.month]);
+    const key = jsonHash([fee.object, fee.month, fee.phase ?? null]);
     if (conflicts.has(key)) continue;
     const prior = unique.get(key);
-    if (prior && (prior.cents !== fee.cents || prior.included !== fee.included)) {
+    if (
+      prior &&
+      (prior.cents !== fee.cents ||
+        prior.included !== fee.included ||
+        (binding && (prior.contract !== fee.contract || prior.completePhase !== fee.completePhase)))
+    ) {
       open = true;
       unique.delete(key);
       conflicts.add(key);
       continue;
     }
     if (!prior) unique.set(key, fee);
+    groupIds.set(key, [...(groupIds.get(key) ?? []), fee.id]);
   }
-  return { open, fees: [...unique.values()].filter((f) => !f.included && f.cents! > 0) };
+  const known = [...unique.values()];
+  return {
+    open,
+    known,
+    validIds: [...unique.keys()].flatMap((k) => groupIds.get(k) ?? []),
+    fees: known.filter((f) => !f.included && f.cents! > 0),
+  };
 }
 export type StockTransferCorrection = {
   id: string;
@@ -307,6 +399,8 @@ export type Transfer = {
   date?: string;
   kind?: "full" | "partial" | "open";
   corrections?: StockTransferCorrection[];
+  ownership?: { personId: string; reference: string; scope: string };
+  costProof?: { reference: string; scope: string };
 };
 export function transferAmounts(transfer: Transfer | null) {
   if (!transfer || !amount(transfer.valueCents)) return null;
@@ -326,15 +420,98 @@ export function stockTransferScope(caseId: string, identity: string | undefined,
   const { corrections: _corrections, ...original } = transfer;
   return jsonHash([caseId, identity, original]);
 }
+export function stockTransferOwnershipScope(
+  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity">,
+  path: Pick<StockPathInputs, "product" | "newStart" | "actualTargetId" | "targetReference">,
+  transfer: Transfer,
+) {
+  const { ownership: _ownership, corrections: _corrections, costProof: _costs, ...fact } = transfer;
+  return jsonHash([
+    input.caseId,
+    input.receiptIdentity,
+    path.product,
+    path.newStart,
+    path.actualTargetId,
+    path.targetReference,
+    fact,
+  ]);
+}
+export function stockTransferOwned(input: StockComparisonInput, path: StockPathInputs) {
+  const t = path.transfer;
+  if (
+    !t?.ownership ||
+    t.ownership.personId !== input.caseId ||
+    !t.ownership.reference.trim() ||
+    t.ownership.scope !== stockTransferOwnershipScope(input, path, t) ||
+    t.sourceContract !== "old" ||
+    !t.targetContract ||
+    t.targetContract === "old" ||
+    !path.product ||
+    !validMonth(path.newStart) ||
+    !t.date ||
+    !validDay(t.date) ||
+    t.date.slice(0, 7) !== t.month ||
+    t.month < path.newStart ||
+    !t.reference?.trim() ||
+    !t.kind ||
+    t.kind === "open"
+  )
+    return false;
+  const matches =
+    input.fundingCase?.accounts.flatMap((a) =>
+      a.contracts.filter((c) => c.id === t.targetContract).map((c) => ({ a, c })),
+    ) ?? [];
+  if (
+    matches.some(
+      ({ a, c }) =>
+        a.person.personId !== input.caseId || c.start?.slice(0, 7) !== path.newStart || c.kind !== "altzertg",
+    )
+  )
+    return false;
+  return path.actualTargetId ? t.targetContract === stockActualTarget(input, path) : matches.length === 0;
+}
+export function stockTransferCostsScope(
+  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity">,
+  path: Pick<StockPathInputs, "product" | "newStart" | "actualTargetId" | "targetReference">,
+  transfer: Transfer,
+) {
+  return jsonHash([
+    "B3-transfer-costs",
+    stockTransferOwnershipScope(input, path, transfer),
+    transfer.costProof?.reference,
+  ]);
+}
+export function stockTransferCostsKnown(input: StockComparisonInput, path: StockPathInputs) {
+  const t = path.transfer;
+  return (
+    !!t?.costProof?.reference.trim() &&
+    amount(t.sourceFeeCents) &&
+    amount(t.destinationFeeCents) &&
+    !!path.product &&
+    validMonth(path.newStart) &&
+    !!t.sourceContract &&
+    !!t.targetContract &&
+    t.sourceContract !== t.targetContract &&
+    !!t.date &&
+    validDay(t.date) &&
+    t.date.slice(0, 7) === t.month &&
+    t.month >= path.newStart &&
+    !!t.kind &&
+    t.kind !== "open" &&
+    t.costProof.scope === stockTransferCostsScope(input, path, t)
+  );
+}
 export function stockTransferCorrections(
   input: Pick<StockComparisonInput, "caseId" | "receiptIdentity" | "valuationStart" | "payoutStart">,
   transfer: Transfer | null,
+  ownershipVerified?: boolean,
 ) {
   const corrections = transfer?.corrections ?? [];
   const original = transferAmounts(transfer);
   if (!corrections.length) return { events: [] as Cashflow[], open: false };
   if (
     !transfer ||
+    ownershipVerified === false ||
     transfer.accepted !== true ||
     !transfer.reference?.trim() ||
     !transfer.date ||
@@ -433,6 +610,8 @@ export type StockPathInputs = {
   way: StockWay;
   product: ScenarioProductId | null;
   fundingStrategy?: StockFundingStrategy;
+  actualTargetId?: string;
+  targetReference?: string;
   revision?: string;
   oldShareBps: number;
   oldNetBps: number | null;
@@ -441,10 +620,12 @@ export type StockPathInputs = {
   transfer: Transfer | null;
   exclusion: "open" | "none" | "housing" | "divorce" | "death";
   exclusionConfirmed: boolean;
+  exclusionEvidence?: Evidence;
   fees: Fee[];
   oldCostsKnown: boolean;
   newCostsKnown: boolean;
   paidUpTermsKnown: boolean;
+  paidUpEvidence?: Evidence;
   regime: "old" | "new" | null;
   newRegimeConfirmed: boolean;
   regimeElectionDate?: string;
@@ -457,7 +638,10 @@ export type StockPathInputs = {
   newGuaranteeMonth?: string | null;
   hardLifetime: boolean;
   bankAvailable: boolean | null;
+  bankEvidence?: Evidence;
   oldPayoutConfirmed: boolean;
+  oldPayoutEvidence?: Evidence;
+  oldResidualAnnuity?: "open" | "retained" | "waived";
   oldProfile?: StressProfile | null;
   newProfile?: StressProfile | null;
   oldTax?: TrancheTaxInput | null;
@@ -551,6 +735,28 @@ function makeFunding(
   };
   return { register, claims, later: hypotheses };
 }
+/** A selected actual contract is bound to the person and concrete start, not a way alias. */
+export function stockActualTarget(input: StockComparisonInput, path: StockPathInputs) {
+  if (
+    !path.actualTargetId ||
+    !path.targetReference?.trim() ||
+    !input.fundingCase ||
+    path.actualTargetId === "old" ||
+    path.actualTargetId === "new"
+  )
+    return undefined;
+  const matches = input.fundingCase.accounts.flatMap((a) =>
+    a.contracts.filter((c) => c.id === path.actualTargetId).map((c) => ({ a, c })),
+  );
+  return matches.length > 0 &&
+    matches.every(
+      ({ a, c }) =>
+        a.person.personId === input.caseId && c.start?.slice(0, 7) === path.newStart && c.kind === "altzertg",
+    )
+    ? path.actualTargetId
+    : undefined;
+}
+
 function curveOf(
   input: StockComparisonInput,
   path: StockPathInputs,
@@ -563,6 +769,7 @@ function curveOf(
   revision: string,
 ) {
   if (opening === null || input.budget === null) return null;
+  const contractId = contract === "new" ? (stockActualTarget(input, path) ?? contract) : contract;
   if (
     funding?.claimIssues?.some(
       (issue) =>
@@ -570,7 +777,7 @@ function curveOf(
         funding.booked.some(
           (event) =>
             event.id === issue.path &&
-            event.contractId === contract &&
+            event.contractId === contractId &&
             event.month === timeline.valuationStart,
         ),
     )
@@ -589,37 +796,64 @@ function curveOf(
             kind: "regular" as const,
             month: e.month,
             cents: e[contract],
-            contractId: contract,
+            contractId,
             amountEvidence: { ...modelEvidence(revision), source: "B3-modeled-own" },
           },
         ]
       : [],
   );
-  const actualOwn = (input.fundingCase?.ownPayments ?? []).filter(
-    (event) =>
-      event.personId === input.caseId &&
-      event.contractId === contract &&
-      event.month >= timeline.valuationStart &&
-      event.month <= timeline.valuationEnd &&
-      (!event.includedInOpening || event.month > timeline.valuationStart) &&
-      event.scope === stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart) &&
-      amount(event.cents) &&
-      event.reference.trim() &&
-      input.fundingCase!.ownPayments.filter((e) => e.reference === event.reference || e.id === event.id)
-        .length === 1,
-  );
+  const receiptScope = stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart);
+  const ledger = input.fundingCase ? stockOwnLedger(input.fundingCase, receiptScope) : null;
+  const belongs = (e: import("./riester-stock-funding").StockOwnPayment) =>
+    e.kind !== "model" && e.personId === input.caseId && e.contractId === contractId;
+  if (
+    ledger?.invalid.some(belongs) ||
+    ledger?.valid.some(
+      (e) =>
+        belongs(e) &&
+        e.includedInOpening &&
+        (e.month > timeline.valuationStart ||
+          e.openingScope !==
+            stockOpeningReceiptScope(receiptScope, input.valuationStart, input.openingRevision ?? "initial")),
+    )
+  )
+    return null;
+  const actualOwn =
+    ledger?.valid.filter(
+      (e) =>
+        belongs(e) &&
+        e.month >= timeline.valuationStart &&
+        e.month <= timeline.valuationEnd &&
+        !e.includedInOpening,
+    ) ?? [];
   own.push(
-    ...actualOwn.map((e) => ({
-      id: e.id,
-      kind: "special" as const,
-      month: e.month,
-      cents: e.cents!,
-      contractId: contract,
-      amountEvidence: { class: "B" as const, source: e.reference, version: jsonHash(e) },
-    })),
+    ...actualOwn
+      .filter((e) => !e.reverses)
+      .map((e) => ({
+        id: e.id,
+        kind: "special" as const,
+        month: e.month,
+        cents: e.cents!,
+        contractId,
+        amountEvidence: { class: "B" as const, source: e.reference, version: jsonHash(e) },
+      })),
   );
+  const corrections: Cashflow[] = actualOwn
+    .filter((e) => e.reverses)
+    .map((e) => ({
+      id: e.id,
+      kind: "own_correction",
+      month: e.month,
+      cents: stockOwnSigned(e),
+      contractId,
+      amountEvidence: { class: "B", source: e.reference, version: jsonHash(e) },
+    }));
   const modeledTaxYears =
-    contract === "new" && path.way !== "3" && funding
+    contract === "new" &&
+    path.way !== "3" &&
+    funding &&
+    !allocation.some((e) => e.fundingEligible === null || e.fundingEligible === false) &&
+    !actualOwn.some((e) => e.reverses)
       ? [...new Set(own.map((e) => Number(e.month.slice(0, 4))))].flatMap((year) => {
           const claims = funding.claims.filter(
             (c) => c.key.personId === input.caseId && c.key.year === year && c.key.component === "base",
@@ -638,7 +872,7 @@ function curveOf(
             claims[0].regimeVersion.startsWith("estg-") &&
             claims[0].amount &&
             claims[0].parts.length === 1 &&
-            claims[0].parts[0].contractId === "new" &&
+            claims[0].parts[0].contractId === contractId &&
             allOwn === ownCents
             ? [{ year, own: ownCents, status: "direct" as const, eligibleModel: true }]
             : [];
@@ -650,8 +884,15 @@ function curveOf(
     openingCents: opening,
     openingVersion: revision,
     own,
-    contractEvents: events.filter((e) => e.amountEvidence.class === "B"),
-    modeledContractEvents: events.filter((e) => e.amountEvidence.class === "S"),
+    contractEvents: [
+      ...events
+        .filter((e) => e.amountEvidence.class === "B")
+        .map((e) => (e.contractId === contract ? { ...e, contractId } : e)),
+      ...corrections,
+    ],
+    modeledContractEvents: events
+      .filter((e) => e.amountEvidence.class === "S")
+      .map((e) => (e.contractId === contract ? { ...e, contractId } : e)),
     profiles: [],
     funding,
     ...(modeledTaxYears ? { modelTaxYears: modeledTaxYears } : {}),
@@ -661,7 +902,7 @@ function curveOf(
     scenarioVersion: revision,
     returnEvidence: modelEvidence(revision),
     perspective: funding ? "BEDINGT_KOMBINIERT" : "OHNE_ZULAGEN",
-    contractId: contract,
+    contractId,
     valueBasis: "nominal",
     model: mode,
   };
@@ -1027,11 +1268,76 @@ export function stockDecisionScope(input: StockComparisonInput, path: StockPathI
   const { paths: _paths, decision, ...common } = input;
   return decision ? decisionScope([common, publishedProductCatalog.catalog.current], path, decision) : "";
 }
+type StockProofKind = "bank" | "exclusion" | "oldPayout" | "paidUp" | "newGuarantee";
+export function stockContractProofVersion(
+  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity" | "provider" | "oldProduct" | "payoutStart">,
+  path: StockPathInputs,
+  kind: StockProofKind,
+  reference: string,
+) {
+  const target = [
+    path.product,
+    path.newStart,
+    path.actualTargetId,
+    path.targetReference,
+    path.transfer?.sourceContract,
+    path.transfer?.targetContract,
+  ];
+  const specific =
+    kind === "bank"
+      ? [target, path.bankAvailable]
+      : kind === "exclusion"
+        ? [target, path.transfer?.month, path.exclusion]
+        : kind === "oldPayout"
+          ? [
+              path.oldPayout.form,
+              path.oldPayout.endExclusive,
+              path.oldPayout.reportedRateCents,
+              path.oldPayout.lumpBps,
+              path.oldResidualAnnuity,
+            ]
+          : kind === "paidUp"
+            ? [path.oldGuaranteeAfterPaidUp?.value, path.oldGuaranteeMonth]
+            : [
+                target,
+                path.newGuaranteeProof?.value,
+                path.newGuaranteeMonth,
+                path.transfer?.reference,
+                path.transfer?.date,
+              ];
+  return jsonHash([
+    input.caseId,
+    input.receiptIdentity,
+    input.provider,
+    input.oldProduct,
+    input.payoutStart,
+    path.way,
+    kind,
+    reference,
+    specific,
+  ]);
+}
+const stockContractProofValid = (
+  input: StockComparisonInput,
+  path: StockPathInputs,
+  kind: StockProofKind,
+  evidence: Evidence | undefined,
+) =>
+  !input.fundingCase ||
+  (evidence?.class === "B" &&
+    !!evidence.source.trim() &&
+    evidence.version === stockContractProofVersion(input, path, kind, evidence.source));
+
 function independentStockExclusions(input: StockComparisonInput, path: StockPathInputs) {
   const reasons: string[] = [];
   const added = path.way === "3" || path.way === "4A" || path.way === "4B";
   const union = path.product === "basis" || path.product === "pro" || path.product === "garantie";
-  if (added && path.bankAvailable === false) reasons.push("Der konkrete Vertriebsweg ist nicht verfügbar.");
+  if (
+    added &&
+    path.bankAvailable === false &&
+    stockContractProofValid(input, path, "bank", path.bankEvidence)
+  )
+    reasons.push("Der konkrete Vertriebsweg ist nicht verfügbar.");
   if (added && path.hardLifetime && union)
     reasons.push("Lebenslange Leistung im gewählten neuen Union-Tarif nicht vorgesehen.");
   if (path.way === "3" && path.transfer?.accepted === false)
@@ -1042,6 +1348,7 @@ function independentStockExclusions(input: StockComparisonInput, path: StockPath
     /^union/i.test(input.provider) &&
     /^UniProfiRente/i.test(input.oldProduct) &&
     path.exclusionConfirmed &&
+    stockContractProofValid(input, path, "exclusion", path.exclusionEvidence) &&
     path.exclusion !== "none" &&
     path.exclusion !== "open"
   )
@@ -1063,9 +1370,20 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   if (!routed) reasons.push("Zahlungszuordnung oder Nachweis der abweichenden Route offen.");
   if (input.budget === null) reasons.push("Datierter Eigenaufwand fehlt.");
   if (!input.oldOpening) reasons.push("Bestandswert mit Stichtag fehlt.");
+  if (added && path.actualTargetId && !stockActualTarget(input, path))
+    reasons.push("Zahlungszuordnung zum tatsächlichen Zielvertrag offen.");
   if (added && !path.product) reasons.push("Zielprodukt prüfen.");
-  if (added && path.bankAvailable === false) excluded.push("Der konkrete Vertriebsweg ist nicht verfügbar.");
-  if (added && path.bankAvailable === null) reasons.push("Bank-/Vertriebsweg nicht bestätigt.");
+  if (
+    added &&
+    path.bankAvailable === false &&
+    stockContractProofValid(input, path, "bank", path.bankEvidence)
+  )
+    excluded.push("Der konkrete Vertriebsweg ist nicht verfügbar.");
+  if (
+    added &&
+    (path.bankAvailable === null || !stockContractProofValid(input, path, "bank", path.bankEvidence))
+  )
+    reasons.push("Bank-/Vertriebsweg nicht bestätigt.");
   if (path.hardLifetime && added && union)
     excluded.push("Lebenslange Rente im gewählten neuen Union-Tarif nicht vorgesehen.");
   if (path.way === "1" && path.regime === null) reasons.push("Tatsächlich wirksames Förderregime offen.");
@@ -1073,7 +1391,10 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     reasons.push("Personenbezogener Förderwechsel nicht bestätigt.");
   if (path.way === "1" && path.regime === "new" && !path.newRegimeConfirmed)
     reasons.push("Zeitlicher Regimeverlauf prüfen.");
-  if (path.way === "4A" && !path.paidUpTermsKnown)
+  if (
+    path.way === "4A" &&
+    (!path.paidUpTermsKnown || !stockContractProofValid(input, path, "paidUp", path.paidUpEvidence))
+  )
     reasons.push("Garantie und Bedingungen der Beitragsfreistellung prüfen.");
   const termMonths =
     validMonth(path.newStart) && validMonth(input.payoutStart)
@@ -1114,6 +1435,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
       /^union/i.test(input.provider) &&
       /^UniProfiRente/i.test(input.oldProduct) &&
       path.exclusionConfirmed &&
+      stockContractProofValid(input, path, "exclusion", path.exclusionEvidence) &&
       path.exclusion !== "none" &&
       path.exclusion !== "open"
     )
@@ -1127,7 +1449,15 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     reasons.push("Individuelle Altvertragskosten offen; reine Nettorenditeannahme.");
   if (added && !path.newCostsKnown)
     reasons.push("Zielkosten sind Arbeitswerte, keine individuellen Tarifkosten.");
-  const fees = separateStockFees(path.fees);
+  const ownershipVerified = input.fundingCase === undefined || stockTransferOwned(input, path);
+  const transferCostsVerified = input.fundingCase === undefined || stockTransferCostsKnown(input, path);
+  const fees = separateStockFees(path.fees, input.fundingCase ? { input, path } : undefined);
+  if (path.way === "3" && !transferCostsVerified)
+    reasons.push("Übertragungswert, Kosten, Termin und Annahme prüfen: vollständiger Gebührenbeleg offen.");
+  if (path.way === "3" && !ownershipVerified)
+    reasons.push(
+      "Übertragungswert, Kosten, Termin und Annahme prüfen: Vertragsinhaber-/Identitätsnachweis offen.",
+    );
   if (fees.open) reasons.push("Gebührengegenstand oder Kostenabgrenzung offen.");
   const event = (
     id: string,
@@ -1142,13 +1472,22 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     cents,
     contractId: contract,
     amountEvidence:
-      kind === "transfer" && path.transfer?.accepted === true && path.transfer.reference?.trim()
+      kind === "transfer" &&
+      ownershipVerified &&
+      transferCostsVerified &&
+      path.transfer?.accepted === true &&
+      path.transfer.reference?.trim()
         ? { class: "B", source: path.transfer.reference, version: jsonHash(path.transfer) }
         : modelEvidence(revision),
   });
   const contractEvents = fees.fees
     .filter((f) => f.month < input.payoutStart)
-    .map((f) => event("fee:" + jsonHash(f), "contract_fee", f.month, -f.cents!, f.contract));
+    .map((f) => ({
+      ...event("fee:" + jsonHash(f), "contract_fee", f.month, -f.cents!, f.contract),
+      ...(f.reference
+        ? { amountEvidence: { class: "B" as const, source: f.reference, version: f.scope! } }
+        : {}),
+    }));
   const atPayout = path.way === "3" && path.transfer?.month === input.payoutStart;
   if (
     path.way === "3" &&
@@ -1164,7 +1503,9 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
       contractEvents.push(event("transfer:in", "transfer", path.transfer.month, transfer.in, "new"));
   }
   const correctedTransfer =
-    path.way === "3" ? stockTransferCorrections(input, path.transfer) : { events: [], open: false };
+    path.way === "3"
+      ? stockTransferCorrections(input, path.transfer, ownershipVerified && transferCostsVerified)
+      : { events: [], open: false };
   contractEvents.push(...correctedTransfer.events);
   if (correctedTransfer.open)
     reasons.push("Korrektur des Übertrags offen: ursprünglicher Nachweis bleibt erhalten.");
@@ -1232,6 +1573,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
           allocation,
           path.regimeElectionDate,
           scopeReceipt,
+          stockActualTarget(input, path),
         )
       : [];
   let annual: ReturnType<typeof annualStockFunding> | null = null;
@@ -1249,6 +1591,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
         scopeReceipt
           ? stockOpeningReceiptScope(scopeReceipt, input.valuationStart, input.openingRevision ?? "initial")
           : undefined,
+        input.fundingCase ? openStockChildConflicts(input.fundingCase) : [],
       );
     } catch {
       reasons.push("Förderkonto inkonsistent; andere Grundlagen bleiben erhalten.");
@@ -1321,7 +1664,11 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
         )
       : null;
   const newer =
-    routed && timelineValid && added && path.product
+    routed &&
+    timelineValid &&
+    added &&
+    path.product &&
+    (!path.actualTargetId || (stockActualTarget(input, path) && path.newStart >= input.valuationStart))
       ? curveOf(
           input,
           path,
@@ -1375,7 +1722,9 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   const oldGuarantee =
     path.way === "3" ? null : path.way === "4A" ? path.oldGuaranteeAfterPaidUp : path.oldGuarantee;
   const validOldGuarantee =
-    oldGuarantee?.evidence.class === "B" && path.oldGuaranteeMonth === input.payoutStart
+    oldGuarantee?.evidence.class === "B" &&
+    path.oldGuaranteeMonth === input.payoutStart &&
+    (path.way !== "4A" || stockContractProofValid(input, path, "paidUp", path.paidUpEvidence))
       ? oldGuarantee.value
       : null;
   const oldStart = oldBalance === null ? null : Math.max(oldBalance, validOldGuarantee ?? 0);
@@ -1383,7 +1732,9 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   const knownGrants = sum(mainClaims.filter((c) => c.amount !== null).map((c) => c.amount!.cents));
   const newGrantBefore = sum(
     (annual?.payments ?? funding.later)
-      .filter((e) => e.contractId === "new" && e.month < input.payoutStart)
+      .filter(
+        (e) => e.contractId === (stockActualTarget(input, path) ?? "new") && e.month < input.payoutStart,
+      )
       .map((e) => e.cents),
   );
   const modeledNewGuarantee =
@@ -1408,7 +1759,12 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     ((path.product === "garantie" && termMonths !== null && termMonths >= 60) ||
       (path.product === "ruv-garantie-80" && termMonths !== null && termMonths >= 24)) &&
     path.newGuaranteeMonth === input.payoutStart &&
-    path.newGuaranteeProof?.evidence.class === "B"
+    path.newGuaranteeProof?.evidence.class === "B" &&
+    stockContractProofValid(input, path, "newGuarantee", path.newGuaranteeProof.evidence) &&
+    (!input.fundingCase ||
+      !!stockActualTarget(input, path) ||
+      (path.way === "3" && ownershipVerified && transferCostsVerified)) &&
+    (path.way !== "3" || (ownershipVerified && transferCostsVerified && path.transfer?.accepted === true))
       ? path.newGuaranteeProof.value
       : null;
   const newGuarantee = validNewGuarantee ?? modeledNewGuarantee;
@@ -1434,7 +1790,14 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
             { kind: "unknown", cents: 0 },
           ] as PayoutPositions,
         );
-  const oldPay = path.oldPayoutConfirmed
+  const oldPayoutBound =
+    path.oldPayoutConfirmed &&
+    stockContractProofValid(input, path, "oldPayout", path.oldPayoutEvidence) &&
+    (!input.fundingCase ||
+      path.oldPayout.form !== "plan" ||
+      path.oldResidualAnnuity === "retained" ||
+      path.oldResidualAnnuity === "waived");
+  const oldPay = oldPayoutBound
     ? modelPayout(oldStart, input.payoutStart, path.oldPayout, null, undefined, payoutFees("old"))
     : null;
   const planCredits =
@@ -1472,22 +1835,18 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   const tranches = [...(oldTranche ?? []), ...(newTranche ?? [])];
   const net =
     completePayout && tranches.length ? commonPayoutNet(tranches, input.tax, input.insurance) : null;
-  if (path.way !== "3" && !path.oldPayoutConfirmed)
+  if (path.way !== "3" && !oldPayoutBound)
     reasons.push("Individuelle Alt-Auszahlrechte und Restverrentung offen.");
   if (added && !newPay) reasons.push("Neue Auszahlform oder Leistungsgrundlage offen.");
   const criterion = input.decision?.criterion;
   const criterionProof = input.decision?.ways[path.way]?.criterion;
-  const allFeeRecords = new Map<string, Fee>();
-  for (const f of path.fees)
-    if (f.object && amount(f.cents) && f.included !== null)
-      allFeeRecords.set(jsonHash([f.object, f.month]), f);
-  const knownFees = [...allFeeRecords.values()];
+  const knownFees = fees.known;
   const actualCostsComparable =
     !fees.open &&
     (path.way === "3" || path.oldCostsKnown) &&
     (!added || path.newCostsKnown) &&
-    knownFees.some((f) => f.month < input.payoutStart) &&
-    knownFees.some((f) => f.month >= input.payoutStart) &&
+    knownFees.some((f) => f.month < input.payoutStart && (!input.fundingCase || f.completePhase)) &&
+    knownFees.some((f) => f.month >= input.payoutStart && (!input.fundingCase || f.completePhase)) &&
     criterionProof?.value === sum(knownFees.map((f) => f.cents!));
   const guaranteeComparable =
     (path.way === "3" || validOldGuarantee !== null) &&
@@ -1517,23 +1876,50 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   );
   const assessment = assessStockWay(path.way, scope, input.decision, excluded, necessaryOpen);
   const U = assessment.U;
-  const extras = input.fundingCase?.ownPayments.filter((e) => e.personId === input.caseId) ?? [];
-  const validExtras = extras.filter(
-    (e) =>
-      amount(e.cents) &&
-      e.reference.trim() &&
-      validMonth(e.month) &&
-      extras.filter((x) => x.id === e.id || x.reference === e.reference).length === 1 &&
-      e.scope === stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart) &&
-      input.fundingCase!.accounts.some(
-        (a) =>
-          a.person.personId === e.personId &&
-          a.person.year === Number(e.month.slice(0, 4)) &&
-          a.contracts.some((c) => c.id === e.contractId),
-      ),
-  );
-  const extraOwn = validExtras.length === extras.length ? sum(validExtras.map((e) => e.cents!)) : null;
-  const totalOwn = routed && extraOwn !== null ? sum(allocation.map((e) => e.cents)) + extraOwn : null;
+  const ownLedger = input.fundingCase
+    ? stockOwnLedger(
+        input.fundingCase,
+        stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart),
+      )
+    : null;
+  const validExtras = ownLedger?.valid.filter((e) => e.personId === input.caseId) ?? [];
+  const invalidExtras = ownLedger?.invalid.filter((e) => e.personId === input.caseId) ?? [];
+  const extraOwn = invalidExtras.length ? null : safeStockSum(validExtras.map(stockOwnSigned));
+  const totalOwn =
+    routed && extraOwn !== null
+      ? safeStockSum([...allocation.filter((e) => !e.extra).map((e) => e.cents), extraOwn])
+      : null;
+  const actualExtra = (role: "old" | "new") =>
+    validExtras
+      .filter(
+        (e) =>
+          e.kind !== "model" &&
+          e.contractId === (role === "new" ? (stockActualTarget(input, path) ?? role) : role),
+      )
+      .map(stockOwnSigned);
+  if (invalidExtras.length) reasons.push("Eigenzahlung oder Korrektur nicht eindeutig belegt.");
+  if (
+    validExtras.some(
+      (e) =>
+        e.includedInOpening &&
+        (e.month > input.valuationStart ||
+          e.openingScope !==
+            stockOpeningReceiptScope(
+              scopeReceipt ?? "",
+              input.valuationStart,
+              input.openingRevision ?? "initial",
+            )),
+    )
+  )
+    reasons.push("Anfangsbestandszuordnung einer tatsächlichen Eigenzahlung offen.");
+  if (
+    validExtras.some(
+      (e) => e.kind !== "model" && e.contractId !== "old" && e.contractId !== stockActualTarget(input, path),
+    )
+  )
+    reasons.push(
+      "Tatsächliche Eigenzahlung außerhalb der für diesen Weg gebundenen Verträge; im gemeinsamen Aufwand enthalten.",
+    );
   const total =
     !correctedTransfer.open &&
     oldBalance !== null &&
@@ -1585,9 +1971,25 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     newGuarantee,
     transfer,
     transferCorrections: correctedTransfer,
+    transferOwnershipVerified: ownershipVerified,
+    transferCostsVerified,
+    feeEvidence: {
+      open: fees.open,
+      known: knownFees,
+      validIds: fees.validIds,
+      additional: sum(fees.fees.map((f) => f.cents!)),
+    },
+    actualOwnRecords: validExtras
+      .filter((e) => e.kind !== "model")
+      .map((e) => ({
+        ...e,
+        signedCents: stockOwnSigned(e),
+        role: e.contractId === "old" ? "old" : e.contractId === stockActualTarget(input, path) ? "new" : null,
+      })),
+    oldResidualAnnuity: oldPayoutBound ? (path.oldResidualAnnuity ?? "open") : "open",
     allocation,
-    ownOld: routed ? sum(allocation.map((e) => e.old)) : null,
-    ownNew: routed ? sum(allocation.map((e) => e.new)) : null,
+    ownOld: routed ? safeStockSum([...allocation.map((e) => e.old), ...actualExtra("old")]) : null,
+    ownNew: routed ? safeStockSum([...allocation.map((e) => e.new), ...actualExtra("new")]) : null,
     extraOwn,
     totalOwn,
     knownGrants: mainClaims.some((c) => c.amount !== null) ? knownGrants : null,
