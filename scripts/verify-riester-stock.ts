@@ -2002,4 +2002,3 @@ test("B3 K5/H2/H3: bound domain proof versions, child resolution hardening and p
   };
   assert.equal(comparableOf(compareStock(changedOld).paths[4]), false);
 });
-
