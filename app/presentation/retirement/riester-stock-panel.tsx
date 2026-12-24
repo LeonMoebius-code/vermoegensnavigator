@@ -25,6 +25,7 @@ import {
   stockTransferCostsScope,
   stockFeeScope,
   stockContractProofVersion,
+  type StockProofKind,
   type StockTransferCorrection,
   regimeForPersonYear,
   type StockPathInputs,
@@ -83,9 +84,22 @@ type FeeDraft = {
   scope?: string;
   completePhase?: boolean;
 };
+export type BoundPathProofs = {
+  bank?: Evidence;
+  exclusion?: Evidence;
+  oldPayout?: Evidence;
+  paidUp?: Evidence;
+  newGuarantee?: Evidence;
+  oldCosts?: Evidence;
+  newCosts?: Evidence;
+  transferAcceptance?: Evidence;
+  transferOwnership?: { personId: string; reference: string; scope: string };
+  transferCosts?: { reference: string; scope: string };
+};
 type PathDraft = {
   fundingStrategy: StockFundingStrategy;
   revision: string;
+  boundProofs?: BoundPathProofs;
   planCreditReference: string;
   transferReference: string;
   transferOwnerConfirmed?: boolean;
@@ -162,6 +176,7 @@ type PathDraft = {
 const defaultPath = (): PathDraft => ({
   fundingStrategy: emptyStockFundingStrategy(),
   revision: "initial",
+  boundProofs: {},
   planCreditReference: "",
   transferReference: "",
   transferKind: "open",
@@ -230,8 +245,11 @@ export type StockDraft = {
   caseRevision: string;
   receiptRevision: string;
   openingRevision: string;
+  contractFocus?: string;
   valueReference: string;
+  valueProof?: Evidence;
   guaranteeReference: string;
+  guaranteeProof?: Evidence;
   value: string;
   valuationStart: string;
   valueConfirmed: boolean;
@@ -552,17 +570,25 @@ export function invalidateStockFromB(
   return {
     ...stock,
     caseRevision: crypto.randomUUID(),
-    fundingCase: { ...replaceStockAccounts(stock.fundingCase, accounts), revision: crypto.randomUUID() },
+    fundingCase: {
+      ...replaceStockAccounts(stock.fundingCase, accounts, stock.contractFocus),
+      revision: crypto.randomUUID(),
+    },
     paths: Object.fromEntries(
-      stockWays.map((way) => [
-        way,
-        {
-          ...stock.paths[way],
-          regimeConfirmed: false,
-          newGuaranteeConfirmed: false,
-          revision: crypto.randomUUID(),
-        },
-      ]),
+      stockWays.map((way) => {
+        const bp = { ...(stock.paths[way].boundProofs ?? {}) };
+        delete bp.newGuarantee;
+        return [
+          way,
+          {
+            ...stock.paths[way],
+            boundProofs: bp,
+            regimeConfirmed: false,
+            newGuaranteeConfirmed: false,
+            revision: crypto.randomUUID(),
+          },
+        ];
+      }),
     ) as StockDraft["paths"],
   };
 }
@@ -576,6 +602,47 @@ function endFor(s: StockDraft, path: PathDraft, product: StockPathInputs["produc
       : "";
   return product ? shiftMonth(birthEnd, 1) : birthEnd;
 }
+function stockCaseProofVersion(
+  kind: "value" | "guarantee",
+  caseId: string,
+  ux: RiesterJourneyDraft,
+  s: StockDraft,
+  reference: string,
+) {
+  const receiptIdentity = jsonHash([
+    ux.provider,
+    ux.product,
+    ux.contractYear,
+    ux.reported.contractStart ?? "",
+    s.receiptRevision,
+  ]);
+  return kind === "value"
+    ? jsonHash([
+        "B3-case-value",
+        caseId,
+        receiptIdentity,
+        ux.provider,
+        ux.product,
+        ux.contractYear,
+        s.value || formatted(ux.reported.depotValueCents),
+        s.valuationStart,
+        s.openingRevision,
+        reference,
+      ])
+    : jsonHash([
+        "B3-case-guarantee",
+        caseId,
+        receiptIdentity,
+        ux.provider,
+        ux.product,
+        ux.contractYear,
+        s.oldGuarantee || formatted(ux.reported.reportedGuaranteeCapitalCents),
+        s.guaranteeMonth,
+        s.payout,
+        reference,
+      ]);
+}
+
 function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockDraft): StockComparisonInput {
   const budget = budgetFor(d, s);
   const receiptIdentity = jsonHash([
@@ -586,25 +653,11 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
     s.receiptRevision,
   ]);
   const { old, newer } = personContext(d, caseId);
-  const evidence = (source: string): Evidence => ({
-    class: "B",
-    source,
-    version: jsonHash([
-      caseId,
-      ux.provider,
-      ux.product,
-      ux.contractYear,
-      source,
-      s.value,
-      s.valuationStart,
-      s.oldGuarantee,
-      s.guaranteeMonth,
-    ]),
-  });
   const reported = parseEuroCents(s.value || formatted(ux.reported.depotValueCents));
   const guarantee = parseEuroCents(s.oldGuarantee || formatted(ux.reported.reportedGuaranteeCapitalCents));
   const paths = stockWays.map((way) => {
     const p = s.paths[way];
+    const bp = p.boundProofs ?? {};
     const product = products.find((product) => product.id === p.product)?.id ?? null;
     const main = s.fundingCase.accounts.find((a) => a.person.personId === caseId && a.person.year === d.year);
     const history = s.fundingCase.accounts.filter(
@@ -639,8 +692,8 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
             ? actual
             : "new";
     const oldGuarantee =
-      guarantee !== null && s.guaranteeConfirmed && s.guaranteeReference.trim()
-        ? { value: guarantee, evidence: evidence(s.guaranteeReference) }
+      guarantee !== null && s.guaranteeConfirmed && s.guaranteeProof
+        ? { value: guarantee, evidence: s.guaranteeProof }
         : null;
     const paidUp = parseEuroCents(p.paidUpGuarantee);
     const annualBps = rate(p.payoutReturn);
@@ -721,10 +774,15 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
               date: p.transferDate,
               kind: p.transferKind,
               corrections: p.transferCorrections,
+              ...(p.transferCostsConfirmed && bp.transferCosts ? { costProof: bp.transferCosts } : {}),
+              ...(p.transferOwnerConfirmed && bp.transferOwnership
+                ? { ownership: bp.transferOwnership }
+                : {}),
             }
           : null,
       exclusion: p.exclusion,
       exclusionConfirmed: p.exclusionConfirmed && Boolean(p.exclusionReference.trim()),
+      exclusionEvidence: p.exclusionConfirmed ? bp.exclusion : undefined,
       fees: p.fees.map(
         (f) =>
           ({
@@ -741,8 +799,12 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
           }) satisfies Fee,
       ),
       oldCostsKnown: p.oldCostsKnown && Boolean(p.oldCostsReference?.trim()),
+      oldCostsEvidence: p.oldCostsKnown ? bp.oldCosts : undefined,
       newCostsKnown: p.newCostsKnown && Boolean(p.newCostsReference?.trim()),
+      newCostsEvidence: p.newCostsKnown ? bp.newCosts : undefined,
+      transferAcceptanceEvidence: verdict(p.acceptance) !== null ? bp.transferAcceptance : undefined,
       paidUpTermsKnown: p.paidUp && Boolean(p.paidUpReference.trim()),
+      paidUpEvidence: p.paidUp ? bp.paidUp : undefined,
       regime,
       regimeElectionDate: p.regimeElectionDate,
       newRegimeConfirmed:
@@ -770,19 +832,22 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
       oldGuarantee,
       oldGuaranteeMonth: s.guaranteeMonth,
       oldGuaranteeAfterPaidUp:
-        paidUp !== null && p.paidUp && p.paidUpReference.trim()
-          ? { value: paidUp, evidence: evidence(p.paidUpReference) }
+        paidUp !== null && p.paidUp && p.paidUpReference.trim() && bp.paidUp
+          ? { value: paidUp, evidence: bp.paidUp }
           : null,
       newGuaranteeProof:
         p.newGuaranteeConfirmed &&
         p.newGuaranteeReference.trim() &&
-        parseEuroCents(p.newGuaranteeAmount) !== null
-          ? { value: parseEuroCents(p.newGuaranteeAmount)!, evidence: evidence(p.newGuaranteeReference) }
+        parseEuroCents(p.newGuaranteeAmount) !== null &&
+        bp.newGuarantee
+          ? { value: parseEuroCents(p.newGuaranteeAmount)!, evidence: bp.newGuarantee }
           : null,
       newGuaranteeMonth: p.newGuaranteeDate,
       hardLifetime: p.hardLifetime,
       bankAvailable: p.bankReference.trim() ? verdict(p.bank) : null,
+      bankEvidence: verdict(p.bank) !== null ? bp.bank : undefined,
       oldPayoutConfirmed: p.oldPayoutConfirmed && Boolean(p.oldPayoutReference.trim()),
+      oldPayoutEvidence: p.oldPayoutConfirmed ? bp.oldPayout : undefined,
       oldResidualAnnuity: p.oldResidualAnnuity ?? "open",
       oldTax: taxProof(p.oldTax, "old"),
       newTax: taxProof(p.newTax, "new"),
@@ -790,44 +855,6 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
       oldProfile: stressProfile(null, p.oldEquity),
       newProfile: product ? stressProfile(product, p.newEquity) : null,
     };
-    if (result.transfer && p.transferCostsConfirmed && p.transferCostsReference?.trim()) {
-      result.transfer.costProof = { reference: p.transferCostsReference, scope: "" };
-      result.transfer.costProof.scope = stockTransferCostsScope(
-        { caseId, receiptIdentity },
-        result,
-        result.transfer,
-      );
-    }
-    if (result.transfer && p.transferOwnerConfirmed && result.transfer.reference?.trim())
-      result.transfer.ownership = {
-        personId: caseId,
-        reference: result.transfer.reference,
-        scope: stockTransferOwnershipScope({ caseId, receiptIdentity }, result, result.transfer),
-      };
-    const commonProof = {
-      caseId,
-      receiptIdentity,
-      provider: ux.provider,
-      oldProduct: ux.product,
-      payoutStart: s.payout,
-    };
-    const pathEvidence = (
-      kind: Parameters<typeof stockContractProofVersion>[2],
-      reference: string,
-    ): Evidence => ({
-      class: "B",
-      source: reference,
-      version: stockContractProofVersion(commonProof, result, kind, reference),
-    });
-    if (result.bankAvailable !== null) result.bankEvidence = pathEvidence("bank", p.bankReference);
-    if (result.exclusionConfirmed) result.exclusionEvidence = pathEvidence("exclusion", p.exclusionReference);
-    if (result.oldPayoutConfirmed) result.oldPayoutEvidence = pathEvidence("oldPayout", p.oldPayoutReference);
-    if (result.paidUpTermsKnown) result.paidUpEvidence = pathEvidence("paidUp", p.paidUpReference);
-    if (result.newGuaranteeProof)
-      result.newGuaranteeProof = {
-        ...result.newGuaranteeProof,
-        evidence: pathEvidence("newGuarantee", p.newGuaranteeReference),
-      };
     return result;
   });
   return {
@@ -837,6 +864,7 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
     caseRevision: s.caseRevision,
     receiptIdentity,
     openingRevision: s.openingRevision,
+    contractFocus: s.contractFocus,
     provider: ux.provider,
     oldProduct: ux.product,
     oldOpening:
@@ -844,8 +872,8 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
         ? {
             value: reported,
             evidence:
-              s.valueConfirmed && s.valueReference.trim()
-                ? evidence(s.valueReference)
+              s.valueConfirmed && s.valueProof
+                ? s.valueProof
                 : {
                     class: "S",
                     source: "Bestandswert als Modellannahme",
@@ -892,6 +920,260 @@ function toInput(caseId: string, ux: RiesterJourneyDraft, d: OldDraft, s: StockD
   };
 }
 
+function candidatePathForProof(
+  p: PathDraft,
+  path: StockPathInputs,
+  kind: StockProofKind,
+): StockPathInputs {
+  if (kind === "paidUp") {
+    const paidUp = parseEuroCents(p.paidUpGuarantee);
+    return {
+      ...path,
+      oldGuaranteeAfterPaidUp:
+        paidUp !== null ? { value: paidUp, evidence: { class: "B", source: p.paidUpReference, version: "" } } : null,
+    };
+  }
+  if (kind === "newGuarantee") {
+    const amount = parseEuroCents(p.newGuaranteeAmount);
+    return {
+      ...path,
+      newGuaranteeProof:
+        amount !== null
+          ? { value: amount, evidence: { class: "B", source: p.newGuaranteeReference, version: "" } }
+          : null,
+    };
+  }
+  if (kind === "oldCosts") return { ...path, oldCostsKnown: Boolean(p.oldCostsReference?.trim()) };
+  if (kind === "newCosts") return { ...path, newCostsKnown: Boolean(p.newCostsReference?.trim()) };
+  if (kind === "transferAcceptance" && path.transfer) {
+    return { ...path, transfer: { ...path.transfer, accepted: verdict(p.acceptance) } };
+  }
+  return path;
+}
+
+function bindExplicitPathProofs(
+  caseId: string,
+  ux: RiesterJourneyDraft,
+  d: OldDraft,
+  stock: StockDraft,
+  way: StockWay,
+  patch: Partial<PathDraft>,
+): StockDraft {
+  const p = stock.paths[way];
+  const input = toInput(caseId, ux, d, stock);
+  const path = input.paths.find((x) => x.way === way)!;
+  const bp: BoundPathProofs = { ...(p.boundProofs ?? {}) };
+  const mkEvidence = (kind: StockProofKind, reference: string): Evidence => ({
+    class: "B",
+    source: reference,
+    version: stockContractProofVersion(input, candidatePathForProof(p, path, kind), kind, reference),
+  });
+  if ("bank" in patch) {
+    if (verdict(p.bank) !== null && p.bankReference.trim()) bp.bank = mkEvidence("bank", p.bankReference);
+    else delete bp.bank;
+  }
+  if ("acceptance" in patch) {
+    if (verdict(p.acceptance) !== null && path.transfer && path.transfer.accepted !== null)
+      bp.transferAcceptance = mkEvidence("transferAcceptance", p.transferReference);
+    else delete bp.transferAcceptance;
+  }
+  if ("exclusionConfirmed" in patch) {
+    if (p.exclusionConfirmed && p.exclusionReference.trim())
+      bp.exclusion = mkEvidence("exclusion", p.exclusionReference);
+    else delete bp.exclusion;
+  }
+  if ("oldPayoutConfirmed" in patch) {
+    if (p.oldPayoutConfirmed && p.oldPayoutReference.trim())
+      bp.oldPayout = mkEvidence("oldPayout", p.oldPayoutReference);
+    else delete bp.oldPayout;
+  }
+  if ("paidUp" in patch) {
+    if (p.paidUp && p.paidUpReference.trim()) bp.paidUp = mkEvidence("paidUp", p.paidUpReference);
+    else delete bp.paidUp;
+  }
+  if ("newGuaranteeConfirmed" in patch) {
+    if (p.newGuaranteeConfirmed && p.newGuaranteeReference.trim() && parseEuroCents(p.newGuaranteeAmount) !== null)
+      bp.newGuarantee = mkEvidence("newGuarantee", p.newGuaranteeReference);
+    else delete bp.newGuarantee;
+  }
+  if ("oldCostsKnown" in patch) {
+    if (p.oldCostsKnown && p.oldCostsReference?.trim())
+      bp.oldCosts = mkEvidence("oldCosts", p.oldCostsReference);
+    else delete bp.oldCosts;
+  }
+  if ("newCostsKnown" in patch) {
+    if (p.newCostsKnown && p.newCostsReference?.trim())
+      bp.newCosts = mkEvidence("newCosts", p.newCostsReference);
+    else delete bp.newCosts;
+  }
+  if ("transferOwnerConfirmed" in patch) {
+    if (p.transferOwnerConfirmed && path.transfer?.reference?.trim())
+      bp.transferOwnership = {
+        personId: caseId,
+        reference: path.transfer.reference,
+        scope: stockTransferOwnershipScope(input, path, path.transfer),
+      };
+    else delete bp.transferOwnership;
+  }
+  if ("transferCostsConfirmed" in patch) {
+    if (p.transferCostsConfirmed && path.transfer && p.transferCostsReference?.trim()) {
+      const ref = p.transferCostsReference;
+      bp.transferCosts = {
+        reference: ref,
+        scope: stockTransferCostsScope(input, path, {
+          ...path.transfer,
+          costProof: { reference: ref, scope: "" },
+        }),
+      };
+    } else delete bp.transferCosts;
+  }
+  return { ...stock, paths: { ...stock.paths, [way]: { ...p, boundProofs: bp } } };
+}
+
+function reconcileStockProofs(
+  caseId: string,
+  ux: RiesterJourneyDraft,
+  d: OldDraft,
+  stock: StockDraft,
+): StockDraft {
+  const input = toInput(caseId, ux, d, stock);
+  let valueConfirmed = stock.valueConfirmed;
+  let valueProof = stock.valueProof;
+  if (
+    !valueConfirmed ||
+    !valueProof ||
+    !stock.valueReference.trim() ||
+    valueProof.source !== stock.valueReference ||
+    valueProof.version !== stockCaseProofVersion("value", caseId, ux, stock, valueProof.source)
+  ) {
+    valueConfirmed = false;
+    valueProof = undefined;
+  }
+  let guaranteeConfirmed = stock.guaranteeConfirmed;
+  let guaranteeProof = stock.guaranteeProof;
+  if (
+    !guaranteeConfirmed ||
+    !guaranteeProof ||
+    !stock.guaranteeReference.trim() ||
+    guaranteeProof.source !== stock.guaranteeReference ||
+    guaranteeProof.version !== stockCaseProofVersion("guarantee", caseId, ux, stock, guaranteeProof.source)
+  ) {
+    guaranteeConfirmed = false;
+    guaranteeProof = undefined;
+  }
+  const paths = Object.fromEntries(
+    stockWays.map((way) => {
+      const p = stock.paths[way];
+      const path = input.paths.find((x) => x.way === way)!;
+      const bp: BoundPathProofs = { ...(p.boundProofs ?? {}) };
+      const checkKind = (kind: StockProofKind, active: boolean, reference: string) => {
+        const stored = bp[kind];
+        if (
+          !active ||
+          !stored ||
+          !reference.trim() ||
+          stored.class !== "B" ||
+          stored.source !== reference ||
+          stored.version !== stockContractProofVersion(input, candidatePathForProof(p, path, kind), kind, reference)
+        ) {
+          delete bp[kind];
+          return false;
+        }
+        return true;
+      };
+      const bankValid = checkKind("bank", verdict(p.bank) !== null, p.bankReference);
+      const exclusionValid = checkKind("exclusion", p.exclusionConfirmed, p.exclusionReference);
+      const oldPayoutValid = checkKind("oldPayout", p.oldPayoutConfirmed, p.oldPayoutReference);
+      const paidUpValid = checkKind("paidUp", p.paidUp, p.paidUpReference);
+      const newGuaranteeValid = checkKind(
+        "newGuarantee",
+        p.newGuaranteeConfirmed && parseEuroCents(p.newGuaranteeAmount) !== null,
+        p.newGuaranteeReference,
+      );
+      const oldCostsValid = checkKind("oldCosts", p.oldCostsKnown, p.oldCostsReference ?? "");
+      const newCostsValid = checkKind("newCosts", p.newCostsKnown, p.newCostsReference ?? "");
+      const acceptanceValid = checkKind(
+        "transferAcceptance",
+        verdict(p.acceptance) !== null && path.transfer !== null && path.transfer.accepted !== null,
+        p.transferReference,
+      );
+      let transferOwnerConfirmed = Boolean(p.transferOwnerConfirmed);
+      if (
+        !transferOwnerConfirmed ||
+        !bp.transferOwnership ||
+        !path.transfer ||
+        !path.transfer.reference?.trim() ||
+        bp.transferOwnership.personId !== caseId ||
+        bp.transferOwnership.reference !== path.transfer.reference ||
+        bp.transferOwnership.scope !== stockTransferOwnershipScope(input, path, path.transfer)
+      ) {
+        delete bp.transferOwnership;
+        transferOwnerConfirmed = false;
+      }
+      let transferCostsConfirmed = Boolean(p.transferCostsConfirmed);
+      if (
+        !transferCostsConfirmed ||
+        !bp.transferCosts ||
+        !path.transfer ||
+        !p.transferCostsReference?.trim() ||
+        bp.transferCosts.reference !== p.transferCostsReference ||
+        bp.transferCosts.scope !==
+          stockTransferCostsScope(input, path, {
+            ...path.transfer,
+            costProof: { reference: p.transferCostsReference, scope: "" },
+          })
+      ) {
+        delete bp.transferCosts;
+        transferCostsConfirmed = false;
+      }
+      const fees = p.fees.map((f, idx) =>
+        f.scope && f.scope !== stockFeeScope(input, path, path.fees[idx])
+          ? { ...f, scope: undefined }
+          : f,
+      );
+      const transferScope = path.transfer
+        ? stockTransferScope(input.caseId, input.receiptIdentity, path.transfer)
+        : "";
+      const transferCorrections = p.transferCorrections.map((c) =>
+        c.scope !== "stale" && c.scope !== transferScope ? { ...c, scope: "stale" } : c,
+      );
+      const routing = p.fundingStrategy.routing.map((r) =>
+        r.scope !== "stale" && r.scope !== stockRoutingScope(input, path) ? { ...r, scope: "stale" } : r,
+      );
+      const planCredits = p.fundingStrategy.planCredits?.map((pc) =>
+        pc.scope !== "stale" && pc.scope !== stockPlanCreditScope(input, path)
+          ? { ...pc, scope: "stale" }
+          : pc,
+      );
+      return [
+        way,
+        {
+          ...p,
+          boundProofs: bp,
+          bank: bankValid ? p.bank : "",
+          exclusionConfirmed: exclusionValid,
+          oldPayoutConfirmed: oldPayoutValid,
+          paidUp: paidUpValid,
+          newGuaranteeConfirmed: newGuaranteeValid,
+          oldCostsKnown: oldCostsValid,
+          newCostsKnown: newCostsValid,
+          acceptance: acceptanceValid ? p.acceptance : "",
+          transferOwnerConfirmed,
+          transferCostsConfirmed,
+          fees,
+          transferCorrections,
+          fundingStrategy: {
+            ...p.fundingStrategy,
+            routing,
+            ...(planCredits !== undefined ? { planCredits } : {}),
+          },
+        },
+      ];
+    }),
+  ) as StockDraft["paths"];
+  return { ...stock, valueConfirmed, valueProof, guaranteeConfirmed, guaranteeProof, paths };
+}
+
 export function RiesterStockPanel({
   ux,
   draft,
@@ -922,10 +1204,38 @@ export function RiesterStockPanel({
   const result = useMemo(() => compareStock(input), [input]);
   const update = (patch: Partial<StockDraft>) => {
     const substantive = Object.keys(patch).some((key) => key !== "decision");
-    change({
-      ...ux,
-      stock: { ...s, ...patch, ...(substantive ? { caseRevision: crypto.randomUUID() } : {}) },
-    });
+    let next: StockDraft = {
+      ...s,
+      ...patch,
+      ...(substantive ? { caseRevision: crypto.randomUUID() } : {}),
+    };
+    if ("valueConfirmed" in patch) {
+      next = {
+        ...next,
+        valueProof:
+          patch.valueConfirmed && next.valueReference.trim()
+            ? {
+                class: "B",
+                source: next.valueReference,
+                version: stockCaseProofVersion("value", caseId, ux, next, next.valueReference),
+              }
+            : undefined,
+      };
+    }
+    if ("guaranteeConfirmed" in patch) {
+      next = {
+        ...next,
+        guaranteeProof:
+          patch.guaranteeConfirmed && next.guaranteeReference.trim()
+            ? {
+                class: "B",
+                source: next.guaranteeReference,
+                version: stockCaseProofVersion("guarantee", caseId, ux, next, next.guaranteeReference),
+              }
+            : undefined,
+      };
+    }
+    change({ ...ux, stock: reconcileStockProofs(caseId, ux, draft, next) });
   };
   const pathUpdate = (way: StockWay, patch: Partial<PathDraft>) => {
     const substantive = Object.keys(patch).some(
@@ -998,20 +1308,19 @@ export function RiesterStockPanel({
         transferCorrections: s.paths[way].transferCorrections.map((c) => ({ ...c, scope: "stale" })),
       };
     }
-    change({
-      ...ux,
-      stock: {
-        ...s,
-        paths: {
-          ...s.paths,
-          [way]: {
-            ...s.paths[way],
-            ...patch,
-            ...(substantive ? { revision: crypto.randomUUID() } : {}),
-          },
+    const candidate: StockDraft = {
+      ...s,
+      paths: {
+        ...s.paths,
+        [way]: {
+          ...s.paths[way],
+          ...patch,
+          ...(substantive ? { revision: crypto.randomUUID() } : {}),
         },
       },
-    });
+    };
+    const bound = bindExplicitPathProofs(caseId, ux, draft, candidate, way, patch);
+    change({ ...ux, stock: reconcileStockProofs(caseId, ux, draft, bound) });
   };
   const field = (key: keyof StockDraft, title: string, type = "text", placeholder = "") => (
     <label>
@@ -1509,28 +1818,46 @@ export function RiesterStockPanel({
             input.valuationStart,
             s.openingRevision,
           )}
+          contractFocus={s.contractFocus}
           change={(fundingCase) => {
-            const facts = (f: StockFundingCase) =>
-              f.accounts.flatMap((a) => a.contracts.map((c) => [a.person.personId, c.id, c.start, c.kind]));
-            const changed = jsonHash(facts(fundingCase)) !== jsonHash(facts(s.fundingCase));
+            const factsFor = (f: StockFundingCase, ids: Set<string>) =>
+              f.accounts
+                .flatMap((a) =>
+                  a.contracts
+                    .filter((c) => ids.has(c.id))
+                    .map((c) => [a.person.personId, a.person.year, c.id, c.start ?? null, c.kind ?? "altzertg"]),
+                )
+                .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+            const allCaseFacts = (f: StockFundingCase) =>
+              f.accounts
+                .filter((a) => a.person.personId === caseId)
+                .flatMap((a) =>
+                  a.contracts.map((c) => [a.person.year, c.id, c.start ?? null, c.kind ?? "altzertg"]),
+                )
+                .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+            const caseContractsChanged =
+              jsonHash(allCaseFacts(fundingCase)) !== jsonHash(allCaseFacts(s.fundingCase));
+            const paths = Object.fromEntries(
+              stockWays.map((w) => {
+                const pw = s.paths[w];
+                const relevantIds = new Set(
+                  ["old", pw.actualTargetId, pw.transferSource, pw.transferTarget].filter(
+                    (x): x is string => Boolean(x),
+                  ),
+                );
+                const wayContractsChanged =
+                  caseContractsChanged ||
+                  jsonHash(factsFor(fundingCase, relevantIds)) !==
+                    jsonHash(factsFor(s.fundingCase, relevantIds));
+                return [
+                  w,
+                  wayContractsChanged ? { ...pw, targetReference: "" } : pw,
+                ];
+              }),
+            ) as StockDraft["paths"];
             update({
               fundingCase: { ...fundingCase, revision: crypto.randomUUID() },
-              ...(changed
-                ? {
-                    paths: Object.fromEntries(
-                      stockWays.map((w) => [
-                        w,
-                        {
-                          ...s.paths[w],
-                          targetReference: "",
-                          transferOwnerConfirmed: false,
-                          newGuaranteeConfirmed: false,
-                          fees: s.paths[w].fees.map((f) => ({ ...f, scope: undefined })),
-                        },
-                      ]),
-                    ) as StockDraft["paths"],
-                  }
-                : {}),
+              paths,
             });
           }}
         />

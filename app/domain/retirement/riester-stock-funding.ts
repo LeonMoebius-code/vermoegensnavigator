@@ -48,7 +48,19 @@ export type StockFundingAccount = {
   /** Derived read-only archival facts; never part of editable account evidence. */
   regimeHistory?: readonly StockRegimeProof[];
   regimeContext?: string;
+  archiveContext?: string;
 };
+
+export type StockOwnershipCorrection = Readonly<{
+  id: string;
+  contractId: string;
+  owner: string | null;
+  previousOwners: readonly string[];
+  reference: string;
+  scope: string;
+  context?: string;
+  revoked?: boolean;
+}>;
 
 export type StockGrantBooking = {
   id: string;
@@ -110,8 +122,170 @@ export function stockBookingOwnershipScope(entry: StockGrantBooking) {
 export function stockOwnOwnershipScope(entry: StockOwnPayment) {
   return jsonHash([entry.scope, entry.personId, entry.contractId, entry.month, entry.id, entry.reference]);
 }
+const isProvenStockAccount = (a: StockFundingAccount) =>
+  Boolean(a.proof?.reference.trim() && a.proof.scope === stockAccountScope(a));
+
+function archivedContractEntries(
+  funding: Pick<StockFundingCase, "accountHistory">,
+  contractId: string,
+  context?: string,
+) {
+  return (funding.accountHistory ?? []).flatMap((a) => {
+    if (!isProvenStockAccount(a)) return [];
+    if (contractId === "old" && a.archiveContext && context && a.archiveContext !== context) return [];
+    return a.contracts.filter((c) => c.id === contractId).map((c) => ({ a, c }));
+  });
+}
+
+export function stockContractOwnershipScope(
+  funding: Pick<StockFundingCase, "accounts" | "accountHistory">,
+  contractId: string,
+  context?: string,
+) {
+  const activeOwners = funding.accounts
+    .flatMap((a) =>
+      a.contracts
+        .filter((c) => c.id === contractId)
+        .map((c) => [a.person.personId, a.person.year, c.id, c.start ?? null, c.kind ?? "altzertg"]),
+    )
+    .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+  const archivedProven = archivedContractEntries(funding, contractId, context)
+    .map(({ a, c }) => [
+      a.person.personId,
+      a.person.year,
+      a.proof!.reference,
+      a.proof!.scope,
+      c.id,
+      c.start ?? null,
+      c.kind ?? "altzertg",
+    ])
+    .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+  return jsonHash([
+    "B3-contract-ownership-v1",
+    contractId,
+    contractId === "old" ? (context ?? null) : null,
+    activeOwners,
+    archivedProven,
+  ]);
+}
+
+export function stockContractOwnership(
+  funding: Pick<StockFundingCase, "accounts" | "accountHistory" | "ownershipCorrections">,
+  contractId: string,
+  personId: string,
+  context?: string,
+) {
+  const activeForeign = funding.accounts.some(
+    (a) => a.person.personId !== personId && a.contracts.some((c) => c.id === contractId),
+  );
+  const archived = archivedContractEntries(funding, contractId, context);
+  const archivedForeign = [
+    ...new Set(archived.filter(({ a }) => a.person.personId !== personId).map(({ a }) => a.person.personId)),
+  ].sort();
+  const currentScope = stockContractOwnershipScope(funding, contractId, context);
+  const hasValidCorrection = (funding.ownershipCorrections ?? []).some(
+    (corr) =>
+      !corr.revoked &&
+      corr.contractId === contractId &&
+      corr.owner === personId &&
+      Boolean(corr.reference.trim()) &&
+      (contractId !== "old" || !corr.context || !context || corr.context === context) &&
+      corr.scope === currentScope &&
+      archivedForeign.every((owner) => corr.previousOwners.includes(owner)),
+  );
+  return {
+    activeForeign,
+    archivedForeign,
+    resolved: archivedForeign.length > 0 && !activeForeign && hasValidCorrection,
+    conflicted: activeForeign || (archivedForeign.length > 0 && !hasValidCorrection),
+  };
+}
+
+export function correctStockContractOwnership(
+  funding: StockFundingCase,
+  contractId: string,
+  owner: string | null,
+  reference: string,
+  context?: string,
+): StockFundingCase {
+  if (!contractId.trim() || !reference.trim()) return funding;
+  const archived = archivedContractEntries(funding, contractId, context);
+  const archivedOwners = [...new Set(archived.map(({ a }) => a.person.personId))].sort();
+  const existing = funding.ownershipCorrections ?? [];
+  if (
+    existing.some((c) => c.reference === reference) ||
+    archived.some(({ a }) => a.proof?.reference === reference)
+  )
+    return funding;
+  const hasForeignArchived = archivedOwners.some((o) => o !== owner);
+  const hasActiveConflict = funding.accounts.some(
+    (a) => a.person.personId !== owner && a.contracts.some((c) => c.id === contractId),
+  );
+  if (!hasForeignArchived || hasActiveConflict) return funding;
+  const entry = {
+    contractId,
+    owner,
+    previousOwners: archivedOwners.filter((o) => o !== owner),
+    reference,
+    scope: stockContractOwnershipScope(funding, contractId, context),
+    ...(contractId === "old" && context ? { context } : {}),
+  };
+  const correction: StockOwnershipCorrection = Object.freeze({
+    ...entry,
+    id: jsonHash(["B3-ownership-correction", entry]),
+  });
+  return { ...funding, ownershipCorrections: [...existing, correction] };
+}
+
+export function openStockOwnershipConflicts(
+  funding: Pick<
+    StockFundingCase,
+    "accounts" | "accountHistory" | "ownershipCorrections" | "ownPayments" | "bookings"
+  >,
+  context?: string,
+  caseId?: string,
+) {
+  const byContract = new Map<string, Set<string>>();
+  const addOwner = (contractId: string, personId: string) => {
+    if (!contractId || !personId) return;
+    const set = byContract.get(contractId) ?? new Set<string>();
+    set.add(personId);
+    byContract.set(contractId, set);
+  };
+  for (const a of funding.accounts) {
+    for (const c of a.contracts) addOwner(c.id, a.person.personId);
+  }
+  for (const a of funding.accountHistory ?? []) {
+    if (!isProvenStockAccount(a)) continue;
+    for (const c of a.contracts) {
+      if (c.id === "old" && a.archiveContext && context && a.archiveContext !== context) continue;
+      addOwner(c.id, a.person.personId);
+    }
+  }
+  for (const e of funding.ownPayments ?? []) {
+    if (e.kind !== "model") addOwner(e.contractId, e.personId);
+  }
+  for (const b of funding.bookings ?? []) {
+    addOwner(b.claimContract, b.personId);
+    addOwner(b.receiver, b.personId);
+  }
+  const conflicts: { contractId: string; owners: string[] }[] = [];
+  for (const [contractId, ownersSet] of byContract.entries()) {
+    const owners = [...ownersSet].sort();
+    const hasArchivedForeignForCase = Boolean(
+      caseId && stockContractOwnership(funding, contractId, caseId, context).archivedForeign.length > 0,
+    );
+    if (owners.length < 2 && !hasArchivedForeignForCase) continue;
+    const anyResolved = caseId
+      ? stockContractOwnership(funding, contractId, caseId, context).resolved
+      : owners.some((o) => stockContractOwnership(funding, contractId, o, context).resolved);
+    if (!anyResolved) conflicts.push({ contractId, owners });
+  }
+  return conflicts.sort((a, b) => a.contractId.localeCompare(b.contractId));
+}
+
 /** One ledger; a model scenario is not a booked payment, and reversal identity must match. */
-export function stockOwnLedger(funding: StockFundingCase, scope?: string) {
+export function stockOwnLedger(funding: StockFundingCase, scope?: string, contractContext?: string) {
   const valid: StockOwnPayment[] = [],
     invalid: StockOwnPayment[] = [];
   const remaining = new Map<string, number>();
@@ -123,9 +297,15 @@ export function stockOwnLedger(funding: StockFundingCase, scope?: string) {
       (a) => a.person.personId === e.personId && a.person.year === stockOwnYear(e),
     );
     const contracts = accounts.flatMap((a) => a.contracts.filter((c) => c.id === e.contractId));
-    const uniqueOwner = funding.accounts.every(
-      (a) => a.person.personId === e.personId || !a.contracts.some((c) => c.id === e.contractId),
-    );
+    const ownership = stockContractOwnership(funding, e.contractId, e.personId, contractContext);
+    const archivedOwnBadStart =
+      contracts.length === 0 &&
+      archivedContractEntries(funding, e.contractId, contractContext).some(
+        ({ a, c }) =>
+          a.person.personId === e.personId &&
+          a.person.year === stockOwnYear(e) &&
+          (!c.start || c.start.slice(0, 7) > e.month),
+      );
     const prior = valid.find((p) => p.id === e.reverses);
     const validCorrection =
       !e.reverses ||
@@ -153,7 +333,8 @@ export function stockOwnLedger(funding: StockFundingCase, scope?: string) {
       funding.ownPayments.filter((x) => x.id === e.id || x.reference === e.reference).length !== 1 ||
       (model
         ? e.contractId !== "route" || !!e.reverses || e.includedInOpening
-        : !uniqueOwner ||
+        : ownership.conflicted ||
+          archivedOwnBadStart ||
           (contracts.length === 1
             ? !contracts[0].start || contracts[0].start.slice(0, 7) > e.month
             : contracts.length !== 0 || e.ownershipScope !== stockOwnOwnershipScope(e))) ||
@@ -197,6 +378,7 @@ export type StockFundingCase = {
   regimeHistory?: StockRegimeProof[];
   childConflicts?: StockChildConflict[];
   accountHistory?: StockFundingAccount[];
+  ownershipCorrections?: StockOwnershipCorrection[];
   archivedBookings?: StockGrantBooking[];
   archivedOwnPayments?: StockOwnPayment[];
 };
@@ -229,6 +411,7 @@ export const emptyStockFundingCase = (): StockFundingCase => ({
   regimeHistory: [],
   childConflicts: [],
   accountHistory: [],
+  ownershipCorrections: [],
 });
 export const emptyStockFundingStrategy = (): StockFundingStrategy => ({
   newApplications: [],
@@ -262,7 +445,13 @@ const sumMoney = (values: readonly number[]) => {
 };
 const accountKey = (account: StockFundingAccount) => jsonHash([account.person.personId, account.person.year]);
 export function stockAccountScope(account: StockFundingAccount) {
-  const { proof: _proof, regimeHistory: _history, regimeContext: _context, ...data } = account;
+  const {
+    proof: _proof,
+    regimeHistory: _history,
+    regimeContext: _context,
+    archiveContext: _archiveContext,
+    ...data
+  } = account;
   return jsonHash(data);
 }
 function accountEvidence(account: StockFundingAccount): Evidence & { class: "B" | "S" } {
@@ -363,22 +552,23 @@ export function stockRegimeHistory(
   context?: string,
 ) {
   const entries = currentStockRegimeProofs(history).filter((h) => h.personId === personId);
-  const modelEvents = accounts
+  const regimeEvents = accounts
     .filter((a) => a.person.personId === personId && a.person.year <= year)
-    .flatMap((a) => [
-      ...a.regimeEvents.map((event) => ({ event, eventId: regimeEventId(event) })),
-      ...a.contracts
-        .filter((c) => c.kind !== "ordinary")
-        .map((c) => ({
-          event: {
-            date: c.start ?? "",
-            type: "new-contract" as const,
-            confirmed: c.kind === "altzertg" || c.kind === undefined,
-          },
-          eventId: regimeContractId(c.id, context ?? a.regimeContext),
-        })),
-    ]);
-  const conflicts = modelEvents.some((m) =>
+    .flatMap((a) => a.regimeEvents.map((event) => ({ event, eventId: regimeEventId(event) })));
+  const contractEvents = accounts
+    .filter((a) => a.person.personId === personId && a.person.year <= year)
+    .flatMap((a) =>
+      a.contracts.map((c) => ({
+        kind: c.kind ?? "altzertg",
+        event: {
+          date: c.start ?? "",
+          type: "new-contract" as const,
+          confirmed: c.kind === "altzertg" || c.kind === undefined,
+        },
+        eventId: regimeContractId(c.id, context ?? a.regimeContext),
+      })),
+    );
+  const regimeConflicts = regimeEvents.some((m) =>
     entries.some(
       (p) =>
         p.eventId === m.eventId &&
@@ -390,21 +580,47 @@ export function stockRegimeHistory(
           m.event.date.slice(0, 4) <= String(year)),
     ),
   );
+  // Do NOT filter out ordinary contracts before matching bound proofs: changing
+  // a proven altzertg contract's kind to ordinary without a documented correction
+  // is a material historical conflict.
+  const contractConflicts = contractEvents.some((m) =>
+    entries.some((p) => {
+      if (p.eventId !== m.eventId) return false;
+      if (m.kind === "ordinary") {
+        return p.effective === true && p.event.date.slice(0, 4) <= String(year);
+      }
+      return (
+        (p.effective !== m.event.confirmed ||
+          p.event.date !== m.event.date ||
+          p.event.type !== m.event.type) &&
+        (p.event.date.slice(0, 4) <= String(year) ||
+          !validStockDay(m.event.date) ||
+          m.event.date.slice(0, 4) <= String(year))
+      );
+    }),
+  );
   // Removing the editable row leaves the independently bound historical fact.
   // Contradictory replacement of the same identity is a material conflict.
-  if (conflicts && year >= 2027) return null;
+  if ((regimeConflicts || contractConflicts) && year >= 2027) return null;
   return regimeForPersonYear(year, complete, [
     ...entries.filter((p) => p.effective).map((p) => p.event),
-    ...modelEvents.filter((m) => !entries.some((p) => p.eventId === m.eventId)).map((m) => m.event),
+    ...regimeEvents.filter((m) => !entries.some((p) => p.eventId === m.eventId)).map((m) => m.event),
+    ...contractEvents
+      .filter((m) => m.kind !== "ordinary" && !entries.some((p) => p.eventId === m.eventId))
+      .map((m) => m.event),
   ]);
 }
 function childConflictScope(accounts: readonly StockFundingAccount[], year: number, id: string) {
-  return jsonHash(
+  return jsonHash([
+    accounts
+      .filter((a) => a.person.year === year)
+      .map((a) => [a.person.personId, Boolean(a.person.childScope)])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     accounts
       .filter((a) => a.person.year === year)
       .flatMap((a) => a.person.children.filter((c) => c.id === id).map((c) => [a.person.personId, c]))
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-  );
+  ]);
 }
 function childOwners(accounts: readonly StockFundingAccount[]) {
   const groups = new Map<string, { year: number; childId: string; owners: Set<string> }>();
@@ -423,6 +639,7 @@ function childOwners(accounts: readonly StockFundingAccount[]) {
 export function replaceStockAccounts(
   funding: StockFundingCase,
   accounts: StockFundingAccount[],
+  archiveContext?: string,
 ): StockFundingCase {
   const prior = funding.childConflicts ?? [];
   const byKey = new Map(prior.map((c) => [jsonHash([c.year, c.childId]), { ...c }]));
@@ -444,16 +661,29 @@ export function replaceStockAccounts(
     )
       c.resolution = undefined;
   }
-  const snapshots = funding.accounts.filter(
-    (a) =>
-      a.proof &&
-      a.proof.scope === stockAccountScope(a) &&
-      !accounts.some((b) => accountKey(a) === accountKey(b) && jsonHash(a) === jsonHash(b)),
-  );
+  const snapshots = funding.accounts
+    .filter(
+      (a) =>
+        isProvenStockAccount(a) &&
+        !accounts.some((b) => accountKey(a) === accountKey(b) && jsonHash(a) === jsonHash(b)),
+    )
+    .map((a) => (archiveContext && !a.archiveContext ? { ...a, archiveContext } : a));
   const history = [...(funding.accountHistory ?? []), ...snapshots].filter(
     (a, i, all) => all.findIndex((b) => jsonHash(a) === jsonHash(b)) === i,
   );
-  return { ...funding, accounts, childConflicts: [...byKey.values()], accountHistory: history };
+  const ownershipCorrections = (funding.ownershipCorrections ?? []).map((corr) => {
+    const foreignReappeared = accounts.some(
+      (a) => a.person.personId !== corr.owner && a.contracts.some((c) => c.id === corr.contractId),
+    );
+    return foreignReappeared && !corr.revoked ? Object.freeze({ ...corr, revoked: true }) : corr;
+  });
+  return {
+    ...funding,
+    accounts,
+    childConflicts: [...byKey.values()],
+    accountHistory: history,
+    ownershipCorrections,
+  };
 }
 export function resolveStockChildConflict(
   funding: StockFundingCase,
@@ -464,15 +694,30 @@ export function resolveStockChildConflict(
 ) {
   const c = funding.childConflicts?.find((c) => c.year === year && c.childId === childId);
   if (!c || !reference.trim()) return funding;
-  const records = funding.accounts
-    .filter((a) => a.person.year === year)
-    .flatMap((a) => a.person.children.filter((c) => c.id === childId));
+  const yearAccounts = funding.accounts.filter((a) => a.person.year === year);
+  const requiredOwners = new Set([...c.owners, ...(owner === null ? [] : [owner])]);
+  for (const personId of requiredOwners) {
+    const account = yearAccounts.find((a) => a.person.personId === personId);
+    if (!account || !account.person.childScope) return funding;
+    const rec = account.person.children.find((child) => child.id === childId);
+    if (!rec) return funding;
+    if (
+      owner === null
+        ? rec.benefit?.value !== "no"
+        : rec.benefit?.value !== "yes" || rec.assignedPerson?.value !== owner
+    )
+      return funding;
+  }
+  const records = yearAccounts.flatMap((a) =>
+    a.person.children.filter((child) => child.id === childId).map((child) => ({ a, child })),
+  );
   if (
     !records.length ||
-    records.some((c) =>
-      owner === null
-        ? c.benefit?.value !== "no"
-        : c.benefit?.value !== "yes" || c.assignedPerson?.value !== owner,
+    records.some(({ a, child }) =>
+      !a.person.childScope ||
+      (owner === null
+        ? child.benefit?.value !== "no"
+        : child.benefit?.value !== "yes" || child.assignedPerson?.value !== owner),
     )
   )
     return funding;
@@ -525,8 +770,9 @@ export function deriveStockAccounts(
   electionDate?: string,
   actualScope?: string,
   actualTargetId?: string,
+  contractContext?: string,
 ): StockFundingAccount[] {
-  const ledger = stockOwnLedger(funding, actualScope);
+  const ledger = stockOwnLedger(funding, actualScope, contractContext);
   const added = way === "3" || way === "4A" || way === "4B";
   return funding.accounts.map((account) => {
     const { person } = account;
@@ -665,9 +911,7 @@ function historyFor(accounts: readonly StockFundingAccount[], current: StockFund
   for (const entry of currentStockRegimeProofs(current.regimeHistory ?? [])) {
     if (
       entry.personId !== current.person.personId ||
-      !entry.effective ||
-      !entry.contractId ||
-      entry.event.date > String(current.person.year) + "-12-31"
+      !entry.contractId
     )
       continue;
     const id =
@@ -675,7 +919,18 @@ function historyFor(accounts: readonly StockFundingAccount[], current: StockFund
         ? entry.eventId
         : entry.contractId;
     const prior = known.get(id);
-    if (prior && prior.start !== entry.event.date) complete = false;
+    if (!entry.effective) {
+      if (
+        prior &&
+        (prior.kind ?? "altzertg") !== "ordinary" &&
+        (!prior.start || (prior.start >= "2027-01-01" && prior.start <= String(current.person.year) + "-12-31"))
+      )
+        complete = false;
+      continue;
+    }
+    if (entry.event.date > String(current.person.year) + "-12-31") continue;
+    if (prior && (prior.start !== entry.event.date || (prior.kind ?? "altzertg") !== "altzertg"))
+      complete = false;
     if (!prior)
       known.set(id, {
         id,
@@ -691,7 +946,12 @@ function historyFor(accounts: readonly StockFundingAccount[], current: StockFund
   return { contracts: [...known.values()], events, complete };
 }
 
-function prepareAccounts(accounts: readonly StockFundingAccount[], issues: Open[]) {
+function prepareAccounts(
+  accounts: readonly StockFundingAccount[],
+  issues: Open[],
+  fundingArchive?: Pick<StockFundingCase, "accounts" | "accountHistory" | "ownershipCorrections">,
+  contractContext?: string,
+) {
   // A malformed or duplicated account cannot invalidate unrelated persons.
   const keyCounts = new Map<string, number>();
   const owners = new Map<string, Set<string>>();
@@ -713,7 +973,15 @@ function prepareAccounts(accounts: readonly StockFundingAccount[], issues: Open[
         account.person.year > 2028 ||
         account.person.children.some((c) => !c.id.trim()) ||
         new Set(account.person.children.map((c) => c.id)).size !== account.person.children.length ||
-        account.contracts.some((contract) => owners.get(contract.id)!.size !== 1);
+        account.contracts.some(
+          (contract) =>
+            owners.get(contract.id)!.size !== 1 ||
+            Boolean(
+              fundingArchive &&
+                stockContractOwnership(fundingArchive, contract.id, account.person.personId, contractContext)
+                  .conflicted,
+            ),
+        );
       if (conflict) issues.push(open("B3_PERSON_CONTRACT_CONFLICT", accountKey(account)));
       return !conflict;
     })
@@ -843,6 +1111,8 @@ function receiptLedger(
   legacy: boolean,
   actualAccounts: readonly StockFundingAccount[],
   openingScope: string,
+  fundingArchive?: Pick<StockFundingCase, "accounts" | "accountHistory" | "ownershipCorrections">,
+  contractContext?: string,
 ) {
   const history: Claim[] = [];
   const events: Booking[] = [];
@@ -888,6 +1158,11 @@ function receiptLedger(
       entry.receiver === "new" &&
       entry.month >= transfer.month);
   const owns = (entry: StockGrantBooking, id: string, claim: boolean) => {
+    if (
+      fundingArchive &&
+      stockContractOwnership(fundingArchive, id, entry.personId, contractContext).conflicted
+    )
+      return false;
     const matches = actualAccounts.flatMap((a) =>
       a.contracts.filter((c) => c.id === id).map((c) => ({ a, c })),
     );
@@ -1088,9 +1363,11 @@ export function annualStockFunding(
   actualAccounts: readonly StockFundingAccount[] = accounts,
   actualOpeningScope?: string,
   historicalChildConflicts: readonly string[] = [],
+  fundingArchive?: Pick<StockFundingCase, "accounts" | "accountHistory" | "ownershipCorrections">,
+  contractContext?: string,
 ) {
   const issues: Open[] = [];
-  const prepared = prepareAccounts(accounts, issues);
+  const prepared = prepareAccounts(accounts, issues, fundingArchive, contractContext);
   const people = prepared.map((entry) => entry.person);
   const initial = calculatePersonalFunding(people, false, true, historicalChildConflicts);
   const allocated = people.map((person) => {
@@ -1137,6 +1414,8 @@ export function annualStockFunding(
     actualScope === undefined,
     actualAccounts,
     openingScope,
+    fundingArchive,
+    contractContext,
   );
   const hypotheses: Hypothesis[] = claims.flatMap((claim) => {
     const account = accounts.find(

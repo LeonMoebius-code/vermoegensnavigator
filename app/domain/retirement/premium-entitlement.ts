@@ -133,10 +133,37 @@ export function calculatePersonalFunding(input: unknown, legacyIdentity: boolean
       person.children.filter(child=>(childOwners.get(jsonHash([child.id,person.year]))?.size??0)>1 ||
         historicalConflict(child.id,person.year)).map(child=>child.id)));
     // A linked but unqualified indirect partner cannot be silently assumed
-    // irrelevant to the direct person's old minimum contribution.
-    const partnerConflict = !isNew && statutorySelection && context?.value === "direct_old" &&
-      Boolean(p.partnerPersonId && (!partner || !reciprocal || !partner.situation ||
-        (partner.situation.value === "indirect" && !coupledOld)));
+    // irrelevant to the direct person's old minimum contribution. Only a
+    // reciprocal, explicitly excluded indirect_new partner (matching the old
+    // contract's indirect_new_direct_old status) is independently excluded.
+    const partnerIsNew =
+      partner?.ruleVersion === "estg-2027-v1" || partner?.ruleVersion === "estg-2028-v1";
+    const partnerExcludedNewIndirect = Boolean(
+      partner &&
+        reciprocal &&
+        partnerIsNew &&
+        validRules &&
+        directGrantRuleContext(partner.ruleVersion as "estg-2027-v1" | "estg-2028-v1").contributionYear ===
+          p.year &&
+        partner.situation?.value === "indirect" &&
+        partner.partnerReview?.value === "old_direct_new_indirect_excluded" &&
+        (statutorySelection ||
+          (partner.partnerReview.evidence.class === "B" && partner.situation.evidence.class === "B")),
+    );
+    const partnerOldStatus = (p.oldRiester as { partner?: string } | null)?.partner;
+    const partnerConflict =
+      !isNew &&
+      statutorySelection &&
+      context?.value === "direct_old" &&
+      Boolean(
+        p.partnerPersonId &&
+          (!partner ||
+            !reciprocal ||
+            !partner.situation ||
+            (partner.situation.value === "indirect" &&
+              !coupledOld &&
+              !(partnerExcludedNewIndirect && partnerOldStatus === "indirect_new_direct_old"))),
+      );
     const extendedOld = !isNew && basis && statutorySelection && !partnerConflict
       ? (indirectOld ? stockOldComponents(partner!, p, priorYearsBonus, disputed)
         : stockOldComponents(p, coupledOld ? partner! : null, priorYearsBonus, disputed))?.get(p.personId) ?? null

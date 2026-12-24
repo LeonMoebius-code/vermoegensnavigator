@@ -1516,3 +1516,490 @@ test("B3 H6: fee and transfer ownership evidence is concrete, contextual and nev
   assert.equal(calc([bind({ ...fee, included: true })]).fees.length, 0);
   assert(separateStockFees([f], { input, path: { ...p, product: "pro" } }).open);
 });
+
+import {
+  correctStockContractOwnership,
+  openStockOwnershipConflicts,
+  stockContractOwnership,
+  stockOwnOwnershipScope,
+  stockBookingOwnershipScope,
+} from "../app/domain/retirement/riester-stock-funding";
+import {
+  stockContractProofVersion,
+  stockTransferCostsKnown,
+  stockTransferCostsScope,
+  stockActualTarget,
+} from "../app/domain/retirement/riester-stock";
+
+test("B3 K1/K2: archived foreign ownership blocks extra payments, bookings, targets and transfers across removals", () => {
+  const scope = stockReceiptScope("P", "identity", "2027-01");
+  const p = account("P", "direct", 2027, [contract("old", "2015-01-01", 0, "2027-02-01")]);
+  const q = account("Q", "direct", 2027, [contract("target", "2027-01-01", 0, "2027-02-01")]);
+  q.confirmed = "q-proof";
+  q.proof = { reference: "q-proof", scope: stockAccountScope(q) };
+  const extra = {
+    id: "ex-600",
+    personId: "P",
+    contractId: "target",
+    month: "2027-02",
+    cents: 60000,
+    reference: "ex-ref-600",
+    scope,
+    includedInOpening: false,
+    ownershipScope: "",
+  };
+  extra.ownershipScope = stockOwnOwnershipScope(extra);
+  const booking = {
+    id: "bk-1",
+    personId: "P",
+    year: 2027,
+    component: "base" as const,
+    childId: null,
+    claimContract: "target",
+    receiver: "target",
+    month: "2028-06",
+    cents: 10000,
+    reference: "bk-ref-1",
+    includedInOpening: false,
+    scope,
+    ownershipScope: "",
+  };
+  booking.ownershipScope = stockBookingOwnershipScope(booking);
+
+  const fcActive = {
+    ...replaceStockAccounts(emptyStockFundingCase(), [p, q], "focus-a"),
+    ownPayments: [extra],
+    bookings: [booking],
+  };
+  const fcRemoved = replaceStockAccounts(fcActive, [p], "focus-a");
+  assert.equal(fcRemoved.accountHistory!.length, 1);
+  assert.equal(stockOwnLedger(fcRemoved, scope, "focus-a").invalid.length, 1);
+  assert.equal(openStockOwnershipConflicts(fcRemoved, "focus-a", "P").length, 1);
+
+  const basePaths = paths.map((way) => ({
+    ...way,
+    product: way.way === "3" || way.way === "4A" || way.way === "4B" ? ("basis" as const) : null,
+    newCostsKnown: true,
+    transfer:
+      way.way === "3"
+        ? {
+            ...way.transfer!,
+            sourceContract: "old",
+            targetContract: "target",
+            reference: "tr-k2",
+            date: "2027-01-02",
+            kind: "partial" as const,
+          }
+        : null,
+  }));
+  const inputRemoved: StockComparisonInput = {
+    caseId: "P",
+    receiptIdentity: "identity",
+    contractFocus: "focus-a",
+    provider: "S",
+    oldProduct: "Riester",
+    oldOpening: { value: 8000000, evidence: B },
+    valuationStart: "2027-01",
+    payoutStart: "2042-01",
+    birthMonth: "1977-01",
+    budget,
+    person: null,
+    oldFunding: null,
+    grantMonth: null,
+    paths: basePaths,
+    tax: { kind: "quick", effectiveBps: null },
+    insurance: { kind: "open" },
+    fundingCase: fcRemoved,
+  };
+  // Even a freshly signed transfer ownership/cost scope cannot override an archived foreign owner.
+  const w3 = { ...basePaths[2] };
+  w3.transfer = {
+    ...w3.transfer!,
+    ownership: {
+      personId: "P",
+      reference: "tr-k2",
+      scope: stockTransferOwnershipScope(inputRemoved, w3, w3.transfer!),
+    },
+    costProof: {
+      reference: "tc-k2",
+      scope: stockTransferCostsScope(inputRemoved, w3, {
+        ...w3.transfer!,
+        costProof: { reference: "tc-k2", scope: "" },
+      }),
+    },
+  };
+  const checkedPaths = basePaths.map((x) => (x.way === "3" ? w3 : x));
+  const resRemoved = compareStock({ ...inputRemoved, paths: checkedPaths });
+  for (const r of resRemoved.paths) {
+    assert("totalOwn" in r);
+    assert.equal(r.extraOwn, null);
+    assert.equal(r.totalOwn, null);
+    // Independent market value and old-contract contribution stay preserved.
+    assert.notEqual(r.oldBalance, null);
+    assert.notEqual(r.ownOld, null);
+  }
+  assert.equal(stockTransferOwned({ ...inputRemoved, paths: checkedPaths }, w3), false);
+  assert.equal(stockTransferCostsKnown({ ...inputRemoved, paths: checkedPaths }, w3), false);
+  assert.equal(
+    stockActualTarget(
+      { ...inputRemoved, fundingCase: fcRemoved },
+      { ...basePaths[4], actualTargetId: "target", targetReference: "t-ref" },
+    ),
+    undefined,
+  );
+  // Receipt ledger also rejects archived foreign owner on grant bookings.
+  const fundingRemoved = annualStockFunding(
+    fcRemoved.accounts,
+    [booking],
+    null,
+    "2027-01",
+    "2028-12",
+    "r",
+    scope,
+    fcRemoved.accounts,
+    scope,
+    [],
+    fcRemoved,
+    "focus-a",
+  );
+  assert(fundingRemoved.issues.some((i) => i.reason === "B3_BOOKING_CONFLICT"));
+
+  // Other valid contract target stays usable; documented ownership correction unlocks cleanly.
+  const validTarget = { ...w3, transfer: { ...w3.transfer!, targetContract: "other-target" } };
+  validTarget.transfer!.ownership = {
+    personId: "P",
+    reference: "tr-k2",
+    scope: stockTransferOwnershipScope(inputRemoved, validTarget, validTarget.transfer!),
+  };
+  assert.equal(stockTransferOwned(inputRemoved, validTarget), true);
+
+  // Re-checking invalidates nothing; only a documented correction with fresh reference unlocks.
+  assert.equal(correctStockContractOwnership(fcActive, "target", "P", "corr-active", "focus-a"), fcActive);
+  assert.equal(correctStockContractOwnership(fcRemoved, "target", "P", "q-proof", "focus-a"), fcRemoved);
+  const resolved = correctStockContractOwnership(fcRemoved, "target", "P", "corr-k1k2", "focus-a");
+  assert.equal(stockContractOwnership(resolved, "target", "P", "focus-a").resolved, true);
+  assert.equal(stockOwnLedger(resolved, scope, "focus-a").invalid.length, 0);
+  const inputResolved = { ...inputRemoved, fundingCase: resolved, paths: checkedPaths };
+  assert.equal(stockTransferOwned(inputResolved, w3), true);
+  assert.equal(stockTransferCostsKnown(inputResolved, w3), true);
+
+  // Re-adding the foreign account immediately revokes the prior ownership correction.
+  const readded = replaceStockAccounts(resolved, [p, q], "focus-a");
+  const removedAgain = replaceStockAccounts(readded, [p], "focus-a");
+  assert.equal(stockContractOwnership(removedAgain, "target", "P", "focus-a").conflicted, true);
+  assert.equal(stockOwnLedger(removedAgain, scope, "focus-a").invalid.length, 1);
+
+  // Unconflicted positive control: 600 € own on old + 1,200 € budget = 1,800 € totalOwn, once.
+  const cleanExtra = {
+    ...extra,
+    id: "ex-old",
+    contractId: "old",
+    reference: "ex-old-ref",
+    eligible: false,
+  };
+  cleanExtra.ownershipScope = stockOwnOwnershipScope(cleanExtra);
+  const fcClean = { ...replaceStockAccounts(emptyStockFundingCase(), [p], "focus-b"), ownPayments: [cleanExtra] };
+  const resClean = compareStock({ ...inputRemoved, contractFocus: "focus-b", fundingCase: fcClean });
+  for (const r of resClean.paths) {
+    assert("totalOwn" in r);
+    assert.equal(r.extraOwn, 60000);
+    assert.equal(r.totalOwn, 180000);
+  }
+  // Same contract id "old" in a genuinely different contractFocus context does not collide.
+  const qOld = account("Q", "direct", 2027, [contract("old", "2015-01-01", 0, "2027-02-01")]);
+  qOld.confirmed = "q-old-proof";
+  qOld.proof = { reference: "q-old-proof", scope: stockAccountScope(qOld) };
+  const fcOldReset = replaceStockAccounts(
+    replaceStockAccounts(emptyStockFundingCase(), [qOld], "focus-old-1"),
+    [],
+    "focus-old-1",
+  );
+  const fcOldArch = replaceStockAccounts(fcOldReset, [p], "focus-old-2");
+  assert.equal(stockContractOwnership(fcOldArch, "old", "P", "focus-old-2").conflicted, false);
+  assert.equal(stockContractOwnership(fcOldArch, "old", "P", "focus-old-1").conflicted, true);
+});
+
+test("B3 K3: edited contract kind to ordinary cannot bypass regime history or two-contract limit", () => {
+  const c = (id: string, start: string, ownCents: number, kind: "altzertg" | "ordinary" = "altzertg") => ({
+    id,
+    start,
+    kind,
+    continuation: "regular" as const,
+    eligible: true,
+    ownCents,
+    requestedOn: start,
+    application: "yes" as const,
+  });
+  const p3 = account("P", "direct", 2027, [
+    c("old", "2015-01-01", 40000),
+    c("c1", "2027-01-01", 60000),
+    c("c2", "2027-02-01", 80000),
+    c("c3", "2027-03-01", 90000),
+  ]);
+  p3.confirmed = "p3-proof";
+  p3.proof = { reference: "p3-proof", scope: stockAccountScope(p3) };
+  const fc3 = bindStockRegimeHistory(replaceStockAccounts(emptyStockFundingCase(), [p3]), p3);
+  const init = annualStockFunding([{ ...p3, regimeHistory: fc3.regimeHistory }], [], null, "2027-01", "2028-12", "r");
+  assert.deepEqual(init.selection[0].selected, ["c2", "c1"]);
+  assert.deepEqual(init.selection[0].excluded, ["c3"]);
+
+  const removedC2 = {
+    ...p3,
+    proof: undefined,
+    contracts: p3.contracts.filter((x) => x.id !== "c2"),
+    regimeHistory: fc3.regimeHistory,
+  };
+  const rRemoved = annualStockFunding([removedC2], [], null, "2027-01", "2028-12", "r");
+  assert.deepEqual(rRemoved.selection[0].excluded, ["c3"]);
+
+  const ordinaryC2 = {
+    ...p3,
+    proof: undefined,
+    contracts: p3.contracts.map((x) => (x.id === "c2" ? { ...x, kind: "ordinary" as const } : x)),
+    regimeHistory: fc3.regimeHistory,
+  };
+  const rOrdinary = annualStockFunding([ordinaryC2], [], null, "2027-01", "2028-12", "r");
+  assert.equal(rOrdinary.selection[0].regime, null);
+  assert.equal(rOrdinary.selection[0].selected, null);
+  assert.equal(
+    rOrdinary.results[0].claims.find((cl) => cl.key.component === "base")?.parts.length ?? 0,
+    0,
+  );
+  // Documented correction marks c2 ineffective and unlocks c1/c3 lawfully.
+  const c2Proof = fc3.regimeHistory!.find((h) => h.contractId === "c2")!;
+  const fc3Corr = correctStockRegimeHistory(fc3, c2Proof.id, "c2-not-altzertg", null);
+  const rCorr = annualStockFunding(
+    [{ ...ordinaryC2, regimeHistory: fc3Corr.regimeHistory }],
+    [],
+    null,
+    "2027-01",
+    "2028-12",
+    "r",
+  );
+  assert.equal(rCorr.selection[0].regime, "new");
+  assert.deepEqual(rCorr.selection[0].selected, ["c3", "c1"]);
+
+  // Single 2027 contract edited to ordinary produces conflict (null), never "new" or "old".
+  const p1 = account("P", "direct", 2027, [c("c1", "2027-01-01", 120000)]);
+  p1.confirmed = "p1-proof";
+  p1.proof = { reference: "p1-proof", scope: stockAccountScope(p1) };
+  const fc1 = bindStockRegimeHistory(replaceStockAccounts(emptyStockFundingCase(), [p1]), p1);
+  const edited1 = {
+    ...p1,
+    proof: undefined,
+    contracts: [{ ...p1.contracts[0], kind: "ordinary" as const }],
+    regimeHistory: fc1.regimeHistory,
+  };
+  assert.equal(stockRegimeHistory([edited1], "P", 2027, fc1.regimeHistory!, true), null);
+  assert.equal(stockRegimeHistory([edited1], "P", 2028, fc1.regimeHistory!, true), null);
+  const c1Proof = fc1.regimeHistory!.find((h) => h.contractId === "c1")!;
+  const fc1Corr = correctStockRegimeHistory(fc1, c1Proof.id, "c1-not-altzertg", null);
+  assert.equal(stockRegimeHistory([edited1], "P", 2027, fc1Corr.regimeHistory!, true), "old");
+  // Contradicting the ineffective correction back to altzertg is also rejected as conflict.
+  assert.equal(stockRegimeHistory([p1], "P", 2027, fc1Corr.regimeHistory!, true), null);
+  // Genuine ordinary savings contracts never count.
+  const ordOnly = account("P", "direct", 2027, [c("old", "2015-01-01", 120000), c("sav", "2027-01-01", 50000, "ordinary")]);
+  assert.equal(stockRegimeHistory([ordOnly], "P", 2027, [], true), "old");
+});
+
+test("B3 K4: direct_old base grant survives statutorily excluded reciprocal indirect_new partner", () => {
+  const mkOld = (
+    partnerStatus: string,
+    ownCents = 120000,
+    bonus: string = "age_excluded_confirmed",
+    children: StockFundingAccount["person"]["children"] = [],
+  ) => {
+    const p = account("P", "direct", 2027, [contract("old", "2015-01-01", ownCents, "2027-02-01")]);
+    p.person = {
+      ...p.person,
+      partnerPersonId: "Q",
+      children,
+      bonus:
+        bonus === "unconfirmed"
+          ? { beforeAgeLimit: null, priorReceipt: null }
+          : { beforeAgeLimit: { value: "no", evidence: B }, priorReceipt: null },
+      oldRiester: {
+        contributionYear: 2027,
+        ruleContext: "alt-bestand-2027-checked-20261028",
+        entitlement: "direct_old_confirmed",
+        regime: "old_protected_confirmed",
+        contract: "single_private_eligible_confirmed",
+        incomeBasis: "simple_domestic_prior_rv_confirmed",
+        priorYearIncomeCents: 3000000,
+        incomeYear: 2026,
+        partner: partnerStatus,
+        bonus,
+        childrenStatus: "complete_confirmed",
+        children: [],
+        eligibleOwnContributionCents: ownCents,
+        contributionQuality: "actual_confirmed",
+        evidenceQuality: "confirmed",
+        pendingEvidence: [],
+        correction: "none_confirmed",
+      },
+    };
+    return p;
+  };
+  const mkPartner = (partnerConditions: boolean, partnerPersonId: string | null = "P", start = "2027-01-01") => {
+    const q = account("Q", "indirect", 2027, [contract("q-new", start, 12000, "2027-02-01")]);
+    q.person = { ...q.person, partnerPersonId };
+    q.partnerConditions = partnerConditions;
+    return q;
+  };
+  const run = (p: StockFundingAccount, q: StockFundingAccount) =>
+    annualStockFunding([p, q], [], null, "2027-01", "2028-12", "r");
+
+  const ok = run(mkOld("indirect_new_direct_old"), mkPartner(true));
+  assert.equal(ok.results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "base")!.amount!.cents, 17500);
+  assert.equal(ok.results.find((x) => x.personId === "Q")!.claims.find((c) => c.key.component === "base")!.amount!.cents, 0);
+
+  // Negative controls: unverified partner, non-reciprocal link, mismatched old status, unqualified indirect_old.
+  assert.equal(run(mkOld("indirect_new_direct_old"), mkPartner(false)).results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "base")!.amount, null);
+  assert.equal(run(mkOld("indirect_new_direct_old"), mkPartner(true, null)).results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "base")!.amount, null);
+  assert.equal(run(mkOld("unconfirmed"), mkPartner(true)).results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "base")!.amount, null);
+  assert.equal(run(mkOld("indirect_new_direct_old"), mkPartner(false, "P", "2015-01-01")).results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "base")!.amount, null);
+
+  // Child/bonus conflict keeps independently certain 175 € base under sufficient contribution; insufficient stays open.
+  const child = (who: string) => ({
+    id: "K",
+    benefit: { value: "yes" as const, evidence: S },
+    assignedPerson: { value: who, evidence: S },
+    supersedesPerson: null,
+  });
+  const qChild = { ...mkPartner(true), person: { ...mkPartner(true).person, children: [child("Q")] } };
+  const conflicted = run(mkOld("indirect_new_direct_old", 120000, "unconfirmed", [child("P")]), qChild);
+  assert.equal(conflicted.results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "base")!.amount!.cents, 17500);
+  assert.equal(conflicted.results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "child")!.amount, null);
+  assert.equal(run(mkOld("indirect_new_direct_old", 10000, "unconfirmed", [child("P")]), qChild).results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "base")!.amount, null);
+  assert.equal(run(mkOld("indirect_new_direct_old", 10000), mkPartner(true)).results.find((x) => x.personId === "P")!.claims.find((c) => c.key.component === "base")!.amount!.cents, 1707);
+});
+
+test("B3 K5/H2/H3: bound domain proof versions, child resolution hardening and per-contract cost completeness", () => {
+  const p = account("P", "direct", 2027, [contract("old", "2015-01-01", 120000, "2027-02-01")]);
+  const q = account("Q", "direct", 2027, [contract("q", "2027-01-01", 120000, "2027-02-01")]);
+  const child = (who: string) => ({
+    id: "K",
+    benefit: { value: "yes" as const, evidence: S },
+    assignedPerson: { value: who, evidence: S },
+    supersedesPerson: null,
+  });
+  p.person = { ...p.person, children: [child("P")] };
+  q.person = { ...q.person, children: [child("Q")] };
+  const conflict = replaceStockAccounts(emptyStockFundingCase(), [p, q]);
+  // K5-H2: deleting child on Q (with or without childScope) cannot settle conflict.
+  const delNoScope = replaceStockAccounts(conflict, [p, { ...q, person: { ...q.person, children: [], childScope: null } }]);
+  const delWithScope = replaceStockAccounts(conflict, [p, { ...q, person: { ...q.person, children: [], childScope: S } }]);
+  assert.equal(openStockChildConflicts(resolveStockChildConflict(delNoScope, 2027, "K", "bad-1", "P")).length, 1);
+  assert.equal(openStockChildConflicts(resolveStockChildConflict(delWithScope, 2027, "K", "bad-2", "P")).length, 1);
+  // Documented consistent reassignment succeeds; unchecking childScope reopens conflict.
+  const agreed = replaceStockAccounts(conflict, [p, { ...q, person: { ...q.person, children: [child("P")] } }]);
+  const resolved = resolveStockChildConflict(agreed, 2027, "K", "doc-child-ok", "P");
+  assert.equal(openStockChildConflicts(resolved).length, 0);
+  const droppedScope = replaceStockAccounts(resolved, [p, { ...q, person: { ...q.person, children: [child("P")], childScope: null } }]);
+  assert.equal(openStockChildConflicts(droppedScope).length, 1);
+
+  // K5-H3: actualCostsComparable requires complete saving + payout phases per contract of the way.
+  const d: DecisionInput = {
+    ...initialDecision(),
+    asOf: "2027-01-01",
+    objective: "o",
+    distribution: "d",
+    risk: "r",
+    hard: "h",
+    preference: "costs",
+    criterion: "cost",
+    hardCompared: true,
+    scope: ["1", "4B"],
+    scopeReason: "s",
+  };
+  const basePaths = paths.map((x) => ({
+    ...x,
+    oldCostsKnown: true,
+    newCostsKnown: true,
+  }));
+  const baseInput: StockComparisonInput = {
+    caseId: "P",
+    receiptIdentity: "id",
+    provider: "S",
+    oldProduct: "Riester",
+    oldOpening: { value: 8000000, evidence: B },
+    valuationStart: "2027-01",
+    payoutStart: "2042-01",
+    birthMonth: "1977-01",
+    budget,
+    person: null,
+    oldFunding: null,
+    grantMonth: null,
+    paths: basePaths,
+    decision: d,
+    tax: { kind: "quick", effectiveBps: null },
+    insurance: { kind: "open" },
+    fundingCase: { ...emptyStockFundingCase(), accounts: [p] },
+  };
+  const bindProof = (path: StockPathInputs, kind: Parameters<typeof stockContractProofVersion>[2], source: string) => ({
+    class: "B" as const,
+    source,
+    version: stockContractProofVersion(baseInput, path, kind, source),
+  });
+  const bindAll = (path: StockPathInputs): StockPathInputs => ({
+    ...path,
+    bankEvidence: bindProof(path, "bank", "bk"),
+    oldCostsEvidence: bindProof(path, "oldCosts", "oc"),
+    newCostsEvidence: bindProof(path, "newCosts", "nc"),
+    paidUpEvidence: bindProof(path, "paidUp", "pu"),
+    oldPayoutEvidence: bindProof(path, "oldPayout", "op"),
+    exclusionEvidence: bindProof(path, "exclusion", "ex"),
+  });
+  const makeFee = (path: StockPathInputs, id: string, contract: "old" | "new", phase: "saving" | "payout", month: string, cents: number) => {
+    const f = { id, object: id, month, cents, included: true, contract, phase, reference: id + "-ref", completePhase: true };
+    return { ...f, scope: stockFeeScope(baseInput, path, f) };
+  };
+  const w4b = bindAll({ ...basePaths[4] });
+  const w4bOldOnly = {
+    ...w4b,
+    fees: [makeFee(w4b, "os", "old", "saving", "2027-01", 1000), makeFee(w4b, "op", "old", "payout", "2042-01", 2000)],
+  };
+  const scOldOnly = stockDecisionScope(baseInput, w4bOldOnly);
+  const pf = (scope: string): DecisionProof => ({ scope, reference: "r", checkedOn: "2027-01-01", note: "n", finding: "yes" });
+  d.ways["4B"] = {
+    checks: Object.fromEntries(requirementAxes.map((k) => [k, pf(scOldOnly)])),
+    unsupported: null,
+    dependency: null,
+    tradeoffs: pf(scOldOnly),
+    criterion: { scope: scOldOnly, reference: "r", checkedOn: "2027-01-01", basis: "b", value: 3000, note: "n" },
+  };
+  const comparableOf = (w: ReturnType<typeof compareStock>["paths"][number]) =>
+    "criterionComparable" in w ? w.criterionComparable : false;
+  assert.equal(comparableOf(compareStock({ ...baseInput, paths: basePaths.map((x) => (x.way === "4B" ? w4bOldOnly : x)) }).paths[4]), false);
+
+  const w4bFull = {
+    ...w4b,
+    fees: [
+      makeFee(w4b, "os", "old", "saving", "2027-01", 1000),
+      makeFee(w4b, "op", "old", "payout", "2042-01", 2000),
+      makeFee(w4b, "ns", "new", "saving", "2027-01", 500),
+      makeFee(w4b, "np", "new", "payout", "2042-01", 500),
+    ],
+  };
+  const scFull = stockDecisionScope(baseInput, w4bFull);
+  d.ways["4B"] = {
+    checks: Object.fromEntries(requirementAxes.map((k) => [k, pf(scFull)])),
+    unsupported: null,
+    dependency: null,
+    tradeoffs: pf(scFull),
+    criterion: { scope: scFull, reference: "r", checkedOn: "2027-01-01", basis: "b", value: 4000, note: "n" },
+  };
+  assert.equal(comparableOf(compareStock({ ...baseInput, paths: basePaths.map((x) => (x.way === "4B" ? w4bFull : x)) }).paths[4]), true);
+
+  // Changing old contract start invalidates oldCosts proof at domain level.
+  const changedOld = {
+    ...baseInput,
+    fundingCase: {
+      ...emptyStockFundingCase(),
+      accounts: [{ ...p, contracts: [{ ...p.contracts[0], start: "2016-01-01" }] }],
+    },
+    paths: basePaths.map((x) => (x.way === "4B" ? w4bFull : x)),
+  };
+  assert.equal(comparableOf(compareStock(changedOld).paths[4]), false);
+});
+

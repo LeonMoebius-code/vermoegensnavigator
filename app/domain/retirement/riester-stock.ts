@@ -2,6 +2,7 @@ import {
   annualStockFunding,
   openStockChildConflicts,
   deriveStockAccounts,
+  stockContractOwnership,
   stockOwnLedger,
   stockOwnSigned,
   stockReceiptScope,
@@ -245,6 +246,7 @@ export function routeStockBudget(input: StockComparisonInput, path: StockPathInp
     ? stockOwnLedger(
         input.fundingCase,
         stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart),
+        input.contractFocus,
       )
     : null;
   const models = ledger?.valid.filter((e) => e.kind === "model" && e.personId === input.caseId) ?? [];
@@ -304,7 +306,10 @@ export type Fee = {
   completePhase?: boolean;
 };
 export function stockFeeScope(
-  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity" | "valuationStart" | "payoutStart">,
+  input: Pick<
+    StockComparisonInput,
+    "caseId" | "receiptIdentity" | "valuationStart" | "payoutStart" | "fundingCase"
+  >,
   path: StockPathInputs,
   fee: Fee,
 ) {
@@ -321,6 +326,10 @@ export function stockFeeScope(
     path.targetReference,
     path.transfer?.sourceContract,
     path.transfer?.targetContract,
+    stockFundingContractFacts(
+      input.fundingCase,
+      fee.contract === "old" ? ["old"] : [path.actualTargetId, path.transfer?.targetContract],
+    ),
     fact,
   ]);
 }
@@ -420,8 +429,22 @@ export function stockTransferScope(caseId: string, identity: string | undefined,
   const { corrections: _corrections, ...original } = transfer;
   return jsonHash([caseId, identity, original]);
 }
+function stockFundingContractFacts(
+  fundingCase: StockFundingCase | undefined,
+  contractIds: readonly (string | undefined)[],
+) {
+  if (!fundingCase) return [];
+  const ids = new Set(contractIds.filter((id): id is string => Boolean(id)));
+  return fundingCase.accounts
+    .flatMap((a) =>
+      a.contracts
+        .filter((c) => ids.has(c.id))
+        .map((c) => [a.person.personId, a.person.year, c.id, c.start ?? null, c.kind ?? "altzertg"]),
+    )
+    .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+}
 export function stockTransferOwnershipScope(
-  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity">,
+  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity" | "fundingCase">,
   path: Pick<StockPathInputs, "product" | "newStart" | "actualTargetId" | "targetReference">,
   transfer: Transfer,
 ) {
@@ -433,6 +456,12 @@ export function stockTransferOwnershipScope(
     path.newStart,
     path.actualTargetId,
     path.targetReference,
+    stockFundingContractFacts(input.fundingCase, [
+      "old",
+      path.actualTargetId,
+      transfer.sourceContract,
+      transfer.targetContract,
+    ]),
     fact,
   ]);
 }
@@ -457,6 +486,14 @@ export function stockTransferOwned(input: StockComparisonInput, path: StockPathI
     t.kind === "open"
   )
     return false;
+  if (
+    input.fundingCase &&
+    (stockContractOwnership(input.fundingCase, t.targetContract, input.caseId, input.contractFocus)
+      .conflicted ||
+      stockContractOwnership(input.fundingCase, t.sourceContract, input.caseId, input.contractFocus)
+        .conflicted)
+  )
+    return false;
   const matches =
     input.fundingCase?.accounts.flatMap((a) =>
       a.contracts.filter((c) => c.id === t.targetContract).map((c) => ({ a, c })),
@@ -471,7 +508,7 @@ export function stockTransferOwned(input: StockComparisonInput, path: StockPathI
   return path.actualTargetId ? t.targetContract === stockActualTarget(input, path) : matches.length === 0;
 }
 export function stockTransferCostsScope(
-  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity">,
+  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity" | "fundingCase">,
   path: Pick<StockPathInputs, "product" | "newStart" | "actualTargetId" | "targetReference">,
   transfer: Transfer,
 ) {
@@ -498,6 +535,11 @@ export function stockTransferCostsKnown(input: StockComparisonInput, path: Stock
     t.month >= path.newStart &&
     !!t.kind &&
     t.kind !== "open" &&
+    (!input.fundingCase ||
+      (!stockContractOwnership(input.fundingCase, t.targetContract, input.caseId, input.contractFocus)
+        .conflicted &&
+        !stockContractOwnership(input.fundingCase, t.sourceContract, input.caseId, input.contractFocus)
+          .conflicted)) &&
     t.costProof.scope === stockTransferCostsScope(input, path, t)
   );
 }
@@ -623,7 +665,10 @@ export type StockPathInputs = {
   exclusionEvidence?: Evidence;
   fees: Fee[];
   oldCostsKnown: boolean;
+  oldCostsEvidence?: Evidence;
   newCostsKnown: boolean;
+  newCostsEvidence?: Evidence;
+  transferAcceptanceEvidence?: Evidence;
   paidUpTermsKnown: boolean;
   paidUpEvidence?: Evidence;
   regime: "old" | "new" | null;
@@ -658,6 +703,7 @@ export type StockComparisonInput = {
   caseRevision?: string;
   receiptIdentity?: string;
   openingRevision?: string;
+  contractFocus?: string;
   valuationStart: string;
   payoutStart: string;
   birthMonth: string;
@@ -745,6 +791,11 @@ export function stockActualTarget(input: StockComparisonInput, path: StockPathIn
     path.actualTargetId === "new"
   )
     return undefined;
+  if (
+    stockContractOwnership(input.fundingCase, path.actualTargetId, input.caseId, input.contractFocus)
+      .conflicted
+  )
+    return undefined;
   const matches = input.fundingCase.accounts.flatMap((a) =>
     a.contracts.filter((c) => c.id === path.actualTargetId).map((c) => ({ a, c })),
   );
@@ -803,7 +854,9 @@ function curveOf(
       : [],
   );
   const receiptScope = stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart);
-  const ledger = input.fundingCase ? stockOwnLedger(input.fundingCase, receiptScope) : null;
+  const ledger = input.fundingCase
+    ? stockOwnLedger(input.fundingCase, receiptScope, input.contractFocus)
+    : null;
   const belongs = (e: import("./riester-stock-funding").StockOwnPayment) =>
     e.kind !== "model" && e.personId === input.caseId && e.contractId === contractId;
   if (
@@ -1268,9 +1321,20 @@ export function stockDecisionScope(input: StockComparisonInput, path: StockPathI
   const { paths: _paths, decision, ...common } = input;
   return decision ? decisionScope([common, publishedProductCatalog.catalog.current], path, decision) : "";
 }
-type StockProofKind = "bank" | "exclusion" | "oldPayout" | "paidUp" | "newGuarantee";
+export type StockProofKind =
+  | "bank"
+  | "exclusion"
+  | "oldPayout"
+  | "paidUp"
+  | "newGuarantee"
+  | "oldCosts"
+  | "newCosts"
+  | "transferAcceptance";
 export function stockContractProofVersion(
-  input: Pick<StockComparisonInput, "caseId" | "receiptIdentity" | "provider" | "oldProduct" | "payoutStart">,
+  input: Pick<
+    StockComparisonInput,
+    "caseId" | "receiptIdentity" | "provider" | "oldProduct" | "payoutStart" | "fundingCase"
+  >,
   path: StockPathInputs,
   kind: StockProofKind,
   reference: string,
@@ -1283,28 +1347,52 @@ export function stockContractProofVersion(
     path.transfer?.sourceContract,
     path.transfer?.targetContract,
   ];
+  const relevantContracts =
+    kind === "oldPayout" || kind === "paidUp" || kind === "oldCosts"
+      ? ["old"]
+      : kind === "exclusion" || kind === "transferAcceptance"
+        ? ["old", path.actualTargetId, path.transfer?.sourceContract, path.transfer?.targetContract]
+        : [path.actualTargetId, path.transfer?.targetContract];
+  const contractFacts = stockFundingContractFacts(input.fundingCase, relevantContracts);
   const specific =
     kind === "bank"
       ? [target, path.bankAvailable]
       : kind === "exclusion"
         ? [target, path.transfer?.month, path.exclusion]
-        : kind === "oldPayout"
-          ? [
-              path.oldPayout.form,
-              path.oldPayout.endExclusive,
-              path.oldPayout.reportedRateCents,
-              path.oldPayout.lumpBps,
-              path.oldResidualAnnuity,
-            ]
-          : kind === "paidUp"
-            ? [path.oldGuaranteeAfterPaidUp?.value, path.oldGuaranteeMonth]
-            : [
-                target,
-                path.newGuaranteeProof?.value,
-                path.newGuaranteeMonth,
-                path.transfer?.reference,
-                path.transfer?.date,
-              ];
+        : kind === "oldCosts"
+          ? [path.oldCostsKnown]
+          : kind === "newCosts"
+            ? [target, path.newCostsKnown]
+            : kind === "transferAcceptance"
+              ? [
+                  target,
+                  path.transfer?.month,
+                  path.transfer?.date,
+                  path.transfer?.valueCents,
+                  path.transfer?.sourceFeeCents,
+                  path.transfer?.destinationFeeCents,
+                  path.transfer?.netValue,
+                  path.transfer?.kind,
+                  path.transfer?.reference,
+                  path.transfer?.accepted,
+                ]
+              : kind === "oldPayout"
+                ? [
+                    path.oldPayout.form,
+                    path.oldPayout.endExclusive,
+                    path.oldPayout.reportedRateCents,
+                    path.oldPayout.lumpBps,
+                    path.oldResidualAnnuity,
+                  ]
+                : kind === "paidUp"
+                  ? [path.oldGuaranteeAfterPaidUp?.value, path.oldGuaranteeMonth]
+                  : [
+                      target,
+                      path.newGuaranteeProof?.value,
+                      path.newGuaranteeMonth,
+                      path.transfer?.reference,
+                      path.transfer?.date,
+                    ];
   return jsonHash([
     input.caseId,
     input.receiptIdentity,
@@ -1314,6 +1402,7 @@ export function stockContractProofVersion(
     path.way,
     kind,
     reference,
+    contractFacts,
     specific,
   ]);
 }
@@ -1340,7 +1429,13 @@ function independentStockExclusions(input: StockComparisonInput, path: StockPath
     reasons.push("Der konkrete Vertriebsweg ist nicht verfügbar.");
   if (added && path.hardLifetime && union)
     reasons.push("Lebenslange Leistung im gewählten neuen Union-Tarif nicht vorgesehen.");
-  if (path.way === "3" && path.transfer?.accepted === false)
+  const effectiveTransferAccepted =
+    path.transfer?.accepted !== null &&
+    path.transfer?.accepted !== undefined &&
+    stockContractProofValid(input, path, "transferAcceptance", path.transferAcceptanceEvidence)
+      ? path.transfer.accepted
+      : null;
+  if (path.way === "3" && effectiveTransferAccepted === false)
     reasons.push("Annahme des Übertrags für diesen Zielvertrag abgelehnt.");
   if (
     path.way === "3" &&
@@ -1360,6 +1455,16 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   const excluded: string[] = [];
   const added = path.way === "3" || path.way === "4A" || path.way === "4B";
   const union = path.product === "basis" || path.product === "pro" || path.product === "garantie";
+  const oldCostsBound =
+    path.oldCostsKnown && stockContractProofValid(input, path, "oldCosts", path.oldCostsEvidence);
+  const newCostsBound =
+    path.newCostsKnown && stockContractProofValid(input, path, "newCosts", path.newCostsEvidence);
+  const effectiveTransferAccepted =
+    path.transfer?.accepted !== null &&
+    path.transfer?.accepted !== undefined &&
+    stockContractProofValid(input, path, "transferAcceptance", path.transferAcceptanceEvidence)
+      ? path.transfer.accepted
+      : null;
   let routed: ReturnType<typeof routeStockBudget> = null;
   try {
     routed = routeStockBudget(input, path);
@@ -1440,14 +1545,14 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
       path.exclusion !== "open"
     )
       excluded.push("Einschlägiger Ausschluss im konkret betrachteten Union-Übertrag.");
-    if (path.transfer?.accepted === false)
+    if (effectiveTransferAccepted === false)
       excluded.push("Annahme des Übertrags für diesen Zielvertrag abgelehnt.");
-    if (!path.transfer || path.transfer.accepted !== true || transfer?.in == null || transfer?.out == null)
+    if (!path.transfer || effectiveTransferAccepted !== true || transfer?.in == null || transfer?.out == null)
       reasons.push("Übertragungswert, Kosten, Termin und Annahme prüfen.");
   }
-  if (!path.oldCostsKnown && path.way !== "3")
+  if (!oldCostsBound && path.way !== "3")
     reasons.push("Individuelle Altvertragskosten offen; reine Nettorenditeannahme.");
-  if (added && !path.newCostsKnown)
+  if (added && !newCostsBound)
     reasons.push("Zielkosten sind Arbeitswerte, keine individuellen Tarifkosten.");
   const ownershipVerified = input.fundingCase === undefined || stockTransferOwned(input, path);
   const transferCostsVerified = input.fundingCase === undefined || stockTransferCostsKnown(input, path);
@@ -1475,8 +1580,8 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
       kind === "transfer" &&
       ownershipVerified &&
       transferCostsVerified &&
-      path.transfer?.accepted === true &&
-      path.transfer.reference?.trim()
+      effectiveTransferAccepted === true &&
+      path.transfer?.reference?.trim()
         ? { class: "B", source: path.transfer.reference, version: jsonHash(path.transfer) }
         : modelEvidence(revision),
   });
@@ -1504,7 +1609,11 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   }
   const correctedTransfer =
     path.way === "3"
-      ? stockTransferCorrections(input, path.transfer, ownershipVerified && transferCostsVerified)
+      ? stockTransferCorrections(
+          input,
+          path.transfer,
+          ownershipVerified && transferCostsVerified && effectiveTransferAccepted === true,
+        )
       : { events: [], open: false };
   contractEvents.push(...correctedTransfer.events);
   if (correctedTransfer.open)
@@ -1574,6 +1683,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
           path.regimeElectionDate,
           scopeReceipt,
           stockActualTarget(input, path),
+          input.contractFocus,
         )
       : [];
   let annual: ReturnType<typeof annualStockFunding> | null = null;
@@ -1592,6 +1702,8 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
           ? stockOpeningReceiptScope(scopeReceipt, input.valuationStart, input.openingRevision ?? "initial")
           : undefined,
         input.fundingCase ? openStockChildConflicts(input.fundingCase) : [],
+        input.fundingCase,
+        input.contractFocus,
       );
     } catch {
       reasons.push("Förderkonto inkonsistent; andere Grundlagen bleiben erhalten.");
@@ -1697,7 +1809,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     // Transfer at payout requires the actual agreed closing statement; not a
     // previously guaranteed amount substituted for the transfer value.
     if (
-      path.transfer?.accepted === true &&
+      effectiveTransferAccepted === true &&
       effective !== null &&
       transfer?.out === effective &&
       transfer.in !== null &&
@@ -1742,7 +1854,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     termMonths !== null &&
     termMonths >= 60 &&
     newBalance !== null &&
-    (path.way !== "3" || (transfer?.in != null && path.transfer?.accepted === true)) &&
+    (path.way !== "3" || (transfer?.in != null && effectiveTransferAccepted === true)) &&
     funding.register &&
     funding.claims.every((c) => c.amount !== null) &&
     !funding.register.claimIssues?.length &&
@@ -1764,7 +1876,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     (!input.fundingCase ||
       !!stockActualTarget(input, path) ||
       (path.way === "3" && ownershipVerified && transferCostsVerified)) &&
-    (path.way !== "3" || (ownershipVerified && transferCostsVerified && path.transfer?.accepted === true))
+    (path.way !== "3" || (ownershipVerified && transferCostsVerified && effectiveTransferAccepted === true))
       ? path.newGuaranteeProof.value
       : null;
   const newGuarantee = validNewGuarantee ?? modeledNewGuarantee;
@@ -1806,7 +1918,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
         (e) =>
           e.amountEvidence.class === "B" &&
           (e.contractId === "new" ||
-            (e.contractId === path.transfer?.targetContract && path.transfer.accepted === true)) &&
+            (e.contractId === path.transfer?.targetContract && effectiveTransferAccepted === true)) &&
           (input.fundingCase?.bookings.some(
             (b) => b.id === e.id && b.planCreditScope === stockPlanCreditScope(input, path),
           ) ||
@@ -1841,12 +1953,23 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
   const criterion = input.decision?.criterion;
   const criterionProof = input.decision?.ways[path.way]?.criterion;
   const knownFees = fees.known;
+  const requiredCostContracts: readonly ("old" | "new")[] =
+    path.way === "3" ? ["new"] : added ? ["old", "new"] : ["old"];
+  const hasCompletePhase = (contract: "old" | "new", phase: "saving" | "payout") =>
+    knownFees.some(
+      (f) =>
+        f.contract === contract &&
+        (phase === "saving" ? f.month < input.payoutStart : f.month >= input.payoutStart) &&
+        (!input.fundingCase || (f.phase === phase && f.completePhase)),
+    );
   const actualCostsComparable =
     !fees.open &&
-    (path.way === "3" || path.oldCostsKnown) &&
-    (!added || path.newCostsKnown) &&
-    knownFees.some((f) => f.month < input.payoutStart && (!input.fundingCase || f.completePhase)) &&
-    knownFees.some((f) => f.month >= input.payoutStart && (!input.fundingCase || f.completePhase)) &&
+    (path.way === "3" || oldCostsBound) &&
+    (!added || newCostsBound) &&
+    (path.way !== "3" || transferCostsVerified) &&
+    requiredCostContracts.every(
+      (contract) => hasCompletePhase(contract, "saving") && hasCompletePhase(contract, "payout"),
+    ) &&
     criterionProof?.value === sum(knownFees.map((f) => f.cents!));
   const guaranteeComparable =
     (path.way === "3" || validOldGuarantee !== null) &&
@@ -1880,6 +2003,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     ? stockOwnLedger(
         input.fundingCase,
         stockReceiptScope(input.caseId, input.receiptIdentity, input.valuationStart),
+        input.contractFocus,
       )
     : null;
   const validExtras = ownLedger?.valid.filter((e) => e.personId === input.caseId) ?? [];
@@ -1889,6 +2013,11 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     routed && extraOwn !== null
       ? safeStockSum([...allocation.filter((e) => !e.extra).map((e) => e.cents), extraOwn])
       : null;
+  const actualNewContractId = stockActualTarget(input, path) ?? path.actualTargetId ?? "new";
+  const oldExtraInvalid = invalidExtras.some((e) => e.kind !== "model" && e.contractId === "old");
+  const newExtraInvalid = invalidExtras.some(
+    (e) => e.kind !== "model" && e.contractId === actualNewContractId,
+  );
   const actualExtra = (role: "old" | "new") =>
     validExtras
       .filter(
@@ -1926,7 +2055,7 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
     newBalance !== null &&
     (path.way !== "3" ||
       oldBalance === 0 ||
-      (path.transfer?.kind === "partial" && path.transfer.accepted === true))
+      (path.transfer?.kind === "partial" && effectiveTransferAccepted === true))
       ? oldBalance + newBalance
       : null;
   const later = funding.later.filter((e) => e.month >= input.payoutStart);
@@ -1988,8 +2117,14 @@ function computeWay(input: StockComparisonInput, path: StockPathInputs, revision
       })),
     oldResidualAnnuity: oldPayoutBound ? (path.oldResidualAnnuity ?? "open") : "open",
     allocation,
-    ownOld: routed ? safeStockSum([...allocation.map((e) => e.old), ...actualExtra("old")]) : null,
-    ownNew: routed ? safeStockSum([...allocation.map((e) => e.new), ...actualExtra("new")]) : null,
+    ownOld:
+      routed && !oldExtraInvalid
+        ? safeStockSum([...allocation.map((e) => e.old), ...actualExtra("old")])
+        : null,
+    ownNew:
+      routed && !newExtraInvalid
+        ? safeStockSum([...allocation.map((e) => e.new), ...actualExtra("new")])
+        : null,
     extraOwn,
     totalOwn,
     knownGrants: mainClaims.some((c) => c.amount !== null) ? knownGrants : null,

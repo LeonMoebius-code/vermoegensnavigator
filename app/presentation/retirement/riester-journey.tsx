@@ -37,14 +37,22 @@ export function invalidateRiesterAnswer(d: OldDraft, key: AnswerKey): OldDraft {
 }
 
 function resetContractStock(previous:StockDraft):StockDraft {
-  const historical=replaceStockAccounts(previous.fundingCase,[]);
-  return {...emptyStockDraft(),receiptRevision:crypto.randomUUID(),openingRevision:crypto.randomUUID(),
+  const historical=replaceStockAccounts(previous.fundingCase,[],previous.contractFocus);
+  return {...emptyStockDraft(),receiptRevision:crypto.randomUUID(),openingRevision:crypto.randomUUID(),contractFocus:crypto.randomUUID(),
     fundingCase:{...historical,accounts:[],bookings:[],ownPayments:[],revision:crypto.randomUUID(),
       archivedBookings:[...(historical.archivedBookings??[]),...historical.bookings],
       archivedOwnPayments:[...(historical.archivedOwnPayments??[]),...historical.ownPayments]}};
 }
+function updateOldContractStart(fundingCase:StockDraft["fundingCase"],start:string|null,contractFocus?:string):StockDraft["fundingCase"] {
+  const accounts=fundingCase.accounts.map(account=>({
+    ...account,confirmed:"",proof:undefined,historyComplete:false,
+    contracts:account.contracts.map(c=>c.id==="old"?{...c,start}:c),
+  }));
+  return {...replaceStockAccounts(fundingCase,accounts,contractFocus),revision:crypto.randomUUID()};
+}
 function revokeContractPathProofs(stock:StockDraft):StockDraft["paths"] {
   return Object.fromEntries(Object.entries(stock.paths).map(([way,path])=>[way,{...path,
+    boundProofs:{},
     oldPayoutConfirmed:false,paidUp:false,newGuaranteeConfirmed:false,acceptance:"",transferOwnerConfirmed:false,transferCostsConfirmed:false,
     exclusionConfirmed:false,bank:"",oldCostsKnown:false,newCostsKnown:false,
     targetReference:"",fees:path.fees.map(f=>({...f,scope:undefined})),transferCorrections:path.transferCorrections.map(c=>({...c,scope:"stale"})),revision:crypto.randomUUID()
@@ -67,7 +75,7 @@ export function RiesterJourney({ ux, draft: d, step, preview, change, update, na
           ...(key==="partner"?{partnerConditions:false}:{}),
           person:{...account.person,...(key==="children"||key==="partner"?{childScope:null}:{}),
             ...(key==="partner"?{partnerPersonId:null}:{})},
-        }:account)),revision:crypto.randomUUID()},
+        }:account),ux.stock.contractFocus),revision:crypto.randomUUID()},
     };
     change({ ...ux, [key]: value, stock, ...(contractChanged ? { selected: [], variant: "" as const, payout: "" as const, reported: {} } : {}) });
     update(invalidateRiesterAnswer(d, key));
@@ -90,14 +98,12 @@ export function RiesterJourney({ ux, draft: d, step, preview, change, update, na
       ...(selected.reportedGuaranteeCapitalCents!==undefined?{oldGuarantee:""}:{}),
       ...(selected.birthDate?{birthMonth:selected.birthDate.slice(0,7)}:{}),
       ...(selected.contractPayoutStart?{payout:selected.contractPayoutStart.slice(0,7)}:{}),
-      ...(stockChanged?{caseRevision:crypto.randomUUID(),valueConfirmed:false,guaranteeConfirmed:false}:{}),
+      ...(stockChanged?{caseRevision:crypto.randomUUID(),valueConfirmed:false,valueProof:undefined,guaranteeConfirmed:false,guaranteeProof:undefined}:{}),
       ...(stockChanged&&!changed&&(["contractStart","birthDate","contractPayoutStart"].some(k=>selected[k as Field]!==undefined&&selected[k as Field]!==prior[k as Field]))?{paths:revokeContractPathProofs(previousStock)}:{}),
       ...(selected.depotValueCents!==undefined&&selected.depotValueCents!==prior.depotValueCents?{openingRevision:crypto.randomUUID()}:{}),
       ...(selected.contractStart&&selected.contractStart!==prior.contractStart?{
-        receiptRevision:crypto.randomUUID(),openingRevision:crypto.randomUUID(),fundingCase:{...replaceStockAccounts(previousStock.fundingCase,previousStock.fundingCase.accounts.map(account=>({
-          ...account,confirmed:"",proof:undefined,historyComplete:false,
-          contracts:account.contracts.map(c=>c.id==="old"?{...c,start:selected.contractStart??null}:c),
-        }))),revision:crypto.randomUUID()},
+        receiptRevision:crypto.randomUUID(),openingRevision:crypto.randomUUID(),
+        fundingCase:updateOldContractStart(previousStock.fundingCase,selected.contractStart??null,previousStock.contractFocus),
       }:{}),
     };
     const next={...ux,provider,product,contractYear,reported:{...prior,...selected},stock,
@@ -174,10 +180,10 @@ export function RiesterJourney({ ux, draft: d, step, preview, change, update, na
                 if(value===ux.reported[key])return;
                 const reported={...ux.reported};
                 if(value===undefined||value==="")delete reported[key];else reported[key]=value;
-                change({...ux,reported,stock:{...ux.stock,caseRevision:crypto.randomUUID(),valueConfirmed:false,guaranteeConfirmed:false,
+                change({...ux,reported,stock:{...ux.stock,caseRevision:crypto.randomUUID(),valueConfirmed:false,valueProof:undefined,guaranteeConfirmed:false,guaranteeProof:undefined,
                   ...(key==="depotValueCents"?{openingRevision:crypto.randomUUID()}:{}),
                   ...(["contractStart","birthDate","contractPayoutStart"].includes(key)?{paths:revokeContractPathProofs(ux.stock)}:{}),
-                  ...(key==="contractStart"?{receiptRevision:crypto.randomUUID(),openingRevision:crypto.randomUUID(),fundingCase:{...ux.stock.fundingCase,revision:crypto.randomUUID(),accounts:ux.stock.fundingCase.accounts.map(account=>({...account,confirmed:"",proof:undefined,historyComplete:false,contracts:account.contracts.map(c=>c.id==="old"?{...c,start:value??null}:c)}))}}:{}),
+                  ...(key==="contractStart"?{receiptRevision:crypto.randomUUID(),openingRevision:crypto.randomUUID(),fundingCase:updateOldContractStart(ux.stock.fundingCase,value??null,ux.stock.contractFocus)}:{}),
                   ...(key==="birthDate"?{birthMonth:(value??"").slice(0,7)}:{}),
                   ...(key==="contractPayoutStart"?{payout:(value??"").slice(0,7)}:{})}});
               }}/></div>)}

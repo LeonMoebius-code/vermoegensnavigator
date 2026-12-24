@@ -13,6 +13,8 @@ import {
   replaceStockAccounts,
   resolveStockChildConflict,
   openStockChildConflicts,
+  correctStockContractOwnership,
+  openStockOwnershipConflicts,
   type FundingContract,
   type StockFundingAccount,
   type StockFundingCase,
@@ -125,6 +127,7 @@ type Props = {
   initialHistory: { complete: boolean; events: StockFundingAccount["regimeEvents"] };
   receiptScope: string;
   openingScope: string;
+  contractFocus?: string;
   change: (value: StockFundingCase) => void;
 };
 
@@ -139,6 +142,7 @@ export function StockFundingPanel({
   initialHistory,
   receiptScope,
   openingScope,
+  contractFocus,
   change,
 }: Props) {
   const { accounts, bookings, ownPayments } = value;
@@ -176,8 +180,14 @@ export function StockFundingPanel({
     ineffective: false,
   });
   const [childResolution, setChildResolution] = useState({ key: "", owner: "", reference: "" });
+  const [ownershipResolution, setOwnershipResolution] = useState({
+    contractId: "",
+    owner: "",
+    reference: "",
+  });
   const [historyMessage, setHistoryMessage] = useState("");
-  const setAccounts = (next: StockFundingAccount[]) => change(replaceStockAccounts(value, next));
+  const setAccounts = (next: StockFundingAccount[]) =>
+    change(replaceStockAccounts(value, next, contractFocus));
   const put = (index: number, patch: Partial<StockFundingAccount>, bind = false) =>
     setAccounts(
       accounts.map((account, i) =>
@@ -342,7 +352,7 @@ export function StockFundingPanel({
                         ),
                       },
                 );
-                change(replaceStockAccounts(next, revised));
+                change(replaceStockAccounts(next, revised, contractFocus));
                 setHistoryCorrection({ id: "", reference: "", date: "", ineffective: false });
                 setHistoryMessage("Korrekturbeleg gebunden; betroffene Förderkonten erneut prüfen.");
               }}
@@ -418,6 +428,84 @@ export function StockFundingPanel({
             }}
           >
             Kinderkonflikt mit Beleg auflösen
+          </button>
+        </details>
+      )}
+      {(openStockOwnershipConflicts(value, contractFocus, caseId).length > 0 ||
+        (value.ownershipCorrections?.length ?? 0) > 0) && (
+        <details className="retirement-help">
+          <summary>Historische Vertragseigentümerkonflikte</summary>
+          <ul>
+            {openStockOwnershipConflicts(value, contractFocus, caseId).map((c) => (
+              <li key={c.contractId}>
+                {c.contractId} · {c.owners.map(ownerLabel).join(", ")} · Eigentümerkonflikt offen
+              </li>
+            ))}
+            {(value.ownershipCorrections ?? []).map((corr) => (
+              <li key={corr.id}>
+                {corr.contractId} · {corr.owner ? ownerLabel(corr.owner) : "Kein zugeordneter Inhaber"} ·{" "}
+                {corr.reference} · {corr.revoked ? "widerrufen / erneut strittig" : "Korrektur gebunden"}
+              </li>
+            ))}
+          </ul>
+          <label>
+            Strittige Vertragsreferenz
+            <select
+              value={ownershipResolution.contractId}
+              onChange={(e) =>
+                setOwnershipResolution({ ...ownershipResolution, contractId: e.target.value })
+              }
+            >
+              {selects([
+                ["", "Auswählen"],
+                ...openStockOwnershipConflicts(value, contractFocus, caseId).map(
+                  (c) => [c.contractId, c.contractId] as const,
+                ),
+              ])}
+            </select>
+          </label>
+          <label>
+            Belegter tatsächlicher Vertragsinhaber
+            <select
+              value={ownershipResolution.owner}
+              onChange={(e) => setOwnershipResolution({ ...ownershipResolution, owner: e.target.value })}
+            >
+              {selects([["", "Auswählen"], ["none", "Kein zugeordneter Inhaber"], ...personOptions])}
+            </select>
+          </label>
+          <label>
+            Eigenständiger synthetischer Eigentümer-Korrekturbeleg
+            <input
+              value={ownershipResolution.reference}
+              onChange={(e) =>
+                setOwnershipResolution({ ...ownershipResolution, reference: e.target.value })
+              }
+            />
+          </label>
+          <button
+            disabled={
+              !ownershipResolution.contractId ||
+              !ownershipResolution.owner ||
+              !ownershipResolution.reference.trim()
+            }
+            onClick={() => {
+              const next = correctStockContractOwnership(
+                value,
+                ownershipResolution.contractId,
+                ownershipResolution.owner === "none" ? null : ownershipResolution.owner,
+                ownershipResolution.reference,
+                contractFocus,
+              );
+              if (next === value) {
+                setHistoryMessage("Eigentümerkonflikt weiterhin aktiv oder nicht eindeutig nachgewiesen.");
+                return;
+              }
+              change(next);
+              setOwnershipResolution({ contractId: "", owner: "", reference: "" });
+              setHistoryMessage("Eigentümerkorrektur gebunden.");
+            }}
+          >
+            Eigentümerkonflikt mit Beleg korrigieren
           </button>
         </details>
       )}
@@ -1074,6 +1162,7 @@ export function StockFundingPanel({
                     replaceStockAccounts(
                       value,
                       accounts.map((a, j) => (j === i ? bound : a)),
+                      contractFocus,
                     ),
                     bound,
                     receiptScope,
